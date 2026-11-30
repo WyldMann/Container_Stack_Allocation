@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const descriptions = {
   terminal_branches: ["Terminal branches", "Branch codes, IDs, and display names."],
   yard_blocks: ["Yard blocks", "Dimensions, tier limits, and block positions."],
-  block_settings: ["Block settings", "Set border access and choose where to start stacking in each block. Unlisted blocks have open borders and no preference."],
+  block_settings: ["Block settings", "Set border access and choose a starting row or slot for each block. Unlisted blocks have open borders and no preference."],
   existing_containers: ["Current containers", "The current yard snapshot."],
   inbound_containers: ["Inbound containers", "CSV rows set the initial queue order."],
   removed_slots: ["Removed slots", "Locations unavailable for stacking."],
