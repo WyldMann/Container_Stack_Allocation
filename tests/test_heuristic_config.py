@@ -61,8 +61,8 @@ class HeuristicConfigTests(unittest.TestCase):
         self.assertNotIn('size_cluster_prior', document)
         self.assertNotIn('size_cluster_bias', document)
         self.assertNotIn('enable_size_cluster', document)
-        self.assertTrue(document['enable_size_cluster_reward'])
-        self.assertTrue(document['enable_size_cluster_penalty'])
+        self.assertFalse(document['enable_size_cluster_reward'])
+        self.assertFalse(document['enable_size_cluster_penalty'])
 
     def test_unknown_options_and_wrong_section_type_are_rejected(self):
         for text in ('[heuristic]\nunknown = 1\n', 'heuristic = false\n'):
