@@ -157,6 +157,8 @@ test("block settings grey the editable preference fields when scoring is off", a
   await button(b, "Close").click();
   await button(page, "Block A settings").click();
   const save = button(a, "Save block settings");
+  const startLock = a.getByRole("group", {name: "Start stacking from", exact: true}).locator(".yard-stacking-start-lock");
+  assert.equal(await startLock.isVisible(), false);
   assert.equal(await save.isDisabled(), true);
   assert.equal(await start.isEnabled(), true);
   assert.equal(await enabled(aRow).isChecked(), false);
@@ -225,6 +227,7 @@ test("block settings grey the editable preference fields when scoring is off", a
   await page.getByText(/1 of 2 processed/).waitFor();
   await button(page, "Block A settings").click();
   await a.getByText(/Block settings are locked/).waitFor();
+  assert.equal(await startLock.isVisible(), true);
   assert.equal(await enabled(aRow).isDisabled(), true);
   assert.equal(await enabled(aSlot).isDisabled(), true);
 });

@@ -423,15 +423,21 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     };
     const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
     const heatmap = starts.length ? blockStackingStartHeatmap(block) : null;
+    const startLock = el("span", undefined, "yard-access-lock yard-stacking-start-lock");
+    startLock.setAttribute("aria-hidden", "true");
+    startLock.title = "Locked for this run";
     dialog.append(el("h4", title), lock, borders);
     if (heatmap) {
       const preferences = el("fieldset", undefined, "yard-stacking-starts");
-      preferences.append(el("legend", "Start stacking from"), ...starts.map(start => start.fields), heatmap.element);
+      const legend = el("legend", "Start stacking from");
+      legend.append(startLock);
+      preferences.append(legend, ...starts.map(start => start.fields), heatmap.element);
       dialog.append(preferences);
     }
     dialog.append(status, actions);
     activeSettings = {report, paintBorders: () => switches.forEach(control => control.paint()), sync() {
       lock.hidden = blockSettingsEditable;
+      startLock.hidden = blockSettingsEditable;
       switches.forEach(control => control.setLocked());
       for (const start of starts) {
         start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
