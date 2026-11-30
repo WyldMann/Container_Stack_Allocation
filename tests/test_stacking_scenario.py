@@ -1064,6 +1064,40 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(block.parameterCompliance(), baseline_score)
         self.assertEqual(session.request({"op": "yard_csv"}), original_csv)
 
+    def test_remove_stack_slot_checks_occupancy_and_refreshes_suggestions(self):
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        location = {**request, "block": "A", "row": 1, "slot": 4}
+        removal = {**location, "op": "remove_stack_slot"}
+        original_csv = session.request({"op": "yard_csv"})
+        with self.assertRaisesRegex(SimulationError, "empty stack"):
+            session.request(removal | {"slot": 1})
+
+        session.request({**location, "op": "add_stack_dummy", "size": "40"})
+        for slot in (3, 4):
+            with self.assertRaisesRegex(SimulationError, "empty stack"):
+                session.request(removal | {"slot": slot})
+        session.request({**location, "op": "remove_stack_top", "tier": 1, "container_id": None})
+
+        suggest = {**request, "op": "suggest"}
+        def candidates(suggestion):
+            return {(item["row"], item["slot"]) for item in suggestion["calculation"]["candidates"]}
+
+        before = session.request(suggest)
+        self.assertIn((1, 4), candidates(before))
+        removed, = session.request(removal)["placement"]["stacks"]
+        self.assertEqual((removed["slot"], removed["removed"], removed["capacity"], removed["tiers"]), (4, True, 0, []))
+        with self.assertRaisesRegex(SimulationError, "already removed"):
+            session.request(removal)
+        with self.assertRaisesRegex(SimulationError, "suggestion has changed"):
+            session.request({**request, "op": "step", "position": 1, "suggestion_id": before["suggestion_id"]})
+        self.assertNotIn((1, 4), candidates(session.request(suggest)))
+        self.assertEqual(session.request({"op": "yard_csv"}), original_csv)
+
+        fresh = session.request({"op": "preview", "draft": self.payload})["preview"]["branches"][0]
+        self.assertFalse(fresh["yard_map"]["blocks"][0]["stacks"][3]["removed"])
+
     def test_remove_stack_top_updates_csv_and_rejects_stale_confirmations(self):
         session = SimulationSession()
         preview = session.request({"op": "preview", "draft": self.payload})

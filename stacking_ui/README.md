@@ -235,6 +235,8 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    **Remove top container** removes the highest occupied tier after confirmation.
    If that container spans two slots, it must be on top in both slots. Removing
    a real container also removes it from the exported yard CSV.
+   **Remove slot** marks the selected empty stack as removed for this preview.
+   Occupied stacks cannot be removed until all tiers are empty.
    Generate a fresh preview to return to the original inputs. **Input and yard issues**
    groups the other errors and warnings with their source files and row numbers.
    Skipped records appear as warnings. You can still run a branch with a usable

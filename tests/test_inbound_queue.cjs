@@ -70,7 +70,8 @@ async function openPreview(t, count, viewport = {width: 1200, height: 900}, fixt
     ["updateStackingBlockAccess", "update_block_access"],
     ["updateStackingBlockStart", "update_block_stacking_start"],
     ["addStackingDummy", "add_stack_dummy"],
-    ["removeStackingTop", "remove_stack_top"]
+    ["removeStackingTop", "remove_stack_top"],
+    ["removeStackingSlot", "remove_stack_slot"]
   ]) {
     await page.exposeFunction(method, request => worker.request({...request, op}));
   }
@@ -702,6 +703,34 @@ test("yard edits refresh the recommendation and the selected manual tier", async
   assert.match(await stack.getAttribute("aria-description"), /Rank \d+.*Tier 1/);
   await button(page, "Place using manual input").click();
   await page.getByText(/placed at alternate.*Tier 1/).waitFor();
+});
+
+test("an empty slot can be removed during simulation", async t => {
+  const page = await openPreview(t, 2);
+  const removeSlot = button(page, "Remove slot");
+  const addDummy = button(page, "Add dummy container");
+  const slot = (row, number) => page.getByRole("button", {name: new RegExp(`^Block A, row ${row}, Slot ${number},`)});
+  await button(page, "Place container").click();
+  await page.getByText(/1 of 2 processed/).waitFor();
+
+  await slot(1, "01").click();
+  assert.equal(await removeSlot.isDisabled(), true);
+  const empty = slot(2, "04");
+  await empty.click();
+  assert.equal(await removeSlot.isEnabled(), true);
+  page.once("dialog", dialog => dialog.accept());
+  await removeSlot.click();
+
+  await feedback(page, "Slot removed · A · Row 02 · Slot 04").waitFor();
+  assert.equal(await empty.textContent(), "x");
+  assert.equal(await empty.evaluate(tile => tile.classList.contains("yard-removed")), true);
+  assert.equal(await empty.getAttribute("aria-description"), null);
+  assert.equal(await empty.getAttribute("aria-pressed"), "true");
+  assert.equal(await removeSlot.isDisabled(), true);
+  assert.equal(await addDummy.isDisabled(), true);
+  await page.getByText(/2 containers · 2\/21 tier positions occupied/).waitFor();
+  await slot(2, "03").click();
+  assert.equal(await removeSlot.isEnabled(), true);
 });
 
 test("quick moves update the next assignment and preserve processed rows", async t => {

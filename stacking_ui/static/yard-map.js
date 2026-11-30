@@ -441,11 +441,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   dummyAvailability.hidden = true;
   const removeTop = el("button", "Remove top container", "secondary");
   removeTop.type = "button";
+  const removeSlot = el("button", "Remove slot", "secondary");
+  removeSlot.type = "button";
   const stackStatus = el("p", undefined, "yard-caption");
   stackStatus.setAttribute("role", "status");
   stackStatus.hidden = true;
   if (mapOptions.onAddDummy) stackActions.append(dummyAdd, dummyAvailability);
   if (mapOptions.onRemoveTop) stackActions.append(removeTop);
+  if (mapOptions.onRemoveSlot) stackActions.append(removeSlot);
   stackActions.append(stackStatus);
 
   function reportStackEdit(text, error = false) {
@@ -463,7 +466,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       else selectStack(selection.view, selection.index);
       const slots = placed.stacks.length === 2 ?
         "Slots " + two(placed.slot - 1) + "–" + two(placed.slot) : "Slot " + two(placed.slot);
-      reportStackEdit(message + " · " + placed.block + " · Row " + two(placed.row) + " · " + slots + " · Tier " + placed.tier);
+      const tier = placed.tier == null ? "" : " · Tier " + placed.tier;
+      reportStackEdit(message + " · " + placed.block + " · Row " + two(placed.row) + " · " + slots + tier);
     }, reportStackEdit);
     if (restoreFocus && root.isConnected) {
       const target = control.disabled || !control.isConnected ? selection.view.tiles[selection.index] : control;
@@ -493,6 +497,13 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       ...selectedLocation(), tier: top.tier, container_id: top.container_id ?? null
     }), "Removed " + label);
   });
+  removeSlot.addEventListener("click", () => {
+    if (blockSettingsPending || busy || removeSlot.disabled) return;
+    const location = selectedLocation();
+    if (!window.confirm("Remove " + location.block + " · Row " + two(location.row) + " · Slot " +
+      two(location.slot) + " from this yard preview?")) return;
+    return editSelectedStack(removeSlot, () => mapOptions.onRemoveSlot(location), "Slot removed");
+  });
 
   function syncDummyAction(block, stack) {
     const top = stack.tiers.at(-1);
@@ -515,10 +526,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   function appendStackActions(panel, block, stack) {
-    if (!mapOptions.onAddDummy && !mapOptions.onRemoveTop) return;
+    if (!mapOptions.onAddDummy && !mapOptions.onRemoveTop && !mapOptions.onRemoveSlot) return;
     syncDummyAction(block, stack);
     removeTop.disabled = !stack.tiers.length;
     removeTop.dataset.accessLocked = String(removeTop.disabled);
+    removeSlot.disabled = stack.removed || stack.tiers.length > 0;
+    removeSlot.dataset.accessLocked = String(removeSlot.disabled);
+    removeSlot.title = stack.removed ? "This slot is already removed." :
+      stack.tiers.length ? "Only an empty stack can be removed." : "";
     panel.append(stackActions);
   }
 
@@ -734,6 +749,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   function paintStack(tile, block, stack, partner) {
+    tile.classList.toggle("yard-removed", stack.removed);
     const occupied = stack.tiers.length;
     const overcapacity = occupied > stack.capacity;
     const occupancy = occupied + "/" + stack.capacity;
@@ -747,6 +763,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       (stack.anomaly ? ", tier gap" : ""));
     tile.replaceChildren();
     if (stack.removed && !occupied) {
+      tile.style.backgroundImage = "";
       tile.append(el("strong", "x"));
     } else {
       paint(tile, assigned);
@@ -765,7 +782,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const stack = block.stacks[index];
     const row = stack.row - 1;
     const slot = stack.slot - 1;
-    const tile = el("button", undefined, "yard-tile" + (stack.removed ? " yard-removed" : ""));
+    const tile = el("button", undefined, "yard-tile");
     tile.type = "button";
     tile.tabIndex = index === 0 ? 0 : -1;
     tile.setAttribute("aria-pressed", "false");
@@ -1098,9 +1115,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     for (const stack of placed.updated_stacks ?? placed.stacks) {
       const index = (stack.row - 1) * block.slots + stack.slot - 1;
       block.occupied_tiers += stack.tiers.length - block.stacks[index].tiers.length;
+      block.tier_capacity += stack.capacity - block.stacks[index].capacity;
       block.stacks[index] = stack;
     }
-    if (!placed.dummy) {
+    if (placed.container_id && !placed.dummy) {
       block.parameter_compliance = placed.parameter_compliance;
       block.container_count += placed.removed ? -1 : 1 - (placed.displaced?.length ?? 0);
     }

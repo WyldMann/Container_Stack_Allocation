@@ -80,6 +80,7 @@ async function openSetup(python, pageUrl) {
     await page.exposeBinding("repairStackingTierGaps", ({frame}, repair) => request(frame, {...repair, op: "repair_tier_gaps"}));
     await page.exposeBinding("addStackingDummy", ({frame}, placement) => request(frame, {...placement, op: "add_stack_dummy"}));
     await page.exposeBinding("removeStackingTop", ({frame}, removal) => request(frame, {...removal, op: "remove_stack_top"}));
+    await page.exposeBinding("removeStackingSlot", ({frame}, location) => request(frame, {...location, op: "remove_stack_slot"}));
     await page.exposeBinding("updateStackingBlockAccess", ({frame}, access) => request(frame, {...access, op: "update_block_access"}));
     await page.exposeBinding("updateStackingBlockStart", ({frame}, preference) => request(frame, {...preference, op: "update_block_stacking_start"}));
     await page.exposeBinding("saveStackingBlockSettings", ({frame}, settings) => request(frame, {...settings, op: "save_block_settings"}));

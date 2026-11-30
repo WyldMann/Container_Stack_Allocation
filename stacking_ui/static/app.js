@@ -1777,7 +1777,8 @@ async function previewOverview(branches, simulation, sharedIssues) {
     } : null;
     const stackEdits = {
       onAddDummy: editStack(globalThis.addStackingDummy),
-      onRemoveTop: editStack(globalThis.removeStackingTop)
+      onRemoveTop: editStack(globalThis.removeStackingTop),
+      onRemoveSlot: editStack(globalThis.removeStackingSlot)
     };
     renderGaps();
     const branchIssues = issueOverview([...sharedIssues, ...branch.issues]);

@@ -143,6 +143,7 @@
   globalThis.repairStackingTierGaps = repair => request({...repair, op: "repair_tier_gaps"});
   globalThis.addStackingDummy = placement => request({...placement, op: "add_stack_dummy"});
   globalThis.removeStackingTop = removal => request({...removal, op: "remove_stack_top"});
+  globalThis.removeStackingSlot = location => request({...location, op: "remove_stack_slot"});
   globalThis.compareStackingYard = comparison => request({...comparison, op: "compare_yard"});
   const defaultStorageKey = key => "container-stacking:default:" + STACKING_BUNDLE_ID + ":" + key;
   globalThis.readStackingTomlDefault = key => {

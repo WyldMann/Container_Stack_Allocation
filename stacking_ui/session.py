@@ -108,8 +108,8 @@ class SimulationSession:
             return self.simulation.delete_queue_row(request.get("id"), request.get("branch"), request.get("input_position"))
         if operation == "repair_tier_gaps":
             return self.repair_tier_gaps(request.get("id"), request.get("branch"))
-        if operation in ("add_stack_dummy", "remove_stack_top"):
-            return self.edit_stack(request, remove=operation == "remove_stack_top")
+        if operation in ("add_stack_dummy", "remove_stack_top", "remove_stack_slot"):
+            return self.edit_stack(request, operation)
         if operation == "compare_yard":
             return self.compare_completed_yard(request)
         raise SimulationError("Generate a preview before running the simulation.")
@@ -251,7 +251,7 @@ class SimulationSession:
             branch["tier_gap_repair_attempted"] = True
         return public_branch(branch)
 
-    def edit_stack(self, request, *, remove):
+    def edit_stack(self, request, operation):
         simulation = self.simulation
         code = request.get("branch")
         if simulation is None or request.get("id") != simulation.id:
@@ -267,27 +267,35 @@ class SimulationSession:
         if (type(row) is not int or type(slot) is not int
                 or not 1 <= row <= len(rows) or not 1 <= slot <= len(rows[row - 1])):
             raise SimulationError("Select a stack inside the yard grid.")
-        if remove:
+        if operation == "remove_stack_slot":
+            stack = rows[row - 1][slot - 1]
+            if stack.occupiedHeight():
+                raise SimulationError("Only an empty stack can be removed.")
+            if stack.getMode() == "X":
+                raise SimulationError("This slot is already removed.")
+            stack.makeVoid()
+            footprint = [stack]
+            edit = {}
+        elif operation == "remove_stack_top":
             tier = request.get("tier")
             container_id = request.get("container_id")
             if type(tier) is not int or tier < 1 or (container_id is not None and not isinstance(container_id, str)):
                 raise SimulationError("Select the top container to remove.")
             tier -= 1
             top, footprint = yard.removeTopContainer(block, row - 1, slot - 1, tier, container_id)
-            edit = {"removed": True, "dummy": isinstance(top, DummyContainer), "container_id": container_id,
-                    "parameter_compliance": block.parameterCompliance()}
+            edit = {"tier": tier + 1, "removed": True, "dummy": isinstance(top, DummyContainer),
+                    "container_id": container_id, "parameter_compliance": block.parameterCompliance()}
         else:
             size = request.get("size")
             if size not in (None, "40"):
                 raise SimulationError("Choose 20ft/Auto or 40 ft for a dummy container.")
             tier, footprint = yard.addDummyOnTop(block, row - 1, slot - 1, pair=size == "40")
-            edit = {"dummy": True}
+            edit = {"tier": tier + 1, "dummy": True}
         simulation.invalidate_suggestion(code)
         counts, gaps = tier_gap_view(yard)
         stacks = [stack_view(stack, row, stack.getCoords()[2] + 1) for stack in footprint]
         return {
-            "placement": {"block": block_code, "row": row, "slot": stacks[-1]["slot"], "tier": tier + 1,
-                          "stacks": stacks, **edit},
+            "placement": {"block": block_code, "row": row, "slot": stacks[-1]["slot"], "stacks": stacks, **edit},
             "counts": counts, "tier_gaps": gaps,
         }
 
