@@ -210,6 +210,7 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   box-sizing: border-box; border: 1px solid currentColor; border-radius: 3px 3px 0 0;
 }
 .yard-access-switch[data-access-locked="true"] .yard-access-lock { display: block; }
+.yard-stacking-start-lock:not([hidden]) { display: inline-block; margin: 0 0 1px 7px; vertical-align: middle; }
 .yard-access-switch[aria-checked="false"] { background: #f9ece9; border-color: #d6aaa2; color: #873b31; }
 .yard-access-switch:disabled { cursor: default; opacity: .75; }
 .yard-access-above, .yard-access-below { left: 50%; transform: translateX(-50%); min-width: 96px; }
