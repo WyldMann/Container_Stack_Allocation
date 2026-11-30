@@ -1,7 +1,7 @@
 """Handle stacking requests from the desktop launcher and the browser worker."""
 
 from contextlib import redirect_stdout
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import base64
 from io import BytesIO
 import json
@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from config.application.config_loader import ConfigurationError
-from config.application.heuristic_settings import StackingStartPreference
+from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
 from config import DEFAULT_STACKING_INPUT_CONFIG_FILE
 from config.application.input_config import load_input_config
 from entities.container import DummyContainer
@@ -160,8 +160,11 @@ class SimulationSession:
         previous = yard.stackingStartForBlock(block)
         if preference is None:
             yard.stacking_start_by_block.pop(block_id, None)
+        elif preference.axis == "off":
+            yard.stacking_start_by_block[block_id] = BlockStackingStart()
         else:
-            yard.stacking_start_by_block[block_id] = preference
+            start = yard.stacking_start_by_block.get(block_id, BlockStackingStart())
+            yard.stacking_start_by_block[block_id] = replace(start, **{preference.axis: preference})
         if yard.stackingStartForBlock(block) != previous:
             simulation.invalidate_suggestion(code)
         return stacking_start_view(yard, block)

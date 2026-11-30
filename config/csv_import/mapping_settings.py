@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Mapping
 
+from ..application.heuristic_settings import STACKING_START_AXES
+
 
 @dataclass(frozen=True)
 class CSVSchema:
@@ -32,9 +34,15 @@ CONTAINER_SCHEMA = CSVSchema(
     ),
 )
 
+LEGACY_STACKING_START_COLUMNS = ("stacking_start_axis", "stacking_start_position", "stacking_start_half_distance",
+                                 "stacking_start_enabled")
+STACKING_START_AXIS_COLUMNS = {
+    axis: tuple(f"stacking_start_{axis}_{field}" for field in ("position", "half_distance", "enabled"))
+    for axis in STACKING_START_AXES
+}
 BLOCK_SETTINGS_SCHEMA = CSVSchema(
     required=("block_id", "above", "below", "left", "right"),
-    optional=("stacking_start_axis", "stacking_start_position", "stacking_start_half_distance", "stacking_start_enabled"),
+    optional=LEGACY_STACKING_START_COLUMNS + tuple(column for columns in STACKING_START_AXIS_COLUMNS.values() for column in columns),
 )
 
 SCHEMAS = {

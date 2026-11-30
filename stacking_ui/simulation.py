@@ -195,6 +195,8 @@ def _calculation(yard, search, result):
             "capacity_multiplier": candidate.capacity_multiplier,
             "overcapacity_tiers": candidate.overcapacity_tiers,
             "stacking_start_multiplier": candidate.stacking_start_multiplier,
+            "stacking_start_row_multiplier": candidate.stacking_start_row_multiplier,
+            "stacking_start_slot_multiplier": candidate.stacking_start_slot_multiplier,
             "stacking_start": stacking_starts[block_id],
             "score": _number(candidate.evaluation_score),
         })
@@ -221,7 +223,8 @@ def _calculation(yard, search, result):
                 ("future_access_multiplier", future_mode == "heuristic"),
                 ("stacking_safety_multiplier", settings.effective_stacking_safety_mode == "heuristic"),
                 ("capacity_multiplier", settings.stack_capacity_mode == "heuristic"),
-                ("stacking_start_multiplier", any(start["axis"] != "off" for start in stacking_starts.values())),
+                ("stacking_start_row_multiplier", any(start["row"] is not None for start in stacking_starts.values())),
+                ("stacking_start_slot_multiplier", any(start["slot"] is not None for start in stacking_starts.values())),
             )
             if enabled
         ],

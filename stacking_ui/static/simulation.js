@@ -426,7 +426,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     },
     onStackingStart: globalThis.updateStackingBlockStart ? async (block, preference) => {
       const result = await globalThis.updateStackingBlockStart({id, branch: branch.branch_code, block_id: block.id, preference});
-      if (!finished() && (result.effective.enabled || block.stacking_start.effective.enabled)) {
+      if (!finished() && (result.effective[preference.axis] || block.stacking_start.effective[preference.axis])) {
         await loadSuggestion({yardEdited: true});
       }
       return result;
@@ -935,7 +935,8 @@ const multiplierLabels = {
   occupied_access_multiplier: "Occupied access preservation multiplier",
   future_access_multiplier: "Future access preservation multiplier",
   stacking_safety_multiplier: "Pyramid stacking multiplier",
-  stacking_start_multiplier: "Start location multiplier",
+  stacking_start_row_multiplier: "Start row multiplier",
+  stacking_start_slot_multiplier: "Start slot multiplier",
   capacity_multiplier: "Stack capacity multiplier"
 };
 
@@ -957,8 +958,12 @@ function heuristicRows(candidate, multipliers = Object.keys(multiplierLabels)) {
     ...(!hasEquipmentAccessDetails(candidate) ? [] :
       equipmentAccessValues(candidate).map((value, i) => [equipmentAccessLabels[i], value])),
     ...(candidate.overcapacity_tiers ? [["Tiers above capacity", candidate.overcapacity_tiers]] : []),
-    ...(start && multipliers.includes("stacking_start_multiplier") ? [["Start stacking from", stackingStartLabel(start) +
-      (start.half_distance == null ? "" : " · Half score at " + traceNumber(start.half_distance))]] : []),
+    ...stackingStartAxes.flatMap(axis => {
+      if (!start || !multipliers.includes("stacking_start_" + axis + "_multiplier")) return [];
+      const preference = start[axis];
+      return [["Start stacking " + axis, preference ? stackingStartLabel(preference) +
+        " · Half score at " + traceNumber(preference.half_distance) : "Off"]];
+    }),
     ...multipliers.map(key => [multiplierLabels[key], traceNumber(candidate[key])]),
     ["Heuristic score", traceNumber(candidate.score)]
   ];

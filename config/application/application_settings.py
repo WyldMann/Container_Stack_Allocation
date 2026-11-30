@@ -1,20 +1,23 @@
 from dataclasses import asdict, dataclass, field
 
 from .feasibility_settings import FeasibilitySettings
-from .heuristic_settings import HeuristicSettings, StackingStartPreference
+from .heuristic_settings import STACKING_START_AXES, BlockStackingStart, HeuristicSettings
 
 
 @dataclass(frozen=True)
 class ApplicationSettings:
     feasibility: FeasibilitySettings = field(default_factory=FeasibilitySettings)
     heuristic: HeuristicSettings = field(default_factory=HeuristicSettings)
-    stacking_start_by_block: dict[str, dict[str, StackingStartPreference]] = field(default_factory=dict)
+    stacking_start_by_block: dict[str, dict[str, BlockStackingStart]] = field(default_factory=dict)
 
     def stacking_start_document(self) -> dict:
         return {
             branch: {
-                block_id: {key: value for key, value in asdict(preference).items() if value is not None}
-                for block_id, preference in blocks.items()
+                block_id: {
+                    axis: {key: value for key, value in asdict(preference).items() if key != "axis" and value is not None}
+                    for axis in STACKING_START_AXES if (preference := getattr(start, axis)) is not None
+                }
+                for block_id, start in blocks.items()
             }
             for branch, blocks in self.stacking_start_by_block.items() if blocks
         }

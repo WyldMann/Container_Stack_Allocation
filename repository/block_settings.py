@@ -1,25 +1,65 @@
 """Validate and serialize block border access and stacking-start preferences."""
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import StringIO
 from typing import Literal
 
-from config.application.heuristic_settings import StackingStartPreference
-from config.csv_import.mapping_settings import BLOCK_SETTINGS_SCHEMA
+from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
+from config.csv_import.mapping_settings import BLOCK_SETTINGS_SCHEMA, LEGACY_STACKING_START_COLUMNS, STACKING_START_AXIS_COLUMNS
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from utils import strGeneralize
 
 SIDES = BLOCK_SETTINGS_SCHEMA.required[1:]
 HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.required)
 STACKING_START_HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.optional)
+STACKING_START_EXPORT_HEADERS = ("STACKING_START_AXIS",) + tuple(
+    field.upper() for columns in STACKING_START_AXIS_COLUMNS.values() for field in columns
+)
 
 
 @dataclass(frozen=True)
 class BlockSettings:
     border_access: BlockBorderAccessPolicy
     # A missing value lets legacy TOML supply the override. Inherit explicitly clears it.
-    stacking_start: StackingStartPreference | Literal["inherit"] | None = None
+    stacking_start: BlockStackingStart | StackingStartPreference | Literal["inherit"] | None = None
+
+    def __post_init__(self):
+        if isinstance(self.stacking_start, StackingStartPreference):
+            object.__setattr__(self, "stacking_start", BlockStackingStart.from_preference(self.stacking_start))
+
+
+def _read_stacking_start(row):
+    def value(column):
+        return "" if row.get(column) is None else str(row[column]).strip()
+
+    def enabled(column):
+        setting = value(column).lower()
+        if setting not in ("", "true", "false"):
+            raise ValueError(f"{column.upper()} must be TRUE or FALSE.")
+        return setting == "true"
+
+    def preference(axis, position, half_distance, flag):
+        return StackingStartPreference(axis, int(position) if position else None,
+                                       float(half_distance) if half_distance else None, enabled(flag))
+
+    axis, position, half_distance, flag = LEGACY_STACKING_START_COLUMNS
+    legacy_axis = value(axis).lower()
+    if any(value(column) for column in LEGACY_STACKING_START_COLUMNS):
+        if legacy_axis in ("", "inherit") and not value(position) and not value(half_distance) and not enabled(flag):
+            legacy = "inherit"
+        else:
+            legacy = BlockStackingStart.from_preference(preference(legacy_axis, value(position), value(half_distance), flag))
+    else:
+        legacy = None
+    axes = {
+        axis: preference(axis, value(position), value(half_distance), flag)
+        for axis, (position, half_distance, flag) in STACKING_START_AXIS_COLUMNS.items()
+        if any(value(column) for column in (position, half_distance, flag))
+    }
+    if not axes:
+        return legacy
+    return replace(legacy, **axes) if isinstance(legacy, BlockStackingStart) else BlockStackingStart(**axes)
 
 
 def block_settings(records):
@@ -39,23 +79,8 @@ def block_settings(records):
                 values[side] = value.strip().lower() == "true"
             else:
                 raise ValueError(f"Block {block_id}: {side.upper()} must be TRUE or FALSE.")
-        axis, position, half_distance, enabled_text = (
-            "" if row.get(field) is None else str(row[field]).strip()
-            for field in BLOCK_SETTINGS_SCHEMA.optional
-        )
         try:
-            enabled_value = enabled_text.lower()
-            if enabled_value not in ("", "true", "false"):
-                raise ValueError("STACKING_START_ENABLED must be TRUE or FALSE.")
-            enabled = enabled_value == "true"
-            if axis.lower() in ("", "inherit") and not position and not half_distance and not enabled:
-                preference = "inherit" if axis or enabled_text else None
-            else:
-                preference = StackingStartPreference(
-                    axis.lower(), int(position) if position else None,
-                    float(half_distance) if half_distance else None,
-                    enabled=enabled,
-                )
+            preference = _read_stacking_start(row)
         except (ValueError, TypeError, OverflowError) as error:
             raise ValueError(f"Block {block_id}: invalid stacking start ({error}).") from error
         settings[block_id] = BlockSettings(BlockBorderAccessPolicy(**values), preference)
@@ -84,15 +109,19 @@ def block_settings_csv(settings):
     stream = StringIO(newline="")
     writer = csv.writer(stream)
     include_start = any(block.stacking_start is not None for block in settings.values())
-    writer.writerow(HEADERS + (STACKING_START_HEADERS if include_start else ()))
+    writer.writerow(HEADERS + (STACKING_START_EXPORT_HEADERS if include_start else ()))
     for block_id, block in sorted(settings.items()):
         row = [block_id, *(str(getattr(block.border_access, side)).upper() for side in SIDES)]
         if include_start:
-            preference = block.stacking_start
-            if isinstance(preference, StackingStartPreference):
-                row.extend((preference.axis, preference.position, preference.half_distance, str(preference.enabled).upper()))
+            start = block.stacking_start
+            if isinstance(start, BlockStackingStart):
+                row.append(None if start.row or start.slot else "off")
             else:
-                row.extend((preference, None, None, None))
+                row.append(start)
+            for axis in STACKING_START_AXIS_COLUMNS:
+                preference = getattr(start, axis, None)
+                row.extend((preference.position, preference.half_distance, str(preference.enabled).upper())
+                           if preference is not None else (None, None, None))
         writer.writerow(row)
     return stream.getvalue()
 

@@ -49,6 +49,12 @@ stacking_start_axis = "STACKING_START_AXIS"
 stacking_start_position = "STACKING_START_POSITION"
 stacking_start_half_distance = "STACKING_START_HALF_DISTANCE"
 stacking_start_enabled = "STACKING_START_ENABLED"
+stacking_start_row_position = "STACKING_START_ROW_POSITION"
+stacking_start_row_half_distance = "STACKING_START_ROW_HALF_DISTANCE"
+stacking_start_row_enabled = "STACKING_START_ROW_ENABLED"
+stacking_start_slot_position = "STACKING_START_SLOT_POSITION"
+stacking_start_slot_half_distance = "STACKING_START_SLOT_HALF_DISTANCE"
+stacking_start_slot_enabled = "STACKING_START_SLOT_ENABLED"
 
 
 [csv.parameters.filter_columns]

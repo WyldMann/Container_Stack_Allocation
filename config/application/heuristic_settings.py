@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass, fields
 
 BLOCK_STACKING_START_HALF_DISTANCE = 2.0
+STACKING_START_AXES = ("row", "slot")
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,18 @@ class StackingStartPreference:
 
 
 STACKING_START_OFF = StackingStartPreference("off")
+
+
+@dataclass(frozen=True)
+class BlockStackingStart:
+    row: StackingStartPreference | None = None
+    slot: StackingStartPreference | None = None
+
+    @classmethod
+    def from_preference(cls, preference: StackingStartPreference) -> "BlockStackingStart":
+        if preference.axis == "off":
+            return cls()
+        return cls(**{preference.axis: preference})
 
 
 @dataclass(frozen=True)

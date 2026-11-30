@@ -3,7 +3,7 @@
 from math import isfinite
 from dataclasses import asdict
 
-from config.application.heuristic_settings import BLOCK_STACKING_START_HALF_DISTANCE
+from config.application.heuristic_settings import BLOCK_STACKING_START_HALF_DISTANCE, STACKING_START_AXES
 from entities.container import DummyContainer
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 
@@ -80,11 +80,13 @@ def block_equipment_codes(block):
 def stacking_start_view(yard, block):
     override = yard.stacking_start_by_block.get(block.getId())
     effective = asdict(yard.stackingStartForBlock(block))
-    if effective["axis"] != "off" and effective["half_distance"] is None:
-        effective["half_distance"] = BLOCK_STACKING_START_HALF_DISTANCE
+    for preference in effective.values():
+        if preference is not None and preference["half_distance"] is None:
+            preference["half_distance"] = BLOCK_STACKING_START_HALF_DISTANCE
     return {"override": asdict(override) if override is not None else None, "effective": effective,
             "half_distance_if_blank": BLOCK_STACKING_START_HALF_DISTANCE,
-            "error": yard.stackingStartError(block, override)}
+            "error": {axis: yard.stackingStartError(block, getattr(override, axis, None))
+                      for axis in STACKING_START_AXES}}
 
 
 def yard_view(yard):

@@ -1,5 +1,9 @@
 "use strict";
 
+function halfScoreMultiplier(distance, halfDistance) {
+  return 2 ** (-distance / halfDistance);
+}
+
 function createPlacementGraphs(read, keys) {
   const format = new Intl.NumberFormat("en", {maximumSignificantDigits: 4});
   const label = value => value !== 0 && (Math.abs(value) < 0.001 || Math.abs(value) >= 1e5)
@@ -54,7 +58,7 @@ function createPlacementGraphs(read, keys) {
   }
 
   function decay(weight, half, end) {
-    const at = distance => weight * 2 ** (-distance / half);
+    const at = distance => weight * halfScoreMultiplier(distance, half);
     return series([...sample(0, half, at, 20), ...sample(half, end, at).slice(1)]);
   }
 

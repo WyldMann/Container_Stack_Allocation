@@ -3,7 +3,7 @@ import warnings
 from contextlib import contextmanager
 
 from config import FeasibilitySettings, HeuristicSettings
-from config.application.heuristic_settings import STACKING_START_OFF, StackingStartPreference
+from config.application.heuristic_settings import STACKING_START_AXES, BlockStackingStart, StackingStartPreference
 
 from .assign_result import AssignResult, CandidateEvaluation
 from .heuristic_model import HeuristicModel
@@ -41,7 +41,7 @@ class Yard:
                  border_access_policies: dict[str, BlockBorderAccessPolicy] | None = None,
                  feasibility_settings: FeasibilitySettings | None = None,
                  heuristic_settings: HeuristicSettings | None = None,
-                 stacking_start_by_block: dict[str, StackingStartPreference] | None = None) -> None:
+                 stacking_start_by_block: dict[str, BlockStackingStart | StackingStartPreference] | None = None) -> None:
 
         if removed_slots_input is None: removed_slots_input = []
         if parameters_input is None: parameters_input = []
@@ -52,7 +52,10 @@ class Yard:
 
         self.feasibility = PlacementFeasibility(settings=feasibility_settings)
         self.model = HeuristicModel(settings=heuristic_settings)
-        self.stacking_start_by_block = dict(stacking_start_by_block or {})
+        self.stacking_start_by_block = {
+            block_id: BlockStackingStart.from_preference(start) if isinstance(start, StackingStartPreference) else start
+            for block_id, start in (stacking_start_by_block or {}).items()
+        }
         self.border_access_policies = (
             dict(border_access_policies) if border_access_policies is not None else {}
         )
@@ -885,11 +888,13 @@ class Yard:
             return f"Block {block.getCode()} has {limit} {start.axis}{'' if limit == 1 else 's'}. Choose a start from 1 to {limit}."
         return None
 
-    def stackingStartForBlock(self, block: Block) -> StackingStartPreference:
+    def stackingStartForBlock(self, block: Block) -> BlockStackingStart:
         override = self.stacking_start_by_block.get(block.getId())
-        if override is not None and override.enabled and self.stackingStartError(block, override) is None:
-            return override
-        return STACKING_START_OFF
+        return BlockStackingStart(**{
+            axis: preference for axis in STACKING_START_AXES
+            if (preference := getattr(override, axis, None)) is not None
+            and preference.enabled and self.stackingStartError(block, preference) is None
+        })
 
     def bestCoordCandidate(
         self, container, candidate_coordinates: list[tuple[str, int, int, int]], *,
@@ -947,16 +952,20 @@ class Yard:
                 )
             overcapacity_tiers = 0
             capacity_multiplier = 1.0
-            stacking_start_multiplier = 1.0
+            row_start_multiplier = slot_start_multiplier = 1.0
             start = stacking_starts[block_id]
-            if score_capacity or start.axis != "off":
+            if score_capacity or start.row is not None or start.slot is not None:
                 proposal = PlacementProposal(block_id, row, slot, tier, container.getContSize())
-                stacking_start_multiplier = self.model.stackingStartMultiplier(proposal, start)
+                if start.row is not None:
+                    row_start_multiplier = self.model.stackingStartMultiplier(proposal, start.row)
+                if start.slot is not None:
+                    slot_start_multiplier = self.model.stackingStartMultiplier(proposal, start.slot)
                 if score_capacity:
                     overcapacity_tiers = max(0, tier + 1 - min(
                         block.getStack(r, s).getMaxTier() for _, r, s in proposal.footprint
                     ))
                     capacity_multiplier = self.model.settings.overcapacity_tier_multiplier ** overcapacity_tiers
+            stacking_start_multiplier = row_start_multiplier * slot_start_multiplier
             candidates.append(CandidateEvaluation(
                 coordinate, self.getStack(block_id, row, slot).getParameters(),
                 mass, equipment, distance, cluster,
@@ -967,6 +976,7 @@ class Yard:
                 stacking_safety_multiplier=stacking_safety,
                 capacity_multiplier=capacity_multiplier, overcapacity_tiers=overcapacity_tiers,
                 stacking_start_multiplier=stacking_start_multiplier,
+                stacking_start_row_multiplier=row_start_multiplier, stacking_start_slot_multiplier=slot_start_multiplier,
             ))
         return sorted(
             candidates,

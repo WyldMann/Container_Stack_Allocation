@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from config.application.heuristic_settings import StackingStartPreference
+from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from repository.block_settings import (
     BlockSettings, access_policies, block_settings_csv, policies_csv, read_block_settings, read_policies,
@@ -68,6 +68,7 @@ class BlockSettingsTests(unittest.TestCase):
             dict(block_id="10", above=False, below=True, left=True, right=True),
         ]})
         desired = {"axis": "row", "position": 2, "half_distance": 1.5, "enabled": True}
+        slot = {"axis": "slot", "position": 2, "half_distance": None, "enabled": False}
         edit = {"op": "update_block_stacking_start", **identity, "block_id": "10"}
         session.request(edit | {"preference": desired})
         session.request(edit | {"block_id": "11", "preference": {"axis": "off"}})
@@ -80,14 +81,15 @@ class BlockSettingsTests(unittest.TestCase):
                 save = {"op": "save_block_settings", **identity, "block_id": "10"}
                 saved = session.request(save)
                 self.assertEqual(read_block_settings(saved["text"]), {
-                    "10": BlockSettings(BlockBorderAccessPolicy(above=False), StackingStartPreference(**desired)),
+                    "10": BlockSettings(BlockBorderAccessPolicy(above=False),
+                                        BlockStackingStart(StackingStartPreference(**desired), StackingStartPreference(**slot))),
                     "999": other,
                 })
                 records = draft["files"]["block_settings"]
                 records["content"] = saved["text"]
                 branch = public_preview(prepare_scenario(draft))["branches"][0]
                 blocks = {block["id"]: block for block in branch["yard_map"]["blocks"]}
-                self.assertEqual(blocks["10"]["stacking_start"]["override"], desired)
+                self.assertEqual(blocks["10"]["stacking_start"]["override"], {"row": desired, "slot": slot})
                 self.assertFalse(blocks["10"]["border_access"]["above"])
                 self.assertIsNone(blocks["11"]["stacking_start"]["override"])
 
@@ -95,8 +97,8 @@ class BlockSettingsTests(unittest.TestCase):
                 session.request(edit | {"preference": disabled})
                 records["content"] = session.request(save)["text"]
                 block = public_preview(prepare_scenario(draft))["branches"][0]["yard_map"]["blocks"][0]
-                self.assertEqual(block["stacking_start"]["override"], disabled)
-                self.assertEqual(block["stacking_start"]["effective"]["axis"], "off")
+                self.assertEqual(block["stacking_start"]["override"], {"row": disabled, "slot": slot})
+                self.assertEqual(block["stacking_start"]["effective"], {"row": None, "slot": None})
 
                 session.request(edit | {"preference": None})
                 saved = session.request(save)
@@ -141,7 +143,7 @@ class BlockSettingsTests(unittest.TestCase):
         preview = public_preview(prepare_scenario(draft))
         block, = preview["branches"][0]["yard_map"]["blocks"]
         self.assertFalse(block["border_access"]["above"])
-        self.assertEqual(block["stacking_start"]["effective"]["position"], 2)
+        self.assertEqual(block["stacking_start"]["effective"]["row"]["position"], 2)
         self.assertIn("block_settings", preview["datasets"])
 
     def test_live_changes_affect_first_step_and_lock_after_start(self):

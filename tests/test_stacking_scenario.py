@@ -606,11 +606,12 @@ class ScenarioTests(unittest.TestCase):
         preview = session.request({"op": "preview", "draft": self.payload})
         blocks = {block["id"]: block for block in preview["preview"]["branches"][0]["yard_map"]["blocks"]}
         saved_b = config["stacking_start_by_block"]["JKT74"]["11"]
-        self.assertEqual(blocks["11"]["stacking_start"]["override"], saved_b | {"enabled": False})
-        self.assertEqual(blocks["11"]["stacking_start"]["effective"]["axis"], "off")
+        self.assertEqual(blocks["11"]["stacking_start"]["override"]["slot"], saved_b | {"enabled": False})
+        self.assertEqual(blocks["11"]["stacking_start"]["effective"], {"row": None, "slot": None})
         request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
         calculation = session.request({"op": "suggest", **request})["calculation"]
-        self.assertNotIn("stacking_start_multiplier", calculation["enabled_multipliers"])
+        self.assertNotIn("stacking_start_row_multiplier", calculation["enabled_multipliers"])
+        self.assertNotIn("stacking_start_slot_multiplier", calculation["enabled_multipliers"])
         self.assertTrue(all(candidate["stacking_start_multiplier"] == 1 for candidate in calculation["candidates"]))
         suggest = {"op": "suggest", **request}
         edit = {"op": "update_block_stacking_start", "block_id": "10", **request}
@@ -623,7 +624,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(session.request(suggest), original)
         stored_a = {"axis": "row", "position": 2, "half_distance": None, "enabled": False}
         view = session.request(edit | {"preference": stored_a})
-        self.assertEqual(view["override"], stored_a)
+        self.assertEqual(view["override"]["row"], stored_a)
         self.assertEqual(session.request(suggest), original)
         session.request(edit | {"preference": stored_a | {"enabled": True}})
         refreshed = session.request(suggest)
@@ -632,16 +633,25 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(candidates["A", 2, 1]["stacking_start_multiplier"], 1)
         self.assertAlmostEqual(candidates["A", 1, 2]["stacking_start_multiplier"], 2 ** -0.5)
         self.assertEqual(candidates["B", 1, 1]["stacking_start_multiplier"], 0.25)
+        a_slot = {"axis": "slot", "position": 4, "half_distance": 2, "enabled": True}
+        combined = session.request(edit | {"preference": a_slot})
+        self.assertEqual(combined["effective"]["row"]["position"], 2)
+        self.assertEqual(combined["effective"]["slot"], a_slot)
+        combined_candidates = session.request(suggest)["calculation"]["candidates"]
+        candidate = next(item for item in combined_candidates if (item["block"], item["row"], item["slot"]) == ("A", 1, 2))
+        self.assertAlmostEqual(candidate["stacking_start_row_multiplier"], 2 ** -0.5)
+        self.assertEqual(candidate["stacking_start_slot_multiplier"], 0.5)
+        self.assertAlmostEqual(candidate["stacking_start_multiplier"], 2 ** -1.5)
         disabled = session.request(edit | {"preference": stored_a})
-        self.assertEqual(disabled["effective"]["axis"], "off")
-        self.assertEqual(disabled["override"], stored_a)
+        self.assertIsNone(disabled["effective"]["row"])
+        self.assertEqual(disabled["override"], {"row": stored_a, "slot": a_slot})
         coefficients = {(candidate["block"], candidate["row"], candidate["slot"]): candidate["stacking_start_multiplier"]
                         for candidate in session.request(suggest)["calculation"]["candidates"]}
-        self.assertEqual(coefficients["A", 1, 2], 1)
+        self.assertEqual(coefficients["A", 1, 2], 0.5)
         self.assertEqual(coefficients["B", 1, 1], 0.25)
         cleared = session.request(edit | {"preference": None})
         self.assertIsNone(cleared["override"])
-        self.assertEqual(cleared["effective"]["axis"], "off")
+        self.assertEqual(cleared["effective"], {"row": None, "slot": None})
         session.request({"op": "step", "position": 1, **request})
         with self.assertRaisesRegex(SimulationError, "Stacking start is locked"):
             session.request(edit | {"preference": {"axis": "off"}})
@@ -842,7 +852,9 @@ class ScenarioTests(unittest.TestCase):
 
     def test_simulation_trace_only_lists_locations_passing_parameter_selection(self):
         config = tomllib.loads(self.payload["config_toml"])
-        config["stacking_start_by_block"] = {"JKT74": {"10": {"axis": "row", "position": 1, "enabled": True}}}
+        config["stacking_start_by_block"] = {"JKT74": {"10": {
+            "row": {"position": 1, "enabled": True}, "slot": {"position": 1, "enabled": True},
+        }}}
         self.payload["config_toml"] = dump_toml(config)
         self.rows["parameters"] = [dict(parameter_id="38", parameter_name="20 ft", container_size="20",
                                          container_size_score="2", terminal_id="1", branch_id="2")]
@@ -863,8 +875,9 @@ class ScenarioTests(unittest.TestCase):
         candidate, = candidates
         self.assertTrue(candidate["selected"])
         self.assertEqual((candidate["row"], candidate["slot"]), (2, 3))
-        self.assertIn("stacking_start_multiplier", calculation["enabled_multipliers"])
-        self.assertAlmostEqual(candidate["stacking_start_multiplier"], 2 ** -0.5)
+        self.assertIn("stacking_start_row_multiplier", calculation["enabled_multipliers"])
+        self.assertIn("stacking_start_slot_multiplier", calculation["enabled_multipliers"])
+        self.assertAlmostEqual(candidate["stacking_start_multiplier"], 2 ** -1.5)
         self.assertAlmostEqual(candidate["score"], candidate["mass_multiplier"] *
                                candidate["distance_multiplier"] * candidate["cluster_multiplier"] *
                                candidate["stacking_start_multiplier"])

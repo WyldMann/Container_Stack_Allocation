@@ -133,9 +133,12 @@ function layoutYardBlocks(blocks) {
   return layouts[0];
 }
 
-function blockStackingStartEditor(block, onChange) {
+const stackingStartAxes = ["row", "slot"];
+
+function blockStackingStartEditor(block, axis, onChange) {
+  const axisLabel = axis === "row" ? "Row" : "Slot";
   const fields = el("fieldset", undefined, "yard-stacking-start-fields");
-  fields.append(el("legend", "Start stacking from"));
+  fields.append(el("legend", axisLabel));
   const enabled = el("input");
   enabled.type = "checkbox";
   enabled.setAttribute("role", "switch");
@@ -146,15 +149,10 @@ function blockStackingStartEditor(block, onChange) {
   const enabledLabel = el("label", "Enable", "yard-stacking-start-toggle");
   enabledLabel.append(toggle);
   fields.append(enabledLabel);
-  const mode = el("select");
-  for (const [value, label] of [["row", "Row"], ["slot", "Slot"]]) {
-    const option = el("option", label);
-    option.value = value;
-    mode.append(option);
-  }
   const position = el("input");
   position.type = "number";
   position.min = "1";
+  position.max = String(axis === "row" ? block.rows : block.slots);
   position.step = "1";
   position.required = true;
   const half = el("input");
@@ -162,7 +160,7 @@ function blockStackingStartEditor(block, onChange) {
   half.min = "0";
   half.step = "any";
   const options = el("div", undefined, "yard-stacking-start-options");
-  for (const [label, input] of [["Preference", mode], ["Start number", position], ["Distance for half score", half]]) {
+  for (const [label, input] of [[axisLabel + " number", position], ["Distance for half score", half]]) {
     const field = el("label", label);
     field.append(input);
     options.append(field);
@@ -173,61 +171,106 @@ function blockStackingStartEditor(block, onChange) {
   const feedback = el("p", undefined, "yard-settings-feedback not-ready");
   feedback.setAttribute("role", "status");
   const graph = createPlacementGraphs(path => {
-    const {override, effective, error, half_distance_if_blank} = block.stacking_start;
-    const {axis, position, half_distance} = error ? effective : override ?? effective;
-    if (path === stackingStartAxisPath) return JSON.stringify(axis);
-    if (path === stackingStartPositionPath) return String(position);
-    if (path === stackingStartHalfDistancePath) return String(half_distance ?? half_distance_if_blank);
+    const {override, error, half_distance_if_blank} = block.stacking_start;
+    const preference = error[axis] ? null : override?.[axis];
+    if (path === stackingStartAxisPath) return JSON.stringify(preference?.axis ?? "off");
+    if (path === stackingStartPositionPath) return String(preference?.position);
+    if (path === stackingStartHalfDistancePath) return String(preference?.half_distance ?? half_distance_if_blank);
   }, ["stackingStart"]).stackingStart;
-
-  function updateLimits() {
-    position.max = String(mode.value === "row" ? block.rows : block.slots);
-  }
+  graph.element.querySelector("figcaption").textContent = axisLabel + " preference score";
+  fields.append(effectiveLabel, feedback, graph.element);
 
   function sync() {
     const {override, effective, error, half_distance_if_blank} = block.stacking_start;
-    enabled.checked = override?.enabled === true;
-    mode.value = override?.axis === "slot" ? "slot" : "row";
-    position.value = override?.position ?? 1;
-    half.value = override?.half_distance ?? "";
+    const preference = override?.[axis];
+    const active = effective[axis];
+    enabled.checked = preference?.enabled === true;
+    position.value = preference?.position ?? 1;
+    half.value = preference?.half_distance ?? "";
     half.placeholder = String(half_distance_if_blank);
-    options.classList.toggle("is-scoring-off", !effective.enabled);
-    effectiveLabel.textContent = effective.enabled ? "Active preference · " + stackingStartLabel(effective) :
-      "Scoring is off for this block.";
-    feedback.textContent = error ?? "";
-    updateLimits();
+    options.classList.toggle("is-scoring-off", !active);
+    effectiveLabel.textContent = active ? "Active preference · " + stackingStartLabel(active) :
+      axisLabel + " scoring is off.";
+    feedback.textContent = error[axis] ?? "";
     graph.update();
   }
 
   async function commit() {
     if (!position.checkValidity()) {
-      enabled.checked = block.stacking_start.override?.enabled === true;
+      enabled.checked = block.stacking_start.override?.[axis]?.enabled === true;
       feedback.textContent = "Choose a whole number from 1 to " + position.max + ".";
       return;
     }
     if (!half.checkValidity() || (half.value && !(half.valueAsNumber > 0))) {
-      enabled.checked = block.stacking_start.override?.enabled === true;
+      enabled.checked = block.stacking_start.override?.[axis]?.enabled === true;
       feedback.textContent = "Enter a positive half-score distance or leave it blank to use 2.";
       return;
     }
-    const preference = {axis: mode.value, position: position.valueAsNumber,
+    const preference = {axis, position: position.valueAsNumber,
       half_distance: half.value ? half.valueAsNumber : null, enabled: enabled.checked};
     await onChange(preference, sync, text => {
-      enabled.checked = block.stacking_start.override?.enabled === true;
+      enabled.checked = block.stacking_start.override?.[axis]?.enabled === true;
       feedback.textContent = text;
     });
   }
 
   enabled.addEventListener("change", commit);
-  mode.addEventListener("change", () => {
-    updateLimits();
-    if (!position.checkValidity()) position.value = "1";
-    commit();
-  });
   position.addEventListener("change", commit);
   half.addEventListener("change", commit);
   sync();
-  return {fields, effectiveLabel, feedback, graph};
+  return {fields, graph};
+}
+
+function blockStackingStartHeatmap(block) {
+  const element = el("div", undefined, "yard-stacking-heatmap");
+  const viewport = el("div", undefined, "yard-stacking-heatmap-scroll");
+  viewport.tabIndex = 0;
+  viewport.setAttribute("role", "region");
+  viewport.setAttribute("aria-label", "Row and slot multiplier grid");
+  const table = el("table");
+  const head = el("thead");
+  const headings = el("tr");
+  headings.append(el("th", "Row / slot"));
+  for (let slot = 1; slot <= block.slots; slot++) {
+    const heading = el("th", slot);
+    heading.scope = "col";
+    headings.append(heading);
+  }
+  head.append(headings);
+  const body = el("tbody");
+  const cells = Array.from({length: block.rows}, (_, index) => {
+    const row = el("tr");
+    const heading = el("th", index + 1);
+    heading.scope = "row";
+    const rowCells = Array.from({length: block.slots}, () => el("td"));
+    row.append(heading, ...rowCells);
+    body.append(row);
+    return rowCells;
+  });
+  table.append(el("caption", "Combined row and slot multiplier"), head, body);
+  viewport.append(table);
+  element.append(viewport, el("p", "For a 40 ft container, use the higher value of its two slots.", "yard-caption"));
+
+  function multipliers(count, preference) {
+    return Array.from({length: count}, (_, index) => preference ?
+      halfScoreMultiplier(Math.abs(index + 1 - preference.position), preference.half_distance) : 1);
+  }
+
+  function update() {
+    const {row, slot} = block.stacking_start.effective;
+    const rowFactors = multipliers(block.rows, row);
+    const slotFactors = multipliers(block.slots, slot);
+    cells.forEach((rowCells, rowIndex) => rowCells.forEach((cell, slotIndex) => {
+      const value = rowFactors[rowIndex] * slotFactors[slotIndex];
+      cell.textContent = value > 0 && value < 0.01 ? "<0.01" : value.toFixed(2);
+      cell.title = value.toPrecision(4) + "×";
+      cell.style.setProperty("--heatmap-strength", value * 100 + "%");
+      cell.classList.toggle("is-strong", value >= 0.81);
+    }));
+  }
+
+  update();
+  return {element, update};
 }
 
 function createYardMap(branch, branches = [branch], mapOptions = {}) {
@@ -268,8 +311,12 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const start = block.stacking_start?.override;
     const savedStart = block.saved_stacking_start;
     return accessSides.some(([side]) => block.border_access[side] !== block.saved_border_access[side]) ||
-      start?.axis !== savedStart?.axis || start?.position !== savedStart?.position ||
-      start?.half_distance !== savedStart?.half_distance || start?.enabled !== savedStart?.enabled;
+      stackingStartAxes.some(axis => {
+        const current = start?.[axis];
+        const saved = savedStart?.[axis];
+        return current?.position !== saved?.position || current?.half_distance !== saved?.half_distance ||
+          current?.enabled !== saved?.enabled;
+      });
   }
   function syncBlockSettingsControls() {
     for (const controls of borderControls.values()) controls.forEach(control => control.setLocked());
@@ -366,20 +413,29 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       status.textContent = text;
       status.classList.toggle("not-ready", error);
     };
-    const start = block.stacking_start && blockStackingStartEditor(block, (preference, sync, reportError) => {
+    const updateStart = (preference, sync, reportError) => {
       if (!blockSettingsEditable || !mapOptions.onStackingStart) return;
       return changeBlockSettings(async () => {
         block.stacking_start = await mapOptions.onStackingStart(block, preference);
         sync();
+        heatmap.update();
       }, reportError);
-    });
+    };
+    const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
+    const heatmap = starts.length ? blockStackingStartHeatmap(block) : null;
     dialog.append(el("h4", title), lock, borders);
-    if (start) dialog.append(start.fields, start.effectiveLabel, start.feedback, start.graph.element);
+    if (heatmap) {
+      const preferences = el("fieldset", undefined, "yard-stacking-starts");
+      preferences.append(el("legend", "Start stacking from"), ...starts.map(start => start.fields), heatmap.element);
+      dialog.append(preferences);
+    }
     dialog.append(status, actions);
     activeSettings = {report, paintBorders: () => switches.forEach(control => control.paint()), sync() {
       lock.hidden = blockSettingsEditable;
       switches.forEach(control => control.setLocked());
-      if (start) start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
+      for (const start of starts) {
+        start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
+      }
       const canSave = mapOptions.onSave && settingsChanged(block);
       save.disabled = blockSettingsPending || !canSave;
       save.dataset.accessLocked = String(!canSave);
@@ -389,7 +445,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     close.addEventListener("click", () => dialog.close());
     dialog.addEventListener("cancel", event => { if (blockSettingsPending) event.preventDefault(); });
     dialog.addEventListener("close", () => {
-      start?.graph.disconnect();
+      starts.forEach(start => start.graph.disconnect());
       dialog.remove();
       activeSettings = undefined;
     });

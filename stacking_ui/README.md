@@ -59,12 +59,13 @@ includes left and right approaches when side access is enabled and an RS is regi
 The switches lock after the first inbound row is processed.
 Unlisted blocks default to all four borders open.
 
-The **Enable** switch under **Start stacking from** in **Block settings** starts
-off for each block. Choose **Row** or **Slot** and set the start number while
-scoring is off. The grey fields remain editable. An empty half-score distance
-uses two rows or slots. Turn the switch on to apply that block’s preference
-immediately.
-**Save block settings** keeps the switch state and the preference. Block settings
+Under **Start stacking from** in **Block settings**, **Row** and **Slot** each
+have their own **Enable** switch, position, and half-score distance. The switches
+start off for each block and the grey fields remain editable. An empty half-score
+distance uses two rows or slots. When both switches are on, the placement score is
+multiplied by both factors. The slot factor uses the nearer slot of a 40 ft pair.
+The heatmap below **Row** and **Slot** shows the combined multiplier at each position.
+**Save block settings** keeps both switch states and preferences. Block settings
 lock after the branch processes its first inbound row.
 
 **Save block settings** saves both settings for the selected block. The button
@@ -82,12 +83,12 @@ the downloaded CSV under **Block settings**. In the desktop launcher,
 
 `block_settings.csv` uses `BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT` with `TRUE` or `FALSE` for each
 border. `BLOCK_ID` must match the current `yard_block.csv`. The optional
-`STACKING_START_AXIS`, `STACKING_START_POSITION`,
-`STACKING_START_HALF_DISTANCE`, and `STACKING_START_ENABLED` columns store block
-preferences. A missing switch value is off. An axis of `inherit` clears any
-legacy TOML preference for that block. Existing access-only CSVs and legacy
-TOML preferences still load. Older configurations and CSV folders may still use
-the `block_accessibility` name.
+`STACKING_START_ROW_POSITION`, `STACKING_START_ROW_HALF_DISTANCE`, and
+`STACKING_START_ROW_ENABLED` columns store the row preference. `STACKING_START_SLOT_`
+columns store the slot preference using the same names. A missing switch value is
+off. Legacy `STACKING_START_AXIS` records load into the specified row or slot.
+An axis of `inherit` clears a legacy TOML preference for that block. Older
+configurations and CSV folders may still use the `block_accessibility` name.
 
 **Pyramid stacking** has two independent switches, both on by default:
 **Reduce score as the tier gap grows** applies the declining score curve, and

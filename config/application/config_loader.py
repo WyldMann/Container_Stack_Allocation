@@ -4,7 +4,7 @@ import tomllib
 
 from .feasibility_settings import FeasibilitySettings
 from .application_settings import ApplicationSettings
-from .heuristic_settings import HeuristicSettings, StackingStartPreference
+from .heuristic_settings import BlockStackingStart, HeuristicSettings, StackingStartPreference
 
 
 class ConfigurationError(ValueError):
@@ -90,7 +90,7 @@ def load_config(path: str | Path) -> ApplicationSettings:
     return parse_config(_read_document(path))
 
 
-def _parse_stacking_start_by_block(document: dict) -> dict[str, dict[str, StackingStartPreference]]:
+def _parse_stacking_start_by_block(document: dict) -> dict[str, dict[str, BlockStackingStart]]:
     section = document.get("stacking_start_by_block", {})
     if not isinstance(section, dict):
         raise ConfigurationError("'stacking_start_by_block' must be a table of branches.")
@@ -106,7 +106,14 @@ def _parse_stacking_start_by_block(document: dict) -> dict[str, dict[str, Stacki
             if not isinstance(block_id, str) or not block_id.strip() or not isinstance(settings, dict):
                 raise ConfigurationError(f"Each stacking start block in {code} must have an ID and settings.")
             try:
-                preferences[code][block_id] = StackingStartPreference(**settings)
+                if "axis" in settings:
+                    start = BlockStackingStart.from_preference(StackingStartPreference(**settings))
+                else:
+                    start = BlockStackingStart(**{
+                        axis: StackingStartPreference(axis=axis, **preference)
+                        for axis, preference in settings.items()
+                    })
+                preferences[code][block_id] = start
             except (TypeError, ValueError, OverflowError) as error:
                 raise ConfigurationError(f"Invalid stacking start for block {block_id} in {code}: {error}") from error
     return {branch: blocks for branch, blocks in preferences.items() if blocks}
