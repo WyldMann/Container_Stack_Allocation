@@ -135,10 +135,19 @@ function layoutYardBlocks(blocks) {
 
 const stackingStartAxes = ["row", "slot"];
 
+function stackingStartLegend(label) {
+  const legend = el("legend", label);
+  const lock = el("span", undefined, "yard-access-lock yard-stacking-start-lock");
+  lock.setAttribute("aria-hidden", "true");
+  lock.title = "Locked for this run";
+  legend.append(lock);
+  return legend;
+}
+
 function blockStackingStartEditor(block, axis, onChange) {
   const axisLabel = axis === "row" ? "Row" : "Slot";
   const fields = el("fieldset", undefined, "yard-stacking-start-fields");
-  fields.append(el("legend", axisLabel));
+  fields.append(stackingStartLegend(axisLabel));
   const enabled = el("input");
   enabled.type = "checkbox";
   enabled.setAttribute("role", "switch");
@@ -423,21 +432,16 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     };
     const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
     const heatmap = starts.length ? blockStackingStartHeatmap(block) : null;
-    const startLock = el("span", undefined, "yard-access-lock yard-stacking-start-lock");
-    startLock.setAttribute("aria-hidden", "true");
-    startLock.title = "Locked for this run";
     dialog.append(el("h4", title), lock, borders);
     if (heatmap) {
       const preferences = el("fieldset", undefined, "yard-stacking-starts");
-      const legend = el("legend", "Start stacking from");
-      legend.append(startLock);
-      preferences.append(legend, ...starts.map(start => start.fields), heatmap.element);
+      preferences.append(stackingStartLegend("Start stacking from"), ...starts.map(start => start.fields), heatmap.element);
       dialog.append(preferences);
     }
     dialog.append(status, actions);
     activeSettings = {report, paintBorders: () => switches.forEach(control => control.paint()), sync() {
       lock.hidden = blockSettingsEditable;
-      startLock.hidden = blockSettingsEditable;
+      dialog.classList.toggle("is-run-locked", !blockSettingsEditable);
       switches.forEach(control => control.setLocked());
       for (const start of starts) {
         start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
