@@ -39,7 +39,7 @@ block_id = "BLOCK_ID"
 row_no = "ROW_NO"
 slot_no = "SLOT_NO"
 
-[csv.block_accessibility.columns]
+[csv.block_settings.columns]
 block_id = "BLOCK_ID"
 above = "ABOVE"
 below = "BELOW"

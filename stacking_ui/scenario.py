@@ -20,7 +20,7 @@ from entities import Container, Yard
 from entities.bad_yard_data import BadYardData, PlacementRejected
 from repository import CSVLoader, InputError, load_yard_inputs
 from repository.repository import Repository
-from repository.block_accessibility import block_settings, stacking_start_overrides
+from repository.block_settings import block_settings, stacking_start_overrides
 from utils import parse_optional_finite_float, strGeneralize
 
 from .configuration import configuration, draft_files, dump_toml, portable_input
@@ -208,7 +208,7 @@ def _build_branch(branch, inputs, settings, profiles, source_records):
     known_blocks = {strGeneralize(row["block_id"]) for _, row, _ in source_records["yard_blocks"]}
     known_coords = {(strGeneralize(row["branch_id"]), strGeneralize(row["block_code"]))
                     for _, row, _ in source_records["yard_blocks"]}
-    for name in ("removed_slots", "yard_planning", "existing_containers", "block_accessibility"):
+    for name in ("removed_slots", "yard_planning", "existing_containers", "block_settings"):
         for origin, raw, scope in source_records[name]:
             if not in_scope(scope):
                 continue
@@ -251,15 +251,15 @@ def _build_branch(branch, inputs, settings, profiles, source_records):
 
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")
-        blocks = block_settings(inputs.get("block_accessibility", []))
+        settings_by_block = block_settings(inputs.get("block_settings", []))
         yard = Yard(
             yard_blocks_input=inputs["yard_blocks"], removed_slots_input=inputs["removed_slots"],
             parameters_input=inputs["parameters"], yard_planning_input=inputs["yard_planning"],
             containers_input=existing_containers, equipment_input=inputs["master_equipment"],
             equipment_locations_input=inputs["equipment_history"],
-            border_access_policies={block_id: block.border_access for block_id, block in blocks.items()},
+            border_access_policies={block_id: block.border_access for block_id, block in settings_by_block.items()},
             feasibility_settings=settings.feasibility, heuristic_settings=settings.heuristic,
-            stacking_start_by_block=stacking_start_overrides(blocks, settings.stacking_start_by_block.get(code)),
+            stacking_start_by_block=stacking_start_overrides(settings_by_block, settings.stacking_start_by_block.get(code)),
         )
     branch["yard"] = yard
     for warning in recorded:

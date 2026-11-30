@@ -16,7 +16,7 @@ from config import DEFAULT_STACKING_INPUT_CONFIG_FILE
 from config.application.input_config import load_input_config
 from entities.container import DummyContainer
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
-from repository.block_accessibility import BlockSettings, access_policies, block_settings_csv, read_block_settings
+from repository.block_settings import BlockSettings, access_policies, block_settings_csv, read_block_settings
 
 from .comparison import compare_yard
 from .configuration import PROJECT_ROOT, read_project_tomls, save_project_toml, validate_project_toml
@@ -68,7 +68,9 @@ class SimulationSession:
         if operation in ("save_block_settings", "save_block_access"):
             return self.save_block_settings(request)
         if operation in ("restore_block_settings", "restore_block_access"):
-            return self.write_block_access(read_block_settings(request.get("text", "")))
+            return self.write_block_settings(read_block_settings(request.get("text", "")))
+        if operation in ("block_settings_csv", "block_access_csv"):
+            return self.read_block_settings_csv()
         if operation == "bundled_csvs":
             return self.bundled_csvs()
         if operation == "preview":
@@ -124,10 +126,10 @@ class SimulationSession:
             raise SimulationError("Block access is locked after this branch starts. Generate a fresh preview to change it.")
         records = request.get("policies")
         if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
-            raise SimulationError("Supply block accessibility records.")
+            raise SimulationError("Supply block border access records.")
         policies = access_policies(records)
         if set(policies) - set(branch["yard"].blocks_by_id):
-            raise SimulationError("Block accessibility refers to an unknown block in this branch.")
+            raise SimulationError("Block border access refers to an unknown block in this branch.")
         branch["yard"].border_access_policies.update(policies)
         simulation.invalidate_suggestion(code)
         return {block_id: asdict(policy) for block_id, policy in policies.items()}
@@ -164,16 +166,25 @@ class SimulationSession:
             simulation.invalidate_suggestion(code)
         return stacking_start_view(yard, block)
 
-    def block_access_path(self):
+    def block_settings_path(self):
         settings = load_input_config(DEFAULT_STACKING_INPUT_CONFIG_FILE)
         path = settings.get("csv_files", {}).get(
-            "block_accessibility", PROJECT_ROOT / "data_container_stacking" / "block_accessibility.csv")
+            "block_settings", PROJECT_ROOT / "data_container_stacking" / "block_settings.csv")
         if not path.is_relative_to(PROJECT_ROOT) or path.suffix.lower() != ".csv":
-            raise SimulationError("Choose a block accessibility CSV inside the project.")
+            raise SimulationError("Choose a block settings CSV inside the project.")
         return path
 
-    def write_block_access(self, settings):
-        path = self.block_access_path()
+    def read_block_settings_csv(self):
+        path = self.block_settings_path()
+        try:
+            with path.open(encoding="utf-8", newline="") as stream:
+                text = stream.read()
+        except FileNotFoundError:
+            text = block_settings_csv({})
+        return {"name": path.name, "text": text}
+
+    def write_block_settings(self, settings):
+        path = self.block_settings_path()
         text = block_settings_csv(settings)
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=path.parent, encoding="utf-8", mode="w", newline="", delete=False) as stream:
@@ -194,32 +205,31 @@ class SimulationSession:
         block_id = request.get("block_id")
         if branch is None or not isinstance(block_id, str) or block_id not in branch["yard"].blocks_by_id:
             raise SimulationError("Select a known block in this branch to save its settings.")
-        path = self.block_access_path()
-        text = path.read_text(encoding="utf-8") if path.exists() else block_settings_csv({})
+        existing_csv = self.read_block_settings_csv()
         current = current_block_settings(branch["yard"], block_id)
         original = branch["saved_block_settings"][block_id]
         if current == original:
-            return {"name": path.name, "text": text}
-        settings = read_block_settings(text)
+            return existing_csv
+        settings = read_block_settings(existing_csv["text"])
         previous = settings.get(block_id)
         start = current.stacking_start
         if start is None and (original.stacking_start is not None or (previous and previous.stacking_start is not None)):
             start = "inherit"
         settings[block_id] = BlockSettings(current.border_access, start)
-        saved = self.write_block_access(settings)
+        saved = self.write_block_settings(settings)
         branch["saved_block_settings"][block_id] = current
         return saved
 
     def bundled_csvs(self):
         paths = load_input_config(DEFAULT_STACKING_INPUT_CONFIG_FILE)["csv_files"]
-        paths.setdefault("block_accessibility", self.block_access_path())
+        paths.setdefault("block_settings", self.block_settings_path())
         buffer = BytesIO()
         with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
             for path in sorted(set(paths.values())):
                 if not path.is_relative_to(PROJECT_ROOT):
                     raise SimulationError("Bundled CSV paths must stay inside the project.")
                 name = path.relative_to(PROJECT_ROOT).as_posix()
-                if path == self.block_access_path() and not path.exists():
+                if path == self.block_settings_path() and not path.exists():
                     archive.writestr(name, block_settings_csv({}))
                 else:
                     archive.write(path, name)

@@ -4,7 +4,7 @@ import tomllib
 
 from ..application import ConfigurationError
 from ..application.input_filters import read_filter_columns
-from .mapping_settings import CSVMappingProfile, SCHEMAS
+from .mapping_settings import CSVMappingProfile, SCHEMAS, normalize_block_settings_key
 
 
 def load_csv_mapping(path: str | Path) -> dict[str, CSVMappingProfile]:
@@ -40,7 +40,7 @@ def parse_mapping(document: dict, *, source: str = "csv") -> dict[str, CSVMappin
     if set(document) - {source}:
         raise ConfigurationError(f"Only the '{source}' section is allowed.")
 
-    definitions = document.get(source)
+    definitions = normalize_block_settings_key(document.get(source))
     if not isinstance(definitions, dict) or not definitions:
         raise ConfigurationError(f"'{source}' must contain at least one profile.")
 

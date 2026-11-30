@@ -8,15 +8,16 @@ import json
 import os
 from pathlib import Path
 import re
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from config import DEFAULT_STACKING_INPUT_CONFIG_FILE
 from config.application.input_config import parse_input_config
 from config.csv_import.mapping_loader import parse_mapping
+from config.csv_import.mapping_settings import normalize_block_settings_key
 from repository import CSVLoader, Repository
+from repository.block_settings import block_settings_csv
 from repository.branch_repository import BranchRepository
 from utils import strGeneralize
-from repository.block_accessibility import policies_csv
 
 from .configuration import PROJECT_ROOT, TOML_FILES, dump_toml, portable_input, read_project_tomls, read_toml
 
@@ -42,21 +43,31 @@ def project_snapshot(*, branch_code=None, data_dir=None):
     input_text = re.sub(r"(?ms)^[ \t]*\[sql(?:\.[^\]\n]+)?\][^\n]*\n.*?(?=^[ \t]*\[|\Z)", "", input_text)
     if branch_code is not None:
         inputs.setdefault("input", {}).setdefault("filters", {})["branch_code"] = [branch_code]
+    inputs["input"]["sources"] = normalize_block_settings_key(inputs["input"]["sources"])
+    inputs["csv"]["files"] = normalize_block_settings_key(inputs["csv"]["files"])
     base = DEFAULT_STACKING_INPUT_CONFIG_FILE.parent
     settings = parse_input_config(inputs, base_dir=base)
     files = settings["csv_files"]
-    empty_accessibility = {}
     if data_dir is not None:
         directory = Path(data_dir).resolve()
         files = {name: directory / path.name for name, path in files.items()}
+    csv_entries = {}
     for name, path in files.items():
         if not path.is_relative_to(PROJECT_ROOT) or path.suffix.casefold() != ".csv":
             raise ValueError(f"{name} must be a CSV path inside the project.")
-        if not path.is_file():
-            if name == "block_accessibility":
-                empty_accessibility[path] = policies_csv({})
-            else:
-                raise FileNotFoundError(f"Missing CSV for {name}: {path}")
+        source = path
+        if name == "block_settings":
+            if path.name == "block_accessibility.csv":
+                path = path.with_name("block_settings.csv")
+                if not source.is_file():
+                    source = path.resolve()
+            elif path.name == "block_settings.csv" and not path.is_file():
+                source = path.with_name("block_accessibility.csv").resolve()
+            if not source.is_relative_to(PROJECT_ROOT):
+                raise ValueError(f"{name} must be a CSV path inside the project.")
+        if name != "block_settings" and not source.is_file():
+            raise FileNotFoundError(f"Missing CSV for {name}: {source}")
+        csv_entries[path] = source if source.is_file() else None
         inputs["csv"]["files"][name] = Path(os.path.relpath(path, base)).as_posix()
     # Preserve the editor comments whenever the source already uses portable paths.
     documents["input_toml"] = input_text if read_toml(input_text, "Stacking inputs") == inputs else dump_toml(inputs)
@@ -69,11 +80,12 @@ def project_snapshot(*, branch_code=None, data_dir=None):
         archive.write(PROJECT_ROOT / "filewriter.py", "filewriter.py")
         for key, path in TOML_FILES.items():
             archive.writestr(path.relative_to(PROJECT_ROOT).as_posix(), documents[key])
-        for path in sorted(set(files.values())):
-            if path.is_file():
-                archive.write(path, path.relative_to(PROJECT_ROOT).as_posix())
-            elif path in empty_accessibility:
-                archive.writestr(path.relative_to(PROJECT_ROOT).as_posix(), empty_accessibility[path])
+        for path, source in sorted(csv_entries.items()):
+            name = path.relative_to(PROJECT_ROOT).as_posix()
+            if source is None:
+                archive.writestr(name, block_settings_csv({}))
+            else:
+                archive.write(source, name)
     return documents, buffer.getvalue()
 
 
@@ -101,7 +113,34 @@ def bundled_yard_branches(documents):
     return {"branches": choices, "default_code": default_code}
 
 
-def build(runtime, destination, *, branch_code=None, data_dir=None):
+def previous_block_settings_scope(previous_bundle, csv_snapshot, mapping_toml):
+    """Reuse browser saves when the previous package supplied the same CSVs and mappings."""
+    try:
+        with ZipFile(previous_bundle) as previous:
+            defaults = previous.read("defaults.js").decode("utf-8")
+            with ZipFile(BytesIO(previous.read("bundled-csvs.zip"))) as old_csvs, ZipFile(BytesIO(csv_snapshot)) as csvs:
+                renamed = {
+                    (Path(name).with_name("block_settings.csv").as_posix()
+                     if Path(name).name == "block_accessibility.csv" else name): old_csvs.read(name)
+                    for name in old_csvs.namelist()
+                }
+                if renamed != {name: csvs.read(name) for name in csvs.namelist()}:
+                    return None
+        tomls = re.search(r"^const TOML_DEFAULTS = (\{.*\});$", defaults, re.M)
+        if not tomls:
+            return None
+        previous_tomls = json.loads(tomls[1])
+        if parse_mapping(read_toml(previous_tomls["mapping_toml"], "Previous CSV mapping")) != parse_mapping(
+                read_toml(mapping_toml, "CSV mapping")):
+            return None
+        scope = re.search(r'^const STACKING_BLOCK_SETTINGS_STORAGE_SCOPE = "([a-f0-9]{16})";$', defaults, re.M)
+        bundle_id = re.search(r'^const STACKING_BUNDLE_ID = "([a-f0-9]{16})";$', defaults, re.M)
+        return (scope or bundle_id)[1] if scope or bundle_id else None
+    except (BadZipFile, OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def build(runtime, destination, *, branch_code=None, data_dir=None, previous_bundle=None):
     manifest = json.loads((runtime / "package.json").read_text(encoding="utf-8"))
     if manifest.get("name") != "pyodide" or manifest.get("version") != RUNTIME_VERSION:
         raise ValueError(f"Use the Pyodide {RUNTIME_VERSION} npm package.")
@@ -119,6 +158,9 @@ def build(runtime, destination, *, branch_code=None, data_dir=None):
         for name in project.namelist():
             if name.casefold().endswith(".csv"):
                 csv_archive.writestr(name, project.read(name))
+    bundle_id = hashlib.sha256(snapshot).hexdigest()[:16]
+    previous_scope = previous_block_settings_scope(previous_bundle or destination, csv_snapshot.getvalue(),
+                                                  documents["mapping_toml"])
 
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     page = page.replace(
@@ -138,8 +180,8 @@ def build(runtime, destination, *, branch_code=None, data_dir=None):
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         archive.writestr(ENTRY_PAGE, page)
         archive.writestr("bundled-csvs.zip", csv_snapshot.getvalue())
-        bundle_id = hashlib.sha256(snapshot).hexdigest()[:16]
         archive.writestr("defaults.js", "const STACKING_BUNDLE_ID = " + json.dumps(bundle_id) + ";\n"
+                         "const STACKING_BLOCK_SETTINGS_STORAGE_SCOPE = " + json.dumps(previous_scope or bundle_id) + ";\n"
                          "const TOML_DEFAULTS = " + json.dumps(documents) + ";\n"
                          "const STACKING_YARD_BRANCHES = " + json.dumps(yard_branches) + ";\n")
         archive.writestr("runtime-assets.js", "let STACKING_RUNTIME = " + json.dumps(assets) + ";\n")
@@ -152,8 +194,9 @@ def build(runtime, destination, *, branch_code=None, data_dir=None):
                          "The package includes a copy of the CSVs and TOMLs from build time.\n"
                          "When using bundled CSVs, choose a yard branch from the dropdown.\n"
                          "Open Block settings on the yard map to set its borders and stacking start before running its branch.\n"
-                         "Save block settings keeps both settings for that block in this browser.\n"
-                         "Download bundled CSVs (ZIP) includes the saved block_accessibility.csv and all branches.\n"
+                         "Save block settings remembers the selected block's settings in this browser.\n"
+                         "Download saved block settings (CSV) exports saved-block-settings.csv.\n"
+                         "Download bundled CSVs (ZIP) includes the saved block_settings.csv and all branches.\n"
                          "Use Replace selected CSVs or Load from TOML to use newer data.\n"
                          "Save settings remembers a TOML in this browser for this page.\n"
                          "Save as TOML and Save yard CSV download files through the browser.\n")

@@ -66,6 +66,16 @@ class InputConfigTests(unittest.TestCase):
         settings = self.load_text(self.template.replace("../../data_container_stacking/containers.csv", absolute))
         self.assertEqual(settings["csv_files"]["existing_containers"], Path(absolute))
 
+    def test_legacy_block_settings_path_resolves_existing_file_or_renamed_copy(self):
+        legacy = self.path.with_name("block_accessibility.csv")
+        renamed = legacy.with_name("block_settings.csv")
+        text = self.template.replace("../../data_container_stacking/block_settings.csv", legacy.as_posix())
+        text = text.replace('block_settings =', 'block_accessibility =')
+        renamed.touch()
+        self.assertEqual(self.load_text(text)["csv_files"]["block_settings"], renamed)
+        legacy.touch()
+        self.assertEqual(self.load_text(text)["csv_files"]["block_settings"], legacy)
+
     def test_source_specific_mapping_defaults(self):
         text = self.template.replace('mapping_file = "csv_mapping.toml"', '')
         self.assertEqual(self.load_text(text)["mapping_files"]["csv"],
@@ -108,7 +118,7 @@ class InputConfigTests(unittest.TestCase):
         self.mapping_path.unlink()
         self.assertEqual(set(self.load_text(csv_text)["sources"].values()), {"csv"})
         self.mapping_path.write_text(self.mapping_template, encoding="utf-8")
-        sql_text = self.sql_text().replace('block_accessibility = "csv"\n', '')
+        sql_text = self.sql_text().replace('block_settings = "csv"\n', '')
         start = sql_text.index("[csv]")
         end = sql_text.index("[sql]")
         settings = self.load_text(sql_text[:start] + sql_text[end:])
@@ -236,8 +246,8 @@ order_by = ["CONTNO"]''')
         sql_names = {"existing_containers", "equipment_history"}
         self.assertEqual(settings["sources"], {
             name: "sql" if name in sql_names else "csv" for name in DATASETS
-        } | {"block_accessibility": "csv"})
-        self.assertEqual(set(settings["csv_files"]), (set(DATASETS) - sql_names) | {"block_accessibility"})
+        } | {"block_settings": "csv"})
+        self.assertEqual(set(settings["csv_files"]), (set(DATASETS) - sql_names) | {"block_settings"})
         self.assertEqual(set(settings["sql_datasets"]), sql_names)
         self.assertEqual(settings["mapping_files"], {
             "csv": self.path.parent / "csv_mapping.toml", "sql": self.mapping_path,

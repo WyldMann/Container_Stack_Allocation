@@ -9,7 +9,7 @@ Python or Node.js installation.
 
 Under **Use bundled CSVs**, choose a yard branch from the dropdown. It lists
 the branches that have yard blocks in the package. **Download bundled CSVs (ZIP)**
-saves all nine original input CSVs, including all branches, in one archive. It
+saves the nine required input CSVs and `block_settings.csv` for all branches. It
 works offline without generating a preview and remains available when replacing
 files. Extract the archive to inspect or edit the CSVs, then use **Select CSV
 folder** to load them again. Choose **Replace selected
@@ -71,18 +71,23 @@ lock after the branch processes its first inbound row.
 enables when any setting differs from its saved value. Edits to other blocks
 stay unsaved and the map shows which blocks still have changes.
 
-In the standalone package, the save is restored from browser storage when
-generating a bundled preview. **Download bundled CSVs (ZIP)** includes the
-saved `block_accessibility.csv` for transfer to another browser or computer.
-In the desktop launcher, the same button updates the configured project CSV.
-When using uploaded files, load the exported or updated CSV to reuse its saved settings.
+In the standalone package, **Save block settings** remembers the selected block's
+settings in this browser. Use **Download saved block settings (CSV)** to export
+`saved-block-settings.csv` or **Download bundled CSVs (ZIP)** to get the full
+dataset with the saved settings.
+The distributed ZIP contains the settings from build time.
+To use saved settings in another copy, choose **Replace selected CSVs** and load
+the downloaded CSV under **Block settings**. In the desktop launcher,
+**Save block settings** updates the configured project CSV.
 
-The CSV uses `BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT` with `TRUE` or `FALSE` for each
-border. The optional `STACKING_START_AXIS`, `STACKING_START_POSITION`,
+`block_settings.csv` uses `BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT` with `TRUE` or `FALSE` for each
+border. `BLOCK_ID` must match the current `yard_block.csv`. The optional
+`STACKING_START_AXIS`, `STACKING_START_POSITION`,
 `STACKING_START_HALF_DISTANCE`, and `STACKING_START_ENABLED` columns store block
 preferences. A missing switch value is off. An axis of `inherit` clears any
 legacy TOML preference for that block. Existing access-only CSVs and legacy
-TOML preferences still load.
+TOML preferences still load. Older configurations and CSV folders may still use
+the `block_accessibility` name.
 
 **Pyramid stacking** has two independent switches, both on by default:
 **Reduce score as the tier gap grows** applies the declining score curve, and

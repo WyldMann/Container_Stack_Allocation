@@ -539,7 +539,7 @@ class ScenarioTests(unittest.TestCase):
         self.rows["existing_containers"].append(self.rows["existing_containers"][0] | {
             "container_id": "OBSTACLE", "block_code": "B", "row_no": "2", "slot_no": "2",
         })
-        self.rows["block_accessibility"] = [dict(block_id="11", above="false", below="true", left="true", right="true")]
+        self.rows["block_settings"] = [dict(block_id="11", above="false", below="true", left="true", right="true")]
         for code, kind in (("SL1", "SL"), ("RS1", "RS")):
             self.rows["master_equipment"].append(dict(equipment_code=code, equipment_type=kind))
             self.rows["equipment_history"].append(self.rows["equipment_history"][0] | {"equipment_code": code})
@@ -1449,7 +1449,7 @@ class ScenarioTests(unittest.TestCase):
                 config = tomllib.loads(bundle.read("container_stacking_input.toml").decode())
                 self.assertEqual(config["csv"]["files"]["yard_blocks"], "yard_blocks.csv")
                 self.assertEqual(len(bundle.namelist()), 13)
-                self.assertIn("block_accessibility.csv", bundle.namelist())
+                self.assertIn("block_settings.csv", bundle.namelist())
 
     def test_offline_draft_uses_project_defaults_and_mapped_empty_csv(self):
         # The HTML page leaves unset TOML fields null and sends an empty marker.

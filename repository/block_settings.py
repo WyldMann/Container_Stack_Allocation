@@ -6,13 +6,13 @@ from io import StringIO
 from typing import Literal
 
 from config.application.heuristic_settings import StackingStartPreference
-from config.csv_import.mapping_settings import BLOCK_ACCESSIBILITY_SCHEMA
+from config.csv_import.mapping_settings import BLOCK_SETTINGS_SCHEMA
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from utils import strGeneralize
 
-SIDES = BLOCK_ACCESSIBILITY_SCHEMA.required[1:]
-HEADERS = tuple(field.upper() for field in BLOCK_ACCESSIBILITY_SCHEMA.required)
-STACKING_START_HEADERS = tuple(field.upper() for field in BLOCK_ACCESSIBILITY_SCHEMA.optional)
+SIDES = BLOCK_SETTINGS_SCHEMA.required[1:]
+HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.required)
+STACKING_START_HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.optional)
 
 
 @dataclass(frozen=True)
@@ -27,9 +27,9 @@ def block_settings(records):
     for row in records:
         block_id = strGeneralize(str(row.get("block_id", "")).strip())
         if not block_id:
-            raise ValueError("Block accessibility requires a block ID.")
+            raise ValueError("Block settings require a block ID.")
         if block_id in settings:
-            raise ValueError(f"Duplicate block accessibility for block {block_id}.")
+            raise ValueError(f"Duplicate block settings for block {block_id}.")
         values = {}
         for side in SIDES:
             value = row.get(side)
@@ -41,7 +41,7 @@ def block_settings(records):
                 raise ValueError(f"Block {block_id}: {side.upper()} must be TRUE or FALSE.")
         axis, position, half_distance, enabled_text = (
             "" if row.get(field) is None else str(row[field]).strip()
-            for field in BLOCK_ACCESSIBILITY_SCHEMA.optional
+            for field in BLOCK_SETTINGS_SCHEMA.optional
         )
         try:
             enabled_value = enabled_text.lower()
@@ -103,15 +103,15 @@ def read_policies(text):
 
 def read_block_settings(text):
     if not isinstance(text, str):
-        raise ValueError("Block accessibility must be CSV text.")
+        raise ValueError("Block settings must be CSV text.")
     reader = csv.DictReader(StringIO(text.lstrip("\ufeff")))
     headers = reader.fieldnames or []
     if (len(set(headers)) != len(headers) or not set(HEADERS) <= set(headers)
             or set(headers) - set(HEADERS + STACKING_START_HEADERS)):
-        raise ValueError("Block accessibility CSV requires BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT headers.")
+        raise ValueError("Block settings CSV requires BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT headers.")
     records = []
     for row in reader:
         if None in row or None in row.values():
-            raise ValueError("Block accessibility CSV rows must have as many values as headers.")
+            raise ValueError("Block settings CSV rows must have as many values as headers.")
         records.append({key.lower(): value for key, value in row.items()})
     return block_settings(records)

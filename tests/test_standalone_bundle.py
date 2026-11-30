@@ -1,6 +1,7 @@
 """Checks for choosing a standalone snapshot's bundled CSV directory."""
 
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,23 +10,23 @@ from zipfile import ZipFile
 from config import DEFAULT_STACKING_INPUT_CONFIG_FILE
 from config.application.input_config import parse_input_config
 from stacking_ui.configuration import PROJECT_ROOT, read_toml
-from stacking_ui.standalone import bundled_yard_branches, project_snapshot
+from stacking_ui.standalone import bundled_yard_branches, previous_block_settings_scope, project_snapshot
 
 
 class StandaloneBundleTest(unittest.TestCase):
-    def test_missing_optional_accessibility_is_bundled_as_empty(self):
+    def test_missing_optional_block_settings_is_bundled_as_empty(self):
         original = read_toml(DEFAULT_STACKING_INPUT_CONFIG_FILE.read_text(encoding="utf-8"), "input")
         configured = parse_input_config(original, base_dir=DEFAULT_STACKING_INPUT_CONFIG_FILE.parent)["csv_files"]
         with TemporaryDirectory(dir=PROJECT_ROOT) as temporary:
             directory = Path(temporary)
             for name, path in configured.items():
-                if name != "block_accessibility":
+                if name != "block_settings":
                     (directory / path.name).touch()
             _, snapshot = project_snapshot(data_dir=directory)
             with ZipFile(BytesIO(snapshot)) as archive:
-                name = (directory / configured["block_accessibility"].name).relative_to(PROJECT_ROOT).as_posix()
+                name = (directory / configured["block_settings"].name).relative_to(PROJECT_ROOT).as_posix()
                 self.assertEqual(archive.read(name).decode(), "BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT\r\n")
-            self.assertFalse((directory / configured["block_accessibility"].name).exists())
+            self.assertFalse((directory / configured["block_settings"].name).exists())
 
     def test_yard_branch_choices_require_bundled_blocks(self):
         original = read_toml(DEFAULT_STACKING_INPUT_CONFIG_FILE.read_text(encoding="utf-8"), "input")
@@ -69,6 +70,42 @@ class StandaloneBundleTest(unittest.TestCase):
                         (DEFAULT_STACKING_INPUT_CONFIG_FILE.parent / input_document["csv"]["files"][name]).resolve(),
                         directory / path.name,
                     )
+
+    def test_legacy_settings_csv_is_bundled_under_new_name(self):
+        base = DEFAULT_STACKING_INPUT_CONFIG_FILE.parent
+        original = read_toml(DEFAULT_STACKING_INPUT_CONFIG_FILE.read_text(encoding="utf-8"), "input")
+        configured = parse_input_config(original, base_dir=base)["csv_files"]
+        with TemporaryDirectory(dir=PROJECT_ROOT) as temporary:
+            directory = Path(temporary)
+            for name, path in configured.items():
+                if name != "block_settings":
+                    (directory / path.name).touch()
+            content = b"BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT\r\n10,TRUE,TRUE,TRUE,FALSE\r\n"
+            (directory / "block_accessibility.csv").write_bytes(content)
+            _, snapshot = project_snapshot(data_dir=directory)
+            with ZipFile(BytesIO(snapshot)) as archive:
+                name = (directory / "block_settings.csv").relative_to(PROJECT_ROOT).as_posix()
+                self.assertEqual(archive.read(name), content)
+                self.assertNotIn(name.replace("block_settings.csv", "block_accessibility.csv"), archive.namelist())
+
+    def test_previous_browser_storage_scope_survives_equivalent_bundle_rename(self):
+        def csv_zip(filename, content):
+            buffer = BytesIO()
+            with ZipFile(buffer, "w") as archive:
+                archive.writestr(f"data/{filename}", content)
+            return buffer.getvalue()
+
+        bundle = BytesIO()
+        old_mapping = "[csv.block_accessibility.columns]\nabove = 'ABOVE'\n"
+        new_mapping = old_mapping.replace("block_accessibility", "block_settings")
+        bundle_id = "1234567890abcdef"
+        with ZipFile(bundle, "w") as archive:
+            archive.writestr("defaults.js", f'const STACKING_BUNDLE_ID = "{bundle_id}";\n'
+                             + "const TOML_DEFAULTS = " + json.dumps({"mapping_toml": old_mapping}) + ";\n")
+            archive.writestr("bundled-csvs.zip", csv_zip("block_accessibility.csv", "matching data"))
+        self.assertEqual(previous_block_settings_scope(bundle, csv_zip("block_settings.csv", "matching data"), new_mapping),
+                         bundle_id)
+        self.assertIsNone(previous_block_settings_scope(bundle, csv_zip("block_settings.csv", "different data"), new_mapping))
 
 
 if __name__ == "__main__":

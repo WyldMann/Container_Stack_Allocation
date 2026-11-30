@@ -1,4 +1,4 @@
-"""Block borders affect placements and survive simulator data exports."""
+"""Block settings affect placements and survive simulator data exports."""
 
 from io import BytesIO
 import base64
@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from config.application.heuristic_settings import StackingStartPreference
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
-from repository.block_accessibility import (
+from repository.block_settings import (
     BlockSettings, access_policies, block_settings_csv, policies_csv, read_block_settings, read_policies,
 )
 from stacking_ui.configuration import PROJECT_ROOT, dump_toml
@@ -22,7 +22,7 @@ from stacking_ui.simulation import SimulationError
 from tests import test_stacking_scenario
 
 
-class BlockAccessibilityTests(unittest.TestCase):
+class BlockSettingsTests(unittest.TestCase):
     def fixture(self):
         fixture = test_stacking_scenario.ScenarioTests()
         fixture.setUp()
@@ -44,7 +44,7 @@ class BlockAccessibilityTests(unittest.TestCase):
 
     def test_csv_import_reaches_map_and_loader_checks(self):
         fixture = self.fixture()
-        fixture.rows["block_accessibility"] = [dict(block_id="10", **dict.fromkeys(("above", "below", "left", "right"), "FALSE"))]
+        fixture.rows["block_settings"] = [dict(block_id="10", **dict.fromkeys(("above", "below", "left", "right"), "FALSE"))]
         fixture.write_files()
         scenario = prepare_scenario(fixture.payload)
         branch, = scenario["branches"]
@@ -74,8 +74,8 @@ class BlockAccessibilityTests(unittest.TestCase):
         other = BlockSettings(BlockBorderAccessPolicy(right=False), StackingStartPreference("slot", 3))
 
         with TemporaryDirectory(dir=PROJECT_ROOT) as directory:
-            path = Path(directory) / "block_accessibility.csv"
-            with patch.object(session, "block_access_path", return_value=path):
+            path = Path(directory) / "block_settings.csv"
+            with patch.object(session, "block_settings_path", return_value=path):
                 session.request({"op": "restore_block_settings", "text": block_settings_csv({"999": other})})
                 save = {"op": "save_block_settings", **identity, "block_id": "10"}
                 saved = session.request(save)
@@ -83,7 +83,7 @@ class BlockAccessibilityTests(unittest.TestCase):
                     "10": BlockSettings(BlockBorderAccessPolicy(above=False), StackingStartPreference(**desired)),
                     "999": other,
                 })
-                records = draft["files"]["block_accessibility"]
+                records = draft["files"]["block_settings"]
                 records["content"] = saved["text"]
                 branch = public_preview(prepare_scenario(draft))["branches"][0]
                 blocks = {block["id"]: block for block in branch["yard_map"]["blocks"]}
@@ -109,16 +109,40 @@ class BlockAccessibilityTests(unittest.TestCase):
 
     def test_legacy_missing_optional_upload_defaults_to_open(self):
         fixture = self.fixture()
-        del fixture.payload["files"]["block_accessibility"]
+        del fixture.payload["files"]["block_settings"]
         inputs = tomllib.loads(fixture.payload["input_toml"])
-        del inputs["input"]["sources"]["block_accessibility"]
-        del inputs["csv"]["files"]["block_accessibility"]
+        del inputs["input"]["sources"]["block_settings"]
+        del inputs["csv"]["files"]["block_settings"]
         fixture.payload["input_toml"] = dump_toml(inputs)
         mapping = tomllib.loads(fixture.payload["mapping_toml"])
-        del mapping["csv"]["block_accessibility"]
+        del mapping["csv"]["block_settings"]
         fixture.payload["mapping_toml"] = dump_toml(mapping)
         branch, = public_preview(prepare_scenario(fixture.payload))["branches"]
         self.assertTrue(all(branch["yard_map"]["blocks"][0]["border_access"].values()))
+
+    def test_legacy_dataset_keys_load_saved_draft_and_custom_mapping(self):
+        fixture = self.fixture()
+        fixture.rows["block_settings"] = [dict(block_id="10", above="false", below="true", left="true", right="true",
+                                               stacking_start_axis="row", stacking_start_position="2",
+                                               stacking_start_enabled="true")]
+        fixture.write_files()
+        draft = fixture.payload
+        uploaded = draft["files"].pop("block_settings")
+        draft["files"]["block_accessibility"] = {
+            "name": "block_accessibility.csv", "content": uploaded["content"].replace("ABOVE", "NORTH"),
+        }
+        draft["input_toml"] = draft["input_toml"].replace("block_settings", "block_accessibility")
+        mapping = tomllib.loads(draft["mapping_toml"])
+        profile = mapping["csv"].pop("block_settings")
+        profile["columns"]["above"] = "NORTH"
+        mapping["csv"]["block_accessibility"] = profile
+        draft["mapping_toml"] = dump_toml(mapping)
+
+        preview = public_preview(prepare_scenario(draft))
+        block, = preview["branches"][0]["yard_map"]["blocks"]
+        self.assertFalse(block["border_access"]["above"])
+        self.assertEqual(block["stacking_start"]["effective"]["position"], 2)
+        self.assertIn("block_settings", preview["datasets"])
 
     def test_live_changes_affect_first_step_and_lock_after_start(self):
         fixture = self.fixture()
@@ -148,20 +172,24 @@ class BlockAccessibilityTests(unittest.TestCase):
         session.request(dict(op="update_block_access", id=response["simulation"]["id"], branch="JKT74",
                              policies=[dict(block_id="10", above=False, below=True, left=False, right=True)]))
         with TemporaryDirectory(dir=PROJECT_ROOT) as directory:
-            path = Path(directory) / "block_accessibility.csv"
+            path = Path(directory) / "block_settings.csv"
             other = BlockBorderAccessPolicy(right=False)
-            path.write_text(policies_csv({"999": other}), encoding="utf-8", newline="")
-            with patch.object(session, "block_access_path", return_value=path):
+            original = policies_csv({"999": other})
+            path.write_text(original, encoding="utf-8", newline="")
+            with patch.object(session, "block_settings_path", return_value=path):
+                self.assertEqual(session.request({"op": "block_settings_csv"}),
+                                 {"name": "block_settings.csv", "text": original})
                 saved = session.request({"op": "save_block_access", "id": response["simulation"]["id"],
                                          "branch": "JKT74", "block_id": "10"})
                 self.assertEqual(read_policies(saved["text"])["999"], other)
                 self.assertFalse(read_policies(saved["text"])["10"].above)
-                with patch("stacking_ui.session.load_input_config", return_value={"csv_files": {"block_accessibility": path}}):
+                self.assertEqual(session.request({"op": "block_settings_csv"}), saved)
+                with patch("stacking_ui.session.load_input_config", return_value={"csv_files": {"block_settings": path}}):
                     archive = session.request({"op": "bundled_csvs"})
                 with ZipFile(BytesIO(base64.b64decode(archive["base64"]))) as bundle:
                     self.assertEqual(bundle.read(path.relative_to(PROJECT_ROOT).as_posix()).decode(), saved["text"])
                 restored = SimulationSession()
-                with patch.object(restored, "block_access_path", return_value=path):
+                with patch.object(restored, "block_settings_path", return_value=path):
                     restored.request({"op": "restore_block_access", "text": saved["text"]})
                     self.assertEqual(read_policies(path.read_text()), read_policies(saved["text"]))
 
@@ -177,9 +205,9 @@ class BlockAccessibilityTests(unittest.TestCase):
             dict(block_id="11", above=True, below=True, left=False, right=True),
         ]})
         with TemporaryDirectory(dir=PROJECT_ROOT) as directory:
-            path = Path(directory) / "block_accessibility.csv"
+            path = Path(directory) / "block_settings.csv"
             path.write_text(policies_csv({}), encoding="utf-8", newline="")
-            with patch.object(session, "block_access_path", return_value=path):
+            with patch.object(session, "block_settings_path", return_value=path):
                 saved = session.request({"op": "save_block_access", **identity, "block_id": "10"})
             policies = read_policies(saved["text"])
             self.assertEqual(set(policies), {"10"})
@@ -198,10 +226,10 @@ class BlockAccessibilityTests(unittest.TestCase):
         session.request({"op": "update_block_access", **identity, "policies": [row]})
         session.request({"op": "update_block_access", **identity, "policies": [row | {"above": True}]})
         with TemporaryDirectory(dir=PROJECT_ROOT) as directory:
-            path = Path(directory) / "block_accessibility.csv"
+            path = Path(directory) / "block_settings.csv"
             path.write_text(policies_csv({}), encoding="utf-8", newline="")
             original = path.read_bytes()
-            with patch.object(session, "block_access_path", return_value=path), patch.object(session, "write_block_access") as write:
+            with patch.object(session, "block_settings_path", return_value=path), patch.object(session, "write_block_settings") as write:
                 saved = session.request({"op": "save_block_access", **identity, "block_id": "10"})
                 write.assert_not_called()
             self.assertEqual(path.read_bytes(), original)

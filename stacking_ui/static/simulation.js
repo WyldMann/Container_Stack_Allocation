@@ -1,6 +1,6 @@
 "use strict";
 
-function enableQueueReordering({summary, track, focusCard, report}, run, id, accessBusy, onCurrentChange) {
+function enableQueueReordering({summary, track, focusCard, report}, run, id, blockSettingsBusy, onCurrentChange) {
   const hint = el("span", " · Hold a dragged card near either edge to scroll. Release at the insertion marker. Use Alt + ← or → on a focused card to move it one place.");
   summary.append(hint);
   let dragged = null;
@@ -62,7 +62,7 @@ function enableQueueReordering({summary, track, focusCard, report}, run, id, acc
 
   function move(from, to) {
     const {queue} = run.branch;
-    if (from === to || from <= run.processed || to <= run.processed || to > queue.length || accessBusy()) return;
+    if (from === to || from <= run.processed || to <= run.processed || to > queue.length || blockSettingsBusy()) return;
     return action(async () => {
       const reordered = queue.slice();
       const [moved] = reordered.splice(from - 1, 1);
@@ -89,7 +89,7 @@ function enableQueueReordering({summary, track, focusCard, report}, run, id, acc
   });
   track.addEventListener("dragstart", event => {
     const card = event.target.closest(".inbound-card");
-    if (!card?.draggable || busy || accessBusy()) {
+    if (!card?.draggable || busy || blockSettingsBusy()) {
       event.preventDefault();
       return;
     }
@@ -439,7 +439,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   };
   let map = createYardMap(branch, branches, mapOptions);
   const reorder = canReorder ?
-    enableQueueReordering(queue, run, id, () => map.accessBusy(), loadSuggestion) : null;
+    enableQueueReordering(queue, run, id, () => map.blockSettingsBusy(), loadSuggestion) : null;
   const controls = el("div", undefined, "simulation-controls actions");
   const progress = el("strong");
   progress.setAttribute("aria-live", "polite");
@@ -564,7 +564,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   chooseAlternate.addEventListener("click", () => {
-    if (busy || map.accessBusy()) return;
+    if (busy || map.blockSettingsBusy()) return;
     choosingAlternate = !choosingAlternate;
     if (choosingAlternate) picker.open(run.suggestion);
     else manualDestination = null;
@@ -638,7 +638,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   async function update() {
     reorder?.refresh();
     refreshDetails();
-    map.setAccessEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
+    map.setBlockSettingsEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
     const done = finished();
     updateProgress();
     compare.hidden = !done || !run.last || typeof globalThis.compareStackingYard !== "function";
@@ -675,7 +675,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   async function addContainer(fields) {
-    if (map.accessBusy()) throw new Error("Wait for the block settings change to finish.");
+    if (map.blockSettingsBusy()) throw new Error("Wait for the block settings change to finish.");
     const row = await globalThis.addStackingQueueRow({id, branch: branch.branch_code, ...fields});
     queue.appendCard(row);
     clearComparison();
@@ -684,7 +684,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   function deleteContainer(row) {
-    if (busy || map.accessBusy() || row.position <= run.processed) return;
+    if (busy || map.blockSettingsBusy() || row.position <= run.processed) return;
     const {position, input_position, container_id} = row;
     const label = container_id ? "container " + container_id : "row #" + position;
     if (!window.confirm("Delete " + label + " from the inbound queue?")) return;
@@ -718,7 +718,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     manualDestination = null;
     run.processed++;
     if (run.processed === 1) {
-      map.setAccessEditable(false);
+      map.setBlockSettingsEditable(false);
       onStart();
     }
     run.placed += Number(step.row.status === "placed");
@@ -740,7 +740,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   function advance(toEnd) {
-    if (busy || map.accessBusy()) return;
+    if (busy || map.blockSettingsBusy()) return;
     const displaced = displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
     return action(async () => {

@@ -12,7 +12,7 @@ from config import DEFAULT_CONFIG_FILE, DEFAULT_CSV_MAPPING_FILE, DEFAULT_STACKI
 from config.application.config_loader import ConfigurationError, parse_config
 from config.application.input_config import parse_input_config
 from config.csv_import.mapping_loader import parse_mapping
-from config.csv_import.mapping_settings import SCHEMAS, REQUIRED_DATASETS
+from config.csv_import.mapping_settings import SCHEMAS, REQUIRED_DATASETS, normalize_block_settings_key
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TOML_FILES = {
@@ -68,12 +68,12 @@ def portable_input(document):
     section = document.get("input", {})
     if not isinstance(section, dict) or set(section) - {"sources", "filters"}:
         raise ConfigurationError("input must be a table with optional sources and filters.")
-    sources = section.get("sources", dict.fromkeys(SCHEMAS, "csv"))
+    sources = normalize_block_settings_key(section.get("sources", dict.fromkeys(SCHEMAS, "csv")))
     if not isinstance(sources, dict) or not set(REQUIRED_DATASETS) <= set(sources) or set(sources) - set(SCHEMAS):
         raise ConfigurationError("input.sources must name all required stacking datasets.")
     if any(source != "csv" for source in sources.values()):
         raise ConfigurationError("This import interface accepts CSV sources only.")
-    sources = {**sources, "block_accessibility": "csv"}
+    sources = {**sources, "block_settings": "csv"}
     return {
         "input": {**section, "sources": sources},
         "csv": {"mapping_file": "csv_mapping.toml",
@@ -92,8 +92,9 @@ def configuration(payload):
     settings = parse_config(document("config_toml", "Stacking settings", DEFAULT_CONFIG_FILE))
     mapping = document("mapping_toml", "CSV mapping", DEFAULT_CSV_MAPPING_FILE)
     if isinstance(mapping.get("csv"), dict):
-        mapping["csv"].setdefault("block_accessibility", {"columns": {
-            field: field.upper() for field in SCHEMAS["block_accessibility"].fields}})
+        mapping["csv"] = normalize_block_settings_key(mapping["csv"])
+        mapping["csv"].setdefault("block_settings", {"columns": {
+            field: field.upper() for field in SCHEMAS["block_settings"].fields}})
     profiles = parse_mapping(mapping)
     if set(profiles) != set(SCHEMAS):
         raise ConfigurationError("CSV mapping must define all required stacking datasets.")
@@ -113,8 +114,8 @@ def configuration(payload):
         inputs = {key: value for key, value in input_document.items() if key != "sql"}
         inputs["input"] = portable["input"]
         inputs["csv"] = {**inputs.get("csv", {}), "files": {
-            "block_accessibility": "../../data_container_stacking/block_accessibility.csv",
-            **inputs.get("csv", {}).get("files", {}),
+            "block_settings": "../../data_container_stacking/block_settings.csv",
+            **normalize_block_settings_key(inputs.get("csv", {}).get("files", {})),
         }}
     return settings, mapping, profiles, inputs
 
@@ -133,7 +134,7 @@ def empty_csv_templates(profiles):
 
 def draft_files(payload, profiles, input_document):
     """Read the selected CSV source and fill explicitly empty datasets."""
-    selected = payload.get("files", {})
+    selected = normalize_block_settings_key(payload.get("files", {}))
     if not isinstance(selected, dict) or set(selected) - set(profiles):
         raise ConfigurationError("files must contain only known stacking datasets.")
     templates = empty_csv_templates(profiles)
@@ -160,14 +161,14 @@ def draft_files(payload, profiles, input_document):
                 with path.open(encoding="utf-8-sig", newline="") as stream:
                     files[name] = {"name": path.name, "content": stream.read()}
             except FileNotFoundError:
-                files[name] = ({"name": path.name, "content": templates[name]} if name == "block_accessibility" else
+                files[name] = ({"name": path.name, "content": templates[name]} if name == "block_settings" else
                                {"error": f"Configured CSV file not found: {display_path}"})
             except (OSError, UnicodeError):
                 files[name] = {"error": f"Cannot read the configured UTF-8 CSV: {display_path}"}
         elif name in selected:
             files[name] = upload
-        elif name == "block_accessibility":
-            files[name] = {"name": "block_accessibility.csv", "content": templates[name]}
+        elif name == "block_settings":
+            files[name] = {"name": "block_settings.csv", "content": templates[name]}
     return files
 
 

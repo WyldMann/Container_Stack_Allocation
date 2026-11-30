@@ -32,13 +32,13 @@ CONTAINER_SCHEMA = CSVSchema(
     ),
 )
 
-BLOCK_ACCESSIBILITY_SCHEMA = CSVSchema(
+BLOCK_SETTINGS_SCHEMA = CSVSchema(
     required=("block_id", "above", "below", "left", "right"),
     optional=("stacking_start_axis", "stacking_start_position", "stacking_start_half_distance", "stacking_start_enabled"),
 )
 
 SCHEMAS = {
-    "block_accessibility": BLOCK_ACCESSIBILITY_SCHEMA,
+    "block_settings": BLOCK_SETTINGS_SCHEMA,
     "terminal_branches": CSVSchema(required=(
         "branch_id", "terminal_id", "branch_code", "branch_name",
     )),
@@ -76,5 +76,15 @@ SCHEMAS = {
     ),
 }
 
-OPTIONAL_DATASETS = ("block_accessibility",)
+OPTIONAL_DATASETS = ("block_settings",)
 REQUIRED_DATASETS = tuple(name for name in SCHEMAS if name not in OPTIONAL_DATASETS)
+
+LEGACY_BLOCK_SETTINGS_DATASET = "block_accessibility"
+
+
+def normalize_block_settings_key(datasets):
+    if not isinstance(datasets, dict) or LEGACY_BLOCK_SETTINGS_DATASET not in datasets:
+        return datasets
+    normalized = dict(datasets)
+    normalized.setdefault("block_settings", normalized.pop(LEGACY_BLOCK_SETTINGS_DATASET))
+    return normalized

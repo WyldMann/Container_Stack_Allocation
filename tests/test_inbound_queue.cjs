@@ -38,7 +38,7 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", equipmentChoices 
     "    if sys.argv[3] == 'blocked':",
     "        scenario.rows['existing_containers'].append(scenario.rows['existing_containers'][0] |",
     "            dict(container_id='OBSTACLE', block_code='B', row_no='2', slot_no='2'))",
-    "        scenario.rows['block_accessibility'] = [dict(block_id='11', above='false', below='true',",
+    "        scenario.rows['block_settings'] = [dict(block_id='11', above='false', below='true',",
     "            left='true', right='false')]",
     "scenario.write_files()",
     "print(json.dumps(scenario.payload | {'version': 1, 'file_source': 'upload'}))"

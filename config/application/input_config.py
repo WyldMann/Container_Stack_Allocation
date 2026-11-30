@@ -7,7 +7,10 @@ from .config_loader import ConfigurationError, _read_document, _read_section
 from .input_filters import FILTER_NAMES, active_filters, input_filters, read_filter_columns
 from .shifting_period import parse_shifting_period
 from .shifting_input import shifting_settings, sql_shifting_settings
-from ..csv_import.mapping_settings import SCHEMAS, OPTIONAL_DATASETS, REQUIRED_DATASETS
+from ..csv_import.mapping_settings import (
+    LEGACY_BLOCK_SETTINGS_DATASET, OPTIONAL_DATASETS, REQUIRED_DATASETS, SCHEMAS,
+    normalize_block_settings_key,
+)
 
 
 DATASETS = REQUIRED_DATASETS
@@ -42,7 +45,7 @@ def parse_input_config(document: dict, *, base_dir: str | Path, datasets=REQUIRE
     """Validate an interface draft without first writing a configuration file."""
     if not isinstance(document, dict):
         raise ConfigurationError("Input configuration must be a table.")
-    datasets = tuple(datasets)
+    datasets = tuple("block_settings" if name == LEGACY_BLOCK_SETTINGS_DATASET else name for name in datasets)
     if not datasets or set(datasets) - set(SCHEMAS):
         raise ConfigurationError("Select at least one known input dataset.")
     datasets = tuple(dict.fromkeys(("terminal_branches", *datasets)))
@@ -52,7 +55,7 @@ def parse_input_config(document: dict, *, base_dir: str | Path, datasets=REQUIRE
         raise ConfigurationError(f"Unknown input configuration sections: {sorted(unknown)}")
     section = _read_section(document, "input", {"sources", "filters"})
     filters = input_filters(_read_section(section, "filters", FILTER_NAMES))
-    sources = section.get("sources")
+    sources = normalize_block_settings_key(section.get("sources"))
     if isinstance(sources, dict):
         datasets = tuple(dict.fromkeys((*datasets, *(name for name in OPTIONAL_DATASETS if name in sources))))
     _dataset_names(sources, "input.sources", required=datasets, optional=("shifting_summary",))
@@ -115,13 +118,19 @@ def parse_input_config(document: dict, *, base_dir: str | Path, datasets=REQUIRE
         )
     csv_file_names = csv_names | ({"shifting_summary"} if shifting_source == "csv" else set())
     if csv_file_names:
-        files = csv.get("files")
+        files = normalize_block_settings_key(csv.get("files"))
         _dataset_names(files, "csv.files", required=csv_file_names, optional=("shifting_summary",))
         settings["csv_files"] = {
             name: resolve(value, f"csv.files.{name}")
             for name, value in files.items()
             if name in csv_file_names
         }
+        block_settings_file = settings["csv_files"].get("block_settings")
+        if (block_settings_file is not None and block_settings_file.name == "block_accessibility.csv"
+                and not block_settings_file.exists()):
+            renamed = block_settings_file.with_name("block_settings.csv")
+            if renamed.is_file():
+                settings["csv_files"]["block_settings"] = renamed
 
     if not sql_names and shifting_source != "sql":
         return settings
@@ -164,7 +173,9 @@ def parse_input_config(document: dict, *, base_dir: str | Path, datasets=REQUIRE
         raise ConfigurationError(
             "Only the 'sql' section is allowed in SQL mappings."
         )
-    datasets = _read_section(mapping_document, "sql", set(SCHEMAS) | {"shifting_summary"})
+    datasets = normalize_block_settings_key(_read_section(
+        mapping_document, "sql", set(SCHEMAS) | {"shifting_summary", LEGACY_BLOCK_SETTINGS_DATASET},
+    ))
     _dataset_names(datasets, "sql", required=sql_names, optional=("shifting_summary",))
     if shifting_source == "sql":
         settings["sql_shifting"] = sql_shifting_settings(datasets.get("shifting_summary"))
