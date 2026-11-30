@@ -230,7 +230,7 @@ function blockStackingStartEditor(block, onChange) {
   return {fields, effectiveLabel, feedback, graph};
 }
 
-function createYardMap(branch, branches = [branch], accessOptions = {}) {
+function createYardMap(branch, branches = [branch], mapOptions = {}) {
   if (!branch.yard_map?.blocks?.length) return null;
 
   const colors = new Map([
@@ -257,12 +257,12 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
   root.append(header, body);
   const borderControls = new Map();
   const accessSides = [["above", "Above"], ["below", "Below"], ["left", "Left"], ["right", "Right"]];
-  const accessStatus = el("p", undefined, "yard-caption yard-access-status");
-  accessStatus.setAttribute("role", "status");
-  accessStatus.hidden = true;
-  header.append(accessStatus);
-  let accessEditable = Boolean(accessOptions.editable);
-  let accessPending = false;
+  const blockSettingsStatus = el("p", undefined, "yard-caption yard-block-settings-status");
+  blockSettingsStatus.setAttribute("role", "status");
+  blockSettingsStatus.hidden = true;
+  header.append(blockSettingsStatus);
+  let blockSettingsEditable = Boolean(mapOptions.editable);
+  let blockSettingsPending = false;
   let activeSettings;
   function settingsChanged(block) {
     const start = block.stacking_start?.override;
@@ -271,20 +271,20 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
       start?.axis !== savedStart?.axis || start?.position !== savedStart?.position ||
       start?.half_distance !== savedStart?.half_distance || start?.enabled !== savedStart?.enabled;
   }
-  function syncAccessControls() {
+  function syncBlockSettingsControls() {
     for (const controls of borderControls.values()) controls.forEach(control => control.setLocked());
     activeSettings?.sync();
   }
-  function accessMessage(text, error = false) {
-    accessStatus.textContent = text;
-    accessStatus.hidden = !text;
-    accessStatus.classList.toggle("not-ready", error);
+  function reportBlockSettings(text, error = false) {
+    blockSettingsStatus.textContent = text;
+    blockSettingsStatus.hidden = !text;
+    blockSettingsStatus.classList.toggle("not-ready", error);
   }
-  function showAccessChanges() {
+  function showUnsavedBlockSettings() {
     const codes = branch.yard_map.blocks.filter(settingsChanged).map(block => block.code)
       .sort((first, second) => first.localeCompare(second, "en", {numeric: true}));
     const names = new Intl.ListFormat("en", {style: "long", type: "conjunction"}).format(codes);
-    accessMessage(codes.length ? (codes.length === 1 ? "Block " : "Blocks ") + names +
+    reportBlockSettings(codes.length ? (codes.length === 1 ? "Block " : "Blocks ") + names +
       (codes.length === 1 ? " has" : " have") + " unsaved settings." : "");
   }
   function button(label, className) {
@@ -294,18 +294,18 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     return control;
   }
 
-  async function changeBlockSettings(change, report = accessMessage) {
-    if (accessPending || busy) return;
-    accessPending = true;
-    syncAccessControls();
+  async function changeBlockSettings(change, report = reportBlockSettings) {
+    if (blockSettingsPending || busy) return;
+    blockSettingsPending = true;
+    syncBlockSettingsControls();
     try {
       await action(async () => {
         await change();
-        showAccessChanges();
+        showUnsavedBlockSettings();
       }, report);
     } finally {
-      accessPending = false;
-      syncAccessControls();
+      blockSettingsPending = false;
+      syncBlockSettingsControls();
     }
   }
 
@@ -326,16 +326,16 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
       toggle.title = label + " border is " + (open ? "open" : "closed") + " for " + use + ".";
     }
     function setLocked() {
-      toggle.disabled = !accessEditable || accessPending;
-      toggle.dataset.accessLocked = String(!accessEditable);
-      if (accessEditable) toggle.removeAttribute("aria-description");
+      toggle.disabled = !blockSettingsEditable || blockSettingsPending;
+      toggle.dataset.accessLocked = String(!blockSettingsEditable);
+      if (blockSettingsEditable) toggle.removeAttribute("aria-description");
       else toggle.setAttribute("aria-description", "Block access is locked.");
     }
     toggle.addEventListener("click", () => {
-      if (!accessEditable) return;
+      if (!blockSettingsEditable) return;
       return changeBlockSettings(async () => {
         const next = !block.border_access[side];
-        await accessOptions.onChange(block, side, next);
+        await mapOptions.onChange(block, side, next);
         block.border_access[side] = next;
         borderControls.get(block.id).forEach(control => control.paint());
         activeSettings?.paintBorders();
@@ -367,9 +367,9 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
       status.classList.toggle("not-ready", error);
     };
     const start = block.stacking_start && blockStackingStartEditor(block, (preference, sync, reportError) => {
-      if (!accessEditable || !accessOptions.onStackingStart) return;
+      if (!blockSettingsEditable || !mapOptions.onStackingStart) return;
       return changeBlockSettings(async () => {
-        block.stacking_start = await accessOptions.onStackingStart(block, preference);
+        block.stacking_start = await mapOptions.onStackingStart(block, preference);
         sync();
       }, reportError);
     });
@@ -377,24 +377,24 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     if (start) dialog.append(start.fields, start.effectiveLabel, start.feedback, start.graph.element);
     dialog.append(status, actions);
     activeSettings = {report, paintBorders: () => switches.forEach(control => control.paint()), sync() {
-      lock.hidden = accessEditable;
+      lock.hidden = blockSettingsEditable;
       switches.forEach(control => control.setLocked());
-      if (start) start.fields.disabled = !accessEditable || accessPending || !accessOptions.onStackingStart;
-      const canSave = accessOptions.onSave && settingsChanged(block);
-      save.disabled = accessPending || !canSave;
+      if (start) start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
+      const canSave = mapOptions.onSave && settingsChanged(block);
+      save.disabled = blockSettingsPending || !canSave;
       save.dataset.accessLocked = String(!canSave);
-      save.title = canSave ? (globalThis.stackingStandalone ? "Save to bundled data in this browser." : "Save to the project CSV.") :
+      save.title = canSave ? (globalThis.stackingStandalone ? "Save settings in this browser." : "Save to the project CSV.") :
         "No block settings changes to save.";
     }};
     close.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("cancel", event => { if (accessPending) event.preventDefault(); });
+    dialog.addEventListener("cancel", event => { if (blockSettingsPending) event.preventDefault(); });
     dialog.addEventListener("close", () => {
       start?.graph.disconnect();
       dialog.remove();
       activeSettings = undefined;
     });
     save.addEventListener("click", () => changeBlockSettings(async () => {
-      await accessOptions.onSave(block);
+      await mapOptions.onSave(block);
       block.saved_border_access = {...block.border_access};
       block.saved_stacking_start = block.stacking_start?.override ?? null;
       report("Saved settings for block " + block.code + ".");
@@ -441,11 +441,14 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
   dummyAvailability.hidden = true;
   const removeTop = el("button", "Remove top container", "secondary");
   removeTop.type = "button";
+  const removeSlot = el("button", "Remove slot", "secondary");
+  removeSlot.type = "button";
   const stackStatus = el("p", undefined, "yard-caption");
   stackStatus.setAttribute("role", "status");
   stackStatus.hidden = true;
-  if (accessOptions.onAddDummy) stackActions.append(dummyAdd, dummyAvailability);
-  if (accessOptions.onRemoveTop) stackActions.append(removeTop);
+  if (mapOptions.onAddDummy) stackActions.append(dummyAdd, dummyAvailability);
+  if (mapOptions.onRemoveTop) stackActions.append(removeTop);
+  if (mapOptions.onRemoveSlot) stackActions.append(removeSlot);
   stackActions.append(stackStatus);
 
   function reportStackEdit(text, error = false) {
@@ -459,11 +462,12 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     await action(async () => {
       const placed = await edit();
       applyPlacement(placed);
-      if (accessOptions.onStackEdit) await accessOptions.onStackEdit();
+      if (mapOptions.onStackEdit) await mapOptions.onStackEdit();
       else selectStack(selection.view, selection.index);
       const slots = placed.stacks.length === 2 ?
         "Slots " + two(placed.slot - 1) + "–" + two(placed.slot) : "Slot " + two(placed.slot);
-      reportStackEdit(message + " · " + placed.block + " · Row " + two(placed.row) + " · " + slots + " · Tier " + placed.tier);
+      const tier = placed.tier == null ? "" : " · Tier " + placed.tier;
+      reportStackEdit(message + " · " + placed.block + " · Row " + two(placed.row) + " · " + slots + tier);
     }, reportStackEdit);
     if (restoreFocus && root.isConnected) {
       const target = control.disabled || !control.isConnected ? selection.view.tiles[selection.index] : control;
@@ -472,8 +476,8 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
   }
 
   addDummy.addEventListener("click", () => {
-    if (accessPending || busy || addDummy.disabled) return;
-    return editSelectedStack(addDummy, () => accessOptions.onAddDummy({
+    if (blockSettingsPending || busy || addDummy.disabled) return;
+    return editSelectedStack(addDummy, () => mapOptions.onAddDummy({
       ...selectedLocation(), size: dummySize.value === "40" ? "40" : null
     }), "Dummy added");
   });
@@ -483,15 +487,22 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     syncDummyAction(view.block, view.block.stacks[index]);
   });
   removeTop.addEventListener("click", () => {
-    if (accessPending || busy || removeTop.disabled) return;
+    if (blockSettingsPending || busy || removeTop.disabled) return;
     const {view, index} = selection;
     const top = view.block.stacks[index].tiers.at(-1);
     if (!top) return;
     const label = top.dummy ? (top.size === "40" ? "40 ft dummy container" : "dummy container") : top.container_id;
     if (!window.confirm("Remove " + label + " from tier " + top.tier + " in this yard preview?")) return;
-    return editSelectedStack(removeTop, () => accessOptions.onRemoveTop({
+    return editSelectedStack(removeTop, () => mapOptions.onRemoveTop({
       ...selectedLocation(), tier: top.tier, container_id: top.container_id ?? null
     }), "Removed " + label);
+  });
+  removeSlot.addEventListener("click", () => {
+    if (blockSettingsPending || busy || removeSlot.disabled) return;
+    const location = selectedLocation();
+    if (!window.confirm("Remove " + location.block + " · Row " + two(location.row) + " · Slot " +
+      two(location.slot) + " from this yard preview?")) return;
+    return editSelectedStack(removeSlot, () => mapOptions.onRemoveSlot(location), "Slot removed");
   });
 
   function syncDummyAction(block, stack) {
@@ -515,10 +526,14 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
   }
 
   function appendStackActions(panel, block, stack) {
-    if (!accessOptions.onAddDummy && !accessOptions.onRemoveTop) return;
+    if (!mapOptions.onAddDummy && !mapOptions.onRemoveTop && !mapOptions.onRemoveSlot) return;
     syncDummyAction(block, stack);
     removeTop.disabled = !stack.tiers.length;
     removeTop.dataset.accessLocked = String(removeTop.disabled);
+    removeSlot.disabled = stack.removed || stack.tiers.length > 0;
+    removeSlot.dataset.accessLocked = String(removeSlot.disabled);
+    removeSlot.title = stack.removed ? "This slot is already removed." :
+      stack.tiers.length ? "Only an empty stack can be removed." : "";
     panel.append(stackActions);
   }
 
@@ -734,6 +749,7 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
   }
 
   function paintStack(tile, block, stack, partner) {
+    tile.classList.toggle("yard-removed", stack.removed);
     const occupied = stack.tiers.length;
     const overcapacity = occupied > stack.capacity;
     const occupancy = occupied + "/" + stack.capacity;
@@ -747,6 +763,7 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
       (stack.anomaly ? ", tier gap" : ""));
     tile.replaceChildren();
     if (stack.removed && !occupied) {
+      tile.style.backgroundImage = "";
       tile.append(el("strong", "x"));
     } else {
       paint(tile, assigned);
@@ -765,7 +782,7 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     const stack = block.stacks[index];
     const row = stack.row - 1;
     const slot = stack.slot - 1;
-    const tile = el("button", undefined, "yard-tile" + (stack.removed ? " yard-removed" : ""));
+    const tile = el("button", undefined, "yard-tile");
     tile.type = "button";
     tile.tabIndex = index === 0 ? 0 : -1;
     tile.setAttribute("aria-pressed", "false");
@@ -774,7 +791,7 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
       const leftHalf = event.detail && pairPartner(view, index) && event.clientX < bounds.left + bounds.width / 2;
       reportStackEdit("");
       selectStack(view, leftHalf ? index - 1 : index);
-      accessOptions.onSelectionChange?.();
+      mapOptions.onSelectionChange?.();
     });
     tile.addEventListener("keydown", event => {
       const direction = {ArrowLeft:[0,-1], ArrowRight:[0,1], ArrowUp:[-1,0], ArrowDown:[1,0]}[event.key];
@@ -788,7 +805,7 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
       reportStackEdit("");
       selectStack(view, next);
       view.tiles[next].focus();
-      accessOptions.onSelectionChange?.();
+      mapOptions.onSelectionChange?.();
     });
     view.tiles[index] = tile;
     const cell = el("td");
@@ -832,7 +849,7 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     const settings = button("Block " + block.code + " settings", "yard-block-settings-trigger");
     settings.textContent = "Block settings";
     settings.setAttribute("aria-haspopup", "dialog");
-    settings.addEventListener("click", () => { if (!busy && !accessPending) openBlockSettings(block); });
+    settings.addEventListener("click", () => { if (!busy && !blockSettingsPending) openBlockSettings(block); });
     titleRow.append(el("h4", "Block " + block.code), settings);
     heading.append(titleRow, equipment, summary, occupancy, compliance);
     const grid = el("table", undefined, "yard-grid");
@@ -1098,9 +1115,10 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     for (const stack of placed.updated_stacks ?? placed.stacks) {
       const index = (stack.row - 1) * block.slots + stack.slot - 1;
       block.occupied_tiers += stack.tiers.length - block.stacks[index].tiers.length;
+      block.tier_capacity += stack.capacity - block.stacks[index].capacity;
       block.stacks[index] = stack;
     }
-    if (!placed.dummy) {
+    if (placed.container_id && !placed.dummy) {
       block.parameter_compliance = placed.parameter_compliance;
       block.container_count += placed.removed ? -1 : 1 - (placed.displaced?.length ?? 0);
     }
@@ -1121,8 +1139,8 @@ function createYardMap(branch, branches = [branch], accessOptions = {}) {
     }
     updateBlockSummary(view);
   }
-  syncAccessControls();
-  showAccessChanges();
-  return {element: root, applyPlacement, showTrace, selectedLocation, accessBusy: () => accessPending,
-    setAccessEditable(editable) { accessEditable = editable; syncAccessControls(); }};
+  syncBlockSettingsControls();
+  showUnsavedBlockSettings();
+  return {element: root, applyPlacement, showTrace, selectedLocation, blockSettingsBusy: () => blockSettingsPending,
+    setBlockSettingsEditable(editable) { blockSettingsEditable = editable; syncBlockSettingsControls(); }};
 }

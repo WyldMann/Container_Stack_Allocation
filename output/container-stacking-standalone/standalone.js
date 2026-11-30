@@ -99,12 +99,14 @@
   }
 
   globalThis.stackingStandalone = true;
-  const blockSettingsStorageKey = "container-stacking:block-access:" + STACKING_BUNDLE_ID;
+  const blockSettingsStorageKey = "container-stacking:block-settings:" + STACKING_BLOCK_SETTINGS_STORAGE_SCOPE;
+  const legacyBlockSettingsStorageKey = "container-stacking:block-access:" + STACKING_BLOCK_SETTINGS_STORAGE_SCOPE;
   let restoredBlockSettings;
   function restoreBlockSettings() {
     return restoredBlockSettings ??= (async () => {
       let text;
-      try { text = localStorage.getItem(blockSettingsStorageKey); } catch { return; }
+      try { text = localStorage.getItem(blockSettingsStorageKey) ?? localStorage.getItem(legacyBlockSettingsStorageKey); }
+      catch { return; }
       if (text) await request({op: "restore_block_settings", text});
     })();
   }
@@ -119,6 +121,11 @@
     try { localStorage.setItem(blockSettingsStorageKey, saved.text); }
     catch { throw new Error("Could not remember block settings in this browser. Allow local storage and save again."); }
     return saved;
+  };
+  globalThis.downloadStackingBlockSettings = async () => {
+    await restoreBlockSettings();
+    const {text} = await request({op: "block_settings_csv"});
+    return download("saved-block-settings.csv", text, "text/csv;charset=utf-8");
   };
   globalThis.downloadStackingBundledCsvs = async () => {
     await restoreBlockSettings();
@@ -136,6 +143,7 @@
   globalThis.repairStackingTierGaps = repair => request({...repair, op: "repair_tier_gaps"});
   globalThis.addStackingDummy = placement => request({...placement, op: "add_stack_dummy"});
   globalThis.removeStackingTop = removal => request({...removal, op: "remove_stack_top"});
+  globalThis.removeStackingSlot = location => request({...location, op: "remove_stack_slot"});
   globalThis.compareStackingYard = comparison => request({...comparison, op: "compare_yard"});
   const defaultStorageKey = key => "container-stacking:default:" + STACKING_BUNDLE_ID + ":" + key;
   globalThis.readStackingTomlDefault = key => {

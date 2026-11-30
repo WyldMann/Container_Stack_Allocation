@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const descriptions = {
   terminal_branches: ["Terminal branches", "Branch codes, IDs, and display names."],
   yard_blocks: ["Yard blocks", "Dimensions, tier limits, and block positions."],
-  block_accessibility: ["Block settings", "Set border access and choose where to start stacking in each block. Unlisted blocks have open borders and no preference."],
+  block_settings: ["Block settings", "Set border access and choose where to start stacking in each block. Unlisted blocks have open borders and no preference."],
   existing_containers: ["Current containers", "The current yard snapshot."],
   inbound_containers: ["Inbound containers", "CSV rows set the initial queue order."],
   removed_slots: ["Removed slots", "Locations unavailable for stacking."],
@@ -935,7 +935,8 @@ function showToml(kind, text, loadedFrom) {
     const match = tomlAssignment.exec(line);
     const path = match ? [section, match[2]].filter(Boolean).join(".") : section;
     const parts = tomlParts(path);
-    const [root, sourceKey, dataset] = parts;
+    const [root, sourceKey, datasetKey] = parts;
+    const dataset = datasetKey === "block_accessibility" ? "block_settings" : datasetKey;
     const key = kind === "config" && parts.length === 2
       ? accessOptionAliases.get(root + "." + sourceKey) ?? sourceKey : sourceKey;
     const modeKey = kind === "config" && root === "feasibility" && parts.length === 2 &&
@@ -1043,7 +1044,7 @@ function showToml(kind, text, loadedFrom) {
           changed();
         });
         if (isCsvPath) {
-          csvPaths.set(dataset, input);
+          if (datasetKey === dataset || !csvPaths.has(dataset)) csvPaths.set(dataset, input);
         } else {
           const comment = source.slice(boundary, lineEnd);
           if (comment && !knownOption) editor.append(el("p", comment, "toml-comment"));
@@ -1228,14 +1229,18 @@ function matchCsvFolder(selectedFiles) {
   const missing = [];
   for (const name of Object.keys(descriptions)) {
     const field = tomlDocuments.input.csvPaths.get(name);
-    if (!field && name === "block_accessibility") continue;
+    if (!field && name === "block_settings") continue;
     if (!field) throw new Error("The input TOML has no CSV path for " + name + ".");
     const path = csvFolderPath(tomlFieldValue(field));
     const filename = path.split("/").at(-1);
     const exact = entries.filter(entry => path === entry.path || path.endsWith("/" + entry.path));
-    const candidates = exact.length ? exact : entries.filter(entry => entry.file.name.toLowerCase() === filename);
+    let candidates = exact.length ? exact : entries.filter(entry => entry.file.name.toLowerCase() === filename);
+    if (!candidates.length && name === "block_settings") {
+      const alternate = {"block_settings.csv": "block_accessibility.csv", "block_accessibility.csv": "block_settings.csv"}[filename];
+      if (alternate) candidates = entries.filter(entry => entry.file.name.toLowerCase() === alternate);
+    }
     if (candidates.length > 1) throw new Error("Several files match " + name + ". Select a narrower CSV folder.");
-    if (!candidates.length && name !== "block_accessibility") missing.push(name);
+    if (!candidates.length && name !== "block_settings") missing.push(name);
     else if (candidates.length) matches.set(name, candidates[0].file);
   }
   if (missing.length) throw new Error("CSV folder is missing files for: " + missing.join(", ") + ".");
@@ -1248,7 +1253,7 @@ function showDatasets() {
   const useBundled = standalone && useFolder;
   const description = $("source-description");
   if (useBundled) {
-    description.textContent = "Using the CSVs included in this package, including saved block accessibility.";
+    description.textContent = "Using the CSVs included in this package, including saved block settings.";
   } else if (useFolder) {
     description.textContent = "Use the prefilled CSV paths or edit them below. Relative paths start in config/container_stacking. Keep the quotes around each path.";
   } else {
@@ -1257,7 +1262,7 @@ function showDatasets() {
       : "Choose a UTF-8 CSV for each dataset, or mark it explicitly empty.";
     description.textContent = individualHelp +
       " Selecting a CSV folder replaces the input files at once." +
-      " The folder must contain the nine required CSVs; block_accessibility.csv is optional.";
+      " The folder must contain the nine required CSVs; block_settings.csv is optional.";
   }
   $("choose-csv-folder").hidden = useFolder;
   $("bundled-inputs").hidden = !useBundled;
@@ -1772,7 +1777,8 @@ async function previewOverview(branches, simulation, sharedIssues) {
     } : null;
     const stackEdits = {
       onAddDummy: editStack(globalThis.addStackingDummy),
-      onRemoveTop: editStack(globalThis.removeStackingTop)
+      onRemoveTop: editStack(globalThis.removeStackingTop),
+      onRemoveSlot: editStack(globalThis.removeStackingSlot)
     };
     renderGaps();
     const branchIssues = issueOverview([...sharedIssues, ...branch.issues]);
@@ -1935,6 +1941,12 @@ $("download-bundled-csvs").addEventListener("click", event => {
   event.preventDefault();
   action(async () => { await globalThis.downloadStackingBundledCsvs(); });
 });
+const downloadBlockSettings = $("download-block-settings");
+downloadBlockSettings.hidden = typeof globalThis.downloadStackingBlockSettings !== "function";
+downloadBlockSettings.addEventListener("click", () => action(async () => {
+  const name = await globalThis.downloadStackingBlockSettings();
+  message("Downloaded " + name + ".");
+}));
 showDatasets();
 const tomlActions = $("project-toml-actions");
 tomlActions.hidden = !canReadProjectTomls;
