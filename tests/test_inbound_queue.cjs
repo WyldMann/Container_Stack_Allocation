@@ -134,17 +134,19 @@ test("block settings grey the editable preference fields when scoring is off", a
   });
   const a = page.getByRole("dialog", {name: "Block A settings"});
   const b = page.getByRole("dialog", {name: "Block B settings"});
-  const startSettings = (dialog, axis) => dialog.getByRole("group", {name: "Start stacking from", exact: true})
-    .getByRole("group", {name: axis, exact: true});
-  const aRow = startSettings(a, "Row");
-  const aSlot = startSettings(a, "Slot");
-  const bSlot = startSettings(b, "Slot");
+  const startSettings = dialog => dialog.getByRole("group", {name: "Start stacking from", exact: true});
+  const aStart = startSettings(a);
+  const axisSettings = (group, axis) => group.getByRole("group", {name: axis, exact: true});
+  const aRow = axisSettings(aStart, "Row");
+  const aSlot = axisSettings(aStart, "Slot");
+  const bSlot = axisSettings(startSettings(b), "Slot");
+  const lock = group => group.locator(":scope > legend > .yard-stacking-start-lock");
   const enabled = group => group.getByRole("switch", {name: "Enable"});
   const heatmap = a.getByRole("table", {name: "Combined row and slot multiplier"});
   const heatmapCell = (row, slot) => heatmap.locator("tbody tr").nth(row - 1).getByRole("cell").nth(slot - 1);
   const heatmapValue = (row, slot) => heatmapCell(row, slot).textContent();
-  const optionsBackground = group => group.locator(".yard-stacking-start-options")
-    .evaluate(options => getComputedStyle(options).backgroundColor);
+  const background = locator => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+  const optionsBackground = group => background(group.locator(".yard-stacking-start-options"));
   const start = aRow.getByRole("spinbutton", {name: "Row number"});
   const half = aRow.getByRole("spinbutton", {name: "Distance for half score"});
   const slotNumber = aSlot.getByRole("spinbutton", {name: "Slot number"});
@@ -157,8 +159,8 @@ test("block settings grey the editable preference fields when scoring is off", a
   await button(b, "Close").click();
   await button(page, "Block A settings").click();
   const save = button(a, "Save block settings");
-  const startLock = a.getByRole("group", {name: "Start stacking from", exact: true}).locator(".yard-stacking-start-lock");
-  assert.equal(await startLock.isVisible(), false);
+  for (const group of [aStart, aRow, aSlot]) assert.equal(await lock(group).isVisible(), false);
+  const editableBackground = await background(aRow);
   assert.equal(await save.isDisabled(), true);
   assert.equal(await start.isEnabled(), true);
   assert.equal(await enabled(aRow).isChecked(), false);
@@ -221,15 +223,26 @@ test("block settings grey the editable preference fields when scoring is off", a
   assert.doesNotMatch(toml, /half_distance = 1.5/);
   assert.match(toml, /\[stacking_start_by_block\."OTHER"\]\n"10" = \{axis = "off"\}/);
 
+  await enabled(aSlot).click();
+  await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
+  const editableSlotInput = await background(slotNumber);
   await button(a, "Close").click();
   assert.equal(await page.getByRole("switch", {name: "Block A above border access"}).isChecked(), false);
   await button(page, "Place container").click();
   await page.getByText(/1 of 2 processed/).waitFor();
   await button(page, "Block A settings").click();
   await a.getByText(/Block settings are locked/).waitFor();
-  assert.equal(await startLock.isVisible(), true);
+  for (const group of [aStart, aRow, aSlot]) assert.equal(await lock(group).isVisible(), true);
+  const lockedBackground = await background(aRow);
+  assert.notEqual(lockedBackground, editableBackground);
+  assert.notEqual(lockedBackground, offBackground);
+  assert.equal(await background(aSlot), lockedBackground);
+  assert.equal(await optionsBackground(aRow), offBackground);
+  assert.notEqual(await background(slotNumber), editableSlotInput);
+  assert.equal(await heatmapValue(1, 1), "0.50");
   assert.equal(await enabled(aRow).isDisabled(), true);
   assert.equal(await enabled(aSlot).isDisabled(), true);
+  assert.equal(await enabled(aSlot).isChecked(), true);
 });
 
 test("equipment access controls can edit a TOML with legacy loader keys", async t => {
