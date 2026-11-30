@@ -399,6 +399,56 @@ test("the dummy option disables optional details and leaves drafted values for a
   assert.equal(details.Source, "Dummy container");
 });
 
+test("simulation action buttons keep their positions when labels and visibility change", async t => {
+  const page = await openPreview(t, 3);
+  const trace = button(page, "View trace");
+  const manual = button(page, "Use manual input");
+  const engine = button(page, "Use engine recommendation");
+  async function actionBounds() {
+    const layouts = [];
+    for (const width of [320, 390, 1200]) {
+      await page.setViewportSize({width, height: 900});
+      layouts.push(await page.locator(".simulation-actions > button").evaluateAll(buttons => {
+        const toolbar = buttons[0].closest(".simulation-controls").getBoundingClientRect();
+        return buttons.map(button => {
+          const bounds = button.getBoundingClientRect();
+          return [bounds.x - toolbar.x, bounds.y - toolbar.y, bounds.width, bounds.height];
+        });
+      }));
+    }
+    return layouts;
+  }
+
+  await manual.waitFor();
+  assert.equal(await trace.count(), 0);
+  const initial = await actionBounds();
+  await manual.click();
+  await engine.waitFor();
+  assert.deepEqual(await actionBounds(), initial);
+  await engine.click();
+
+  await button(page, "Place container").click();
+  await trace.waitFor();
+  await manual.waitFor();
+  assert.deepEqual(await actionBounds(), initial);
+
+  await page.setViewportSize({width: 390, height: 900});
+  await trace.click();
+  const assignments = page.getByRole("combobox", {name: "View assignment", exact: true});
+  assert.equal(await assignments.evaluate(select => {
+    const toolbar = document.querySelector(".simulation-controls");
+    return select === document.activeElement && select.getBoundingClientRect().top >= toolbar.getBoundingClientRect().bottom;
+  }), true);
+  await assignments.selectOption("0");
+  assert.equal(await manual.count(), 0);
+  assert.deepEqual(await actionBounds(), initial);
+
+  await assignments.selectOption("current");
+  await button(page, "Run to end").click();
+  await page.getByText(/Simulation complete/).waitFor();
+  assert.deepEqual(await actionBounds(), initial);
+});
+
 test("using the selected 40 ft pair matches selecting its coordinate from the dropdowns", async t => {
   const page = await openPreview(t, 0);
   await button(page, "Add container").click();

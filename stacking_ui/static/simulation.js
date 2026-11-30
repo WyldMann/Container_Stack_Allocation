@@ -390,6 +390,15 @@ function footprintStacks(block, row, slot, size) {
   return size === "40" ? block.stacks.slice(anchor - 1, anchor + 1) : [block.stacks[anchor]];
 }
 
+function simulationAction(label, widestLabel, className) {
+  const button = el("button", undefined, className);
+  button.type = "button";
+  button.dataset.widestLabel = widestLabel;
+  const text = el("span", label);
+  button.append(text);
+  return {button, text};
+}
+
 async function simulationView(run, branches, id, onStart, stackEdits) {
   const {branch} = run;
   const root = el("div");
@@ -434,16 +443,16 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   const controls = el("div", undefined, "simulation-controls actions");
   const progress = el("strong");
   progress.setAttribute("aria-live", "polite");
-  const next = el("button");
-  next.type = "button";
-  const chooseAlternate = el("button", "Use manual input", "secondary");
-  chooseAlternate.type = "button";
+  const placeManualLabel = "Place using manual input";
+  const useEngineLabel = "Use engine recommendation";
+  const runToEndLabel = "Run to end";
+  const {button: next, text: nextText} = simulationAction("", placeManualLabel);
+  const {button: chooseAlternate, text: alternateText} = simulationAction("Use manual input", useEngineLabel, "secondary");
   chooseAlternate.setAttribute("aria-controls", "alternate-location");
   const picker = alternateLocationPicker(branch, selectAlternate, () => map.selectedLocation(), (destination, pickBest) =>
     globalThis.getStackingManualEquipment({id, branch: branch.branch_code,
       suggestion_id: run.suggestion.suggestion_id, destination, preferred_first: pickBest}));
-  const runToEnd = el("button", "Run to end", "run-to-end");
-  runToEnd.type = "button";
+  const {button: runToEnd, text: runToEndText} = simulationAction(runToEndLabel, runToEndLabel, "run-to-end");
   const viewTrace = el("button", "View trace", "secondary");
   viewTrace.type = "button";
   const compare = el("button", "Compare yard", "secondary");
@@ -452,7 +461,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   snapshotPicker.type = "file";
   snapshotPicker.accept = ".csv";
   snapshotPicker.hidden = true;
-  const buttons = el("div", undefined, "actions");
+  const buttons = el("div", undefined, "simulation-actions actions");
   buttons.append(next, chooseAlternate, viewTrace, runToEnd, compare);
   controls.append(progress, buttons);
   const outcome = el("div", undefined, "simulation-outcome");
@@ -476,6 +485,11 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   if (run.comparison) comparisonResult.append(yardComparisonResults(run.comparison));
   root.append(queuePanel, controls, outcome, snapshotPicker, comparison, map.element);
 
+  function scrollBelowControls(panel) {
+    panel.style.scrollMarginTop = Math.max(92, controls.offsetHeight + 8) + "px";
+    panel.scrollIntoView({block: "start"});
+  }
+
   function reportComparison(text, error = false) {
     comparison.hidden = false;
     comparisonStatus.textContent = text;
@@ -485,7 +499,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   compare.addEventListener("click", () => snapshotPicker.click());
   onFile(snapshotPicker, async file => {
     reportComparison("Comparing yards…");
-    comparison.scrollIntoView({block: "start"});
+    scrollBelowControls(comparison);
     const result = await globalThis.compareStackingYard({
       id, branch: branch.branch_code, name: file.name, text: await readText(file)
     });
@@ -566,8 +580,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     const canChoose = current && Boolean(trace?.calculation);
     const manualMode = canChoose && choosingAlternate;
     chooseAlternate.hidden = !canChoose;
-    chooseAlternate.textContent = !choosingAlternate ? "Use manual input" :
-      winner ? "Use engine recommendation" : "Cancel manual placement";
+    alternateText.textContent = !choosingAlternate ? "Use manual input" : winner ? useEngineLabel : "Cancel manual placement";
     chooseAlternate.setAttribute("aria-expanded", String(manualMode));
     picker.element.hidden = !manualMode;
     picker.warn(displacedContainers());
@@ -581,7 +594,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
     runToEnd.hidden = !current || !trace;
     if (!trace) {
-      next.textContent = "Retry suggestion";
+      nextText.textContent = "Retry suggestion";
       status.classList.toggle("not-ready", Boolean(suggestionError));
       status.textContent = suggestionError || "Calculating the suggested assignment…";
       details.replaceChildren();
@@ -592,7 +605,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     const label = "#" + row.position + " " + (row.container_id || "Missing container ID");
     status.classList.remove("not-ready");
     if (current) {
-      next.textContent = manualMode ? "Place using manual input" : winner ? "Place container" : "Skip container";
+      nextText.textContent = manualMode ? placeManualLabel : winner ? "Place container" : "Skip container";
       status.textContent = manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
         placementLocation(alternate ?? winner, row.size) :
         label + " · " + row.reason;
@@ -611,7 +624,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
   tracePicker.addEventListener("change", () => showTrace());
   viewTrace.addEventListener("click", () => {
-    outcome.scrollIntoView({block: "start"});
+    scrollBelowControls(outcome);
     tracePicker.focus({preventScroll: true});
   });
 
@@ -733,7 +746,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     return action(async () => {
       track.inert = true;
       if (toEnd) {
-        runToEnd.textContent = "Running…";
+        runToEndText.textContent = "Running…";
         map.showTrace(null);
       }
       try {
@@ -744,7 +757,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
         }
       } finally {
         track.inert = false;
-        runToEnd.textContent = "Run to end";
+        runToEndText.textContent = runToEndLabel;
         await update();
       }
     }, (text, error) => {
