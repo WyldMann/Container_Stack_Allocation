@@ -1357,20 +1357,29 @@ function showDatasets() {
 
 function setupBundledBranches() {
   const select = $("bundled-branch");
+  const save = $("default-yard-branch");
   const {branches, default_code: defaultCode} = STACKING_YARD_BRANCHES;
   for (const {code, name} of branches) {
     const option = el("option", name ? code + " · " + name : code);
     option.value = code;
     select.append(option);
   }
-  if (defaultCode) select.value = defaultCode;
+  const savedCode = globalThis.readStackingYardBranchDefault();
+  if (branches.some(({code}) => code === savedCode)) select.value = savedCode;
+  else if (defaultCode) select.value = defaultCode;
   if (!branches.length) {
     const option = el("option", "No yard branches available");
     option.value = "";
     select.append(option);
     select.disabled = true;
+    save.disabled = true;
   }
   select.addEventListener("change", changed);
+  save.addEventListener("click", () => action(() => {
+    const code = select.value;
+    globalThis.saveStackingYardBranchDefault(code);
+    message("Saved " + code + " as the default yard branch in this browser.");
+  }));
 }
 
 function table(headers, rows) {

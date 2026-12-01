@@ -147,13 +147,22 @@
   globalThis.removeStackingSlot = location => request({...location, op: "remove_stack_slot"});
   globalThis.compareStackingYard = comparison => request({...comparison, op: "compare_yard"});
   const defaultStorageKey = key => "container-stacking:default:" + STACKING_BUNDLE_ID + ":" + key;
-  globalThis.readStackingTomlDefault = key => {
+  function readDefault(key) {
     try {
       return localStorage.getItem(defaultStorageKey(key));
     } catch {
       return null;
     }
+  }
+  globalThis.readStackingYardBranchDefault = () => readDefault("yard-branch");
+  globalThis.saveStackingYardBranchDefault = code => {
+    try {
+      localStorage.setItem(defaultStorageKey("yard-branch"), code);
+    } catch {
+      throw new Error("Could not save the default yard branch in this browser.");
+    }
   };
+  globalThis.readStackingTomlDefault = readDefault;
   globalThis.setStackingTomlDefault = async document => {
     const {text} = await request({...document, op: "export_toml"});
     try {
