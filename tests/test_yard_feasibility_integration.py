@@ -100,6 +100,37 @@ class YardFeasibilityIntegrationTests(unittest.TestCase):
         self.assertEqual(score, 0)
         self.assertEqual(coordinates, [])
 
+    def test_search_checks_stacks_with_overlapping_parameters_once(self):
+        yard = Yard([dict(
+            branch_id='B', block_id='A', block_code='A', slot_count='4',
+            row_count='1', max_tier='1', pos_x='0', pos_y='0',
+        )])
+        for parameter_id, score in (('A', '4'), ('B', '3'), ('C', '2'), ('D', '1')):
+            yard.parameters[parameter_id] = make_parameter(parameter_id=parameter_id, and_score=score)
+
+        # Put Z first in scan order, followed by the full stacks W, X, and Y.
+        for slot_index, (name, parameter_ids) in enumerate((('Z', 'D'), ('W', 'ABC'), ('X', 'AB'), ('Y', 'A'))):
+            stack = yard.getStack('A', 0, slot_index)
+            for parameter_id in parameter_ids:
+                stack.addParameter(yard.parameters[parameter_id])
+            if name != 'Z':
+                stack.addContainer(make_container(container_id=name, container_size='20'), 0)
+
+        incoming = make_container(container_size='20')
+        evaluator = yard.feasibility
+        for traced, expected_slots in ((False, [1, 2, 3, 0]), (True, [0, 1, 2, 3])):
+            with self.subTest(traced=traced):
+                trace = {} if traced else None
+                with patch.object(evaluator, 'evaluate', wraps=evaluator.evaluate) as evaluate:
+                    result = yard.assignContainer(incoming, trace=trace)
+
+                self.assertIsNotNone(result)
+                self.assertEqual(result.max_parameter_score, 1)
+                self.assertEqual(result.getCoords(), [('A', 0, 0, 0)])
+                self.assertEqual([call.args[3] for call in evaluate.call_args_list], expected_slots)
+                if trace is not None:
+                    self.assertEqual(trace['rejections'], {'stack_unavailable': 3})
+
 
 class UnplannedStackSelectionTests(unittest.TestCase):
     def setUp(self):
