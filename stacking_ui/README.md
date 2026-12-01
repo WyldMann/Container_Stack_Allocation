@@ -153,7 +153,7 @@ formula labels, with both effects shown in the shared graph below.
 `enable_size_cluster_reward` and `enable_size_cluster_penalty` independently
 switch each term on or off. Off contributes a neutral multiplier of 1,
 disables only that panel's numeric controls, and retains its configured values.
-Both switches start on in the project configuration.
+Both switches start off in the project configuration.
 
 Older TOMLs can still use `size_cluster_bias`, `size_cluster_prior`,
 `size_cluster_radius`, and `hl_size_cluster_distance` as fallbacks for
