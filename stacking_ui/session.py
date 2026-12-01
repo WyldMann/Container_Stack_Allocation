@@ -16,7 +16,9 @@ from config import DEFAULT_STACKING_INPUT_CONFIG_FILE
 from config.application.input_config import load_input_config
 from entities.container import DummyContainer
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
-from repository.block_settings import BlockSettings, access_policies, block_settings_csv, read_block_settings
+from repository.block_settings import (
+    BlockSettings, access_policies, block_settings_csv, parse_block_priority_multiplier, read_block_settings,
+)
 
 from .comparison import compare_yard
 from .configuration import PROJECT_ROOT, read_project_tomls, save_project_toml, validate_project_toml
@@ -39,6 +41,7 @@ def current_block_settings(yard, block_id):
     return BlockSettings(
         yard.border_access_policies.get(block_id, BlockBorderAccessPolicy()),
         yard.stacking_start_by_block.get(block_id),
+        yard.block_priority_multipliers.get(block_id, 1.0),
     )
 
 
@@ -65,6 +68,8 @@ class SimulationSession:
             return self.update_block_access(request)
         if operation == "update_block_stacking_start":
             return self.update_block_stacking_start(request)
+        if operation == "update_block_priority_multiplier":
+            return self.update_block_priority_multiplier(request)
         if operation in ("save_block_settings", "save_block_access"):
             return self.save_block_settings(request)
         if operation in ("restore_block_settings", "restore_block_access"):
@@ -134,21 +139,25 @@ class SimulationSession:
         simulation.invalidate_suggestion(code)
         return {block_id: asdict(policy) for block_id, policy in policies.items()}
 
-    def update_block_stacking_start(self, request):
+    def _editable_block(self, request, setting):
         simulation = self.simulation
         code = request.get("branch")
         if simulation is None or request.get("id") != simulation.id:
-            raise SimulationError("Generate a fresh preview before changing stacking start.")
+            raise SimulationError(f"Generate a fresh preview before changing {setting.lower()}.")
         if not isinstance(code, str):
             raise SimulationError("Select a branch with a yard.")
         if code in simulation.last_steps:
-            raise SimulationError("Stacking start is locked after this branch starts. Generate a fresh preview to change it.")
+            raise SimulationError(f"{setting} is locked after this branch starts. Generate a fresh preview to change it.")
         branch = next((item for item in self.yard_branches if item["branch_code"] == code), None)
         block_id = request.get("block_id")
         block = branch["yard"].blocks_by_id.get(block_id) if branch is not None and isinstance(block_id, str) else None
         if block is None:
             raise SimulationError("Select a block in this branch.")
-        yard = branch["yard"]
+        return branch["yard"], block
+
+    def update_block_stacking_start(self, request):
+        yard, block = self._editable_block(request, "Stacking start")
+        block_id = block.getId()
         raw = request.get("preference")
         try:
             preference = StackingStartPreference(**raw) if raw is not None else None
@@ -166,8 +175,20 @@ class SimulationSession:
             start = yard.stacking_start_by_block.get(block_id, BlockStackingStart())
             yard.stacking_start_by_block[block_id] = replace(start, **{preference.axis: preference})
         if yard.stackingStartForBlock(block) != previous:
-            simulation.invalidate_suggestion(code)
+            self.simulation.invalidate_suggestion(request["branch"])
         return stacking_start_view(yard, block)
+
+    def update_block_priority_multiplier(self, request):
+        yard, block = self._editable_block(request, "Block priority multiplier")
+        try:
+            multiplier = parse_block_priority_multiplier(request.get("block_priority_multiplier"))
+        except ValueError as error:
+            raise SimulationError(str(error)) from error
+        block_id = block.getId()
+        if multiplier != yard.block_priority_multipliers.get(block_id, 1.0):
+            yard.block_priority_multipliers[block_id] = multiplier
+            self.simulation.invalidate_suggestion(request["branch"])
+        return multiplier
 
     def block_settings_path(self):
         settings = load_input_config(DEFAULT_STACKING_INPUT_CONFIG_FILE)
@@ -218,7 +239,7 @@ class SimulationSession:
         start = current.stacking_start
         if start is None and (original.stacking_start is not None or (previous and previous.stacking_start is not None)):
             start = "inherit"
-        settings[block_id] = BlockSettings(current.border_access, start)
+        settings[block_id] = replace(current, stacking_start=start)
         saved = self.write_block_settings(settings)
         branch["saved_block_settings"][block_id] = current
         return saved

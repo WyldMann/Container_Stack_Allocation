@@ -111,6 +111,7 @@ def yard_view(yard):
             "id": block.getId(),
             "border_access": asdict(yard.border_access_policies.get(block.getId(), BlockBorderAccessPolicy())),
             "stacking_start": stacking_start_view(yard, block),
+            "block_priority_multiplier": yard.block_priority_multipliers.get(block.getId(), 1.0),
             "code": block.getCode(), "x": block.getPosX(), "y": block.getPosY(),
             "rtg_code": rtg.getCode() if rtg is not None else None,
             "equipment_codes": block_equipment_codes(block),

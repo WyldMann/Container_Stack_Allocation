@@ -319,7 +319,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   function settingsChanged(block) {
     const start = block.stacking_start?.override;
     const savedStart = block.saved_stacking_start;
-    return accessSides.some(([side]) => block.border_access[side] !== block.saved_border_access[side]) ||
+    return block.block_priority_multiplier !== block.saved_block_priority_multiplier ||
+      accessSides.some(([side]) => block.border_access[side] !== block.saved_border_access[side]) ||
       stackingStartAxes.some(axis => {
         const current = start?.[axis];
         const saved = savedStart?.[axis];
@@ -422,6 +423,32 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       status.textContent = text;
       status.classList.toggle("not-ready", error);
     };
+    const priority = el("input");
+    priority.type = "number";
+    priority.min = "0";
+    priority.step = "any";
+    priority.required = true;
+    priority.value = block.block_priority_multiplier;
+    const priorityLabel = el("label", "Block priority multiplier");
+    priorityLabel.append(priority);
+    const prioritySettings = el("div", undefined, "yard-settings-priority");
+    prioritySettings.append(priorityLabel, el("p",
+      "The default is 1. Lower values reduce priority and higher values increase it.", "yard-caption"));
+    priority.addEventListener("change", async () => {
+      if (!blockSettingsEditable || !mapOptions.onPriorityMultiplier) return;
+      const multiplier = priority.valueAsNumber;
+      if (!priority.checkValidity()) {
+        priority.value = block.block_priority_multiplier;
+        report("Enter a block priority multiplier of 0 or more.", true);
+        return;
+      }
+      report("");
+      if (multiplier === block.block_priority_multiplier) return;
+      await changeBlockSettings(async () => {
+        block.block_priority_multiplier = await mapOptions.onPriorityMultiplier(block, multiplier);
+      }, report);
+      priority.value = block.block_priority_multiplier;
+    });
     const updateStart = (preference, sync, reportError) => {
       if (!blockSettingsEditable || !mapOptions.onStackingStart) return;
       return changeBlockSettings(async () => {
@@ -432,7 +459,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     };
     const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
     const heatmap = starts.length ? blockStackingStartHeatmap(block) : null;
-    dialog.append(el("h4", title), lock, borders);
+    dialog.append(el("h4", title), lock, borders, prioritySettings);
     if (heatmap) {
       const preferences = el("fieldset", undefined, "yard-stacking-starts");
       preferences.append(stackingStartLegend("Start stacking from"), ...starts.map(start => start.fields), heatmap.element);
@@ -443,6 +470,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       lock.hidden = blockSettingsEditable;
       dialog.classList.toggle("is-run-locked", !blockSettingsEditable);
       switches.forEach(control => control.setLocked());
+      priority.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onPriorityMultiplier;
       for (const start of starts) {
         start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
       }
@@ -463,6 +491,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       await mapOptions.onSave(block);
       block.saved_border_access = {...block.border_access};
       block.saved_stacking_start = block.stacking_start?.override ?? null;
+      block.saved_block_priority_multiplier = block.block_priority_multiplier;
       report("Saved settings for block " + block.code + ".");
     }, report));
     root.append(dialog);
@@ -911,6 +940,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     block.border_access ??= {above: true, below: true, left: true, right: true};
     block.saved_border_access ??= {...block.border_access};
     if (!Object.hasOwn(block, "saved_stacking_start")) block.saved_stacking_start = block.stacking_start?.override ?? null;
+    block.block_priority_multiplier ??= 1;
+    block.saved_block_priority_multiplier ??= block.block_priority_multiplier;
     const titleRow = el("div", undefined, "yard-block-title");
     const settings = button("Block " + block.code + " settings", "yard-block-settings-trigger");
     settings.textContent = "Block settings";

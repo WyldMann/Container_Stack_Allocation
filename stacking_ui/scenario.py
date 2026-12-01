@@ -260,6 +260,7 @@ def _build_branch(branch, inputs, settings, profiles, source_records):
             border_access_policies={block_id: block.border_access for block_id, block in settings_by_block.items()},
             feasibility_settings=settings.feasibility, heuristic_settings=settings.heuristic,
             stacking_start_by_block=stacking_start_overrides(settings_by_block, settings.stacking_start_by_block.get(code)),
+            block_priority_multipliers={block_id: block.block_priority_multiplier for block_id, block in settings_by_block.items()},
         )
     branch["yard"] = yard
     for warning in recorded:
@@ -383,10 +384,12 @@ def public_branch(branch):
             settings = saved.get(block["id"])
             block["saved_border_access"] = block["border_access"]
             block["saved_stacking_start"] = block["stacking_start"]["override"]
+            block["saved_block_priority_multiplier"] = block["block_priority_multiplier"]
             if settings is not None:
                 block["saved_border_access"] = asdict(settings.border_access)
                 override = settings.stacking_start
                 block["saved_stacking_start"] = asdict(override) if override is not None else None
+                block["saved_block_priority_multiplier"] = settings.block_priority_multiplier
     entry["ready"] = (yard is not None and branch["inbound_available"]
                       and not any(item["severity"] == "error" for item in branch["issues"]))
     entry["issue_counts"] = dict(Counter(item["severity"] for item in branch["issues"]))

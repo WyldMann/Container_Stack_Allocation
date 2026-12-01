@@ -15,7 +15,7 @@ from config.application.input_config import parse_input_config
 from config.csv_import.mapping_loader import parse_mapping
 from config.csv_import.mapping_settings import normalize_block_settings_key
 from repository import CSVLoader, Repository
-from repository.block_settings import block_settings_csv
+from repository.block_settings import block_settings_csv, read_block_settings
 from repository.branch_repository import BranchRepository
 from utils import strGeneralize
 
@@ -124,8 +124,15 @@ def previous_block_settings_scope(previous_bundle, csv_snapshot, mapping_toml):
                      if Path(name).name == "block_accessibility.csv" else name): old_csvs.read(name)
                     for name in old_csvs.namelist()
                 }
-                if renamed != {name: csvs.read(name) for name in csvs.namelist()}:
+                if renamed.keys() != set(csvs.namelist()):
                     return None
+                for name, old in renamed.items():
+                    current = csvs.read(name)
+                    if old == current:
+                        continue
+                    if (Path(name).name != "block_settings.csv"
+                            or read_block_settings(old.decode("utf-8")) != read_block_settings(current.decode("utf-8"))):
+                        return None
         tomls = re.search(r"^const TOML_DEFAULTS = (\{.*\});$", defaults, re.M)
         if not tomls:
             return None
@@ -152,12 +159,18 @@ def build(runtime, destination, *, branch_code=None, data_dir=None, previous_bun
     documents, snapshot = project_snapshot(branch_code=branch_code, data_dir=data_dir)
     yard_branches = bundled_yard_branches(documents)
     assets["project.zip"] = ["application/zip", base64.b64encode(snapshot).decode("ascii")]
+    input_document = read_toml(documents["input_toml"], "Bundled inputs")
+    block_settings_file = input_document["csv"]["files"].get("block_settings")
 
     csv_snapshot = BytesIO()
     with ZipFile(BytesIO(snapshot)) as project, ZipFile(csv_snapshot, "w", ZIP_DEFLATED) as csv_archive:
         for name in project.namelist():
             if name.casefold().endswith(".csv"):
                 csv_archive.writestr(name, project.read(name))
+        block_settings_data = None
+        if block_settings_file is not None:
+            path = (DEFAULT_STACKING_INPUT_CONFIG_FILE.parent / block_settings_file).resolve()
+            block_settings_data = project.read(path.relative_to(PROJECT_ROOT).as_posix())
     bundle_id = hashlib.sha256(snapshot).hexdigest()[:16]
     previous_scope = previous_block_settings_scope(previous_bundle or destination, csv_snapshot.getvalue(),
                                                   documents["mapping_toml"])
@@ -180,6 +193,8 @@ def build(runtime, destination, *, branch_code=None, data_dir=None, previous_bun
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         archive.writestr(ENTRY_PAGE, page)
         archive.writestr("bundled-csvs.zip", csv_snapshot.getvalue())
+        if block_settings_data is not None:
+            archive.writestr("block_settings.csv", block_settings_data)
         archive.writestr("defaults.js", "const STACKING_BUNDLE_ID = " + json.dumps(bundle_id) + ";\n"
                          "const STACKING_BLOCK_SETTINGS_STORAGE_SCOPE = " + json.dumps(previous_scope or bundle_id) + ";\n"
                          "const TOML_DEFAULTS = " + json.dumps(documents) + ";\n"
@@ -193,7 +208,7 @@ def build(runtime, destination, *, branch_code=None, data_dir=None, previous_bun
         archive.writestr("README.txt", f"Extract all files and open {ENTRY_PAGE} in Chrome or Microsoft Edge.\n"
                          "The package includes a copy of the CSVs and TOMLs from build time.\n"
                          "When using bundled CSVs, choose a yard branch from the dropdown.\n"
-                         "Open Block settings on the yard map to set its borders and stacking start before running its branch.\n"
+                         "Open Block settings on the yard map to set border access, stacking start, and priority before running its branch.\n"
                          "Save block settings remembers the selected block's settings in this browser.\n"
                          "Download saved block settings (CSV) exports saved-block-settings.csv.\n"
                          "Download bundled CSVs (ZIP) includes the saved block_settings.csv and all branches.\n"

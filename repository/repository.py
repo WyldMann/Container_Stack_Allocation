@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterator, Sequence
 
 from config import CSVMappingProfile
+from config.csv_import.mapping_settings import BLOCK_PRIORITY_MULTIPLIER_COLUMN
 from .loader import InputError, Loader
 from utils import parse_datetime, strGeneralize
 
@@ -123,6 +124,9 @@ class Repository:
     def normalize_record(record, profile=None):
         """Normalize yard fields while preserving leading zeroes in branch codes."""
         normalized = {key: strGeneralize(value) for key, value in record.items()}
+        if BLOCK_PRIORITY_MULTIPLIER_COLUMN in record:
+            # Preserve numeric forms such as 0e0, where stripping the zero changes the value.
+            normalized[BLOCK_PRIORITY_MULTIPLIER_COLUMN] = record[BLOCK_PRIORITY_MULTIPLIER_COLUMN]
         if profile is not None and profile.branch_kind == "code" and "branch_id" in record:
             normalized["branch_id"] = record["branch_id"].strip().upper()
         return normalized

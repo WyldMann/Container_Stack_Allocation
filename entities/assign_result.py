@@ -24,6 +24,7 @@ class CandidateEvaluation:
     stacking_start_multiplier: float = 1.0
     stacking_start_row_multiplier: float = 1.0
     stacking_start_slot_multiplier: float = 1.0
+    block_priority_multiplier: float = 1.0
 
     def ranking_key(self, prioritize_current_access: bool, prioritize_destination: bool = True) -> tuple[bool, int, float]:
         access = self.equipment_access if prioritize_current_access else None

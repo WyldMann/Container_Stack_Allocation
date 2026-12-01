@@ -116,6 +116,7 @@
   };
   globalThis.updateStackingBlockAccess = access => request({...access, op: "update_block_access"});
   globalThis.updateStackingBlockStart = preference => request({...preference, op: "update_block_stacking_start"});
+  globalThis.updateStackingBlockPriorityMultiplier = settings => request({...settings, op: "update_block_priority_multiplier"});
   globalThis.saveStackingBlockSettings = async settings => {
     const saved = await request({...settings, op: "save_block_settings"});
     try { localStorage.setItem(blockSettingsStorageKey, saved.text); }

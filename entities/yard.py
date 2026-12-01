@@ -41,7 +41,8 @@ class Yard:
                  border_access_policies: dict[str, BlockBorderAccessPolicy] | None = None,
                  feasibility_settings: FeasibilitySettings | None = None,
                  heuristic_settings: HeuristicSettings | None = None,
-                 stacking_start_by_block: dict[str, BlockStackingStart | StackingStartPreference] | None = None) -> None:
+                 stacking_start_by_block: dict[str, BlockStackingStart | StackingStartPreference] | None = None,
+                 block_priority_multipliers: dict[str, float] | None = None) -> None:
 
         if removed_slots_input is None: removed_slots_input = []
         if parameters_input is None: parameters_input = []
@@ -56,6 +57,7 @@ class Yard:
             block_id: BlockStackingStart.from_preference(start) if isinstance(start, StackingStartPreference) else start
             for block_id, start in (stacking_start_by_block or {}).items()
         }
+        self.block_priority_multipliers = dict(block_priority_multipliers or {})
         self.border_access_policies = (
             dict(border_access_policies) if border_access_policies is not None else {}
         )
@@ -970,11 +972,14 @@ class Yard:
                     ))
                     capacity_multiplier = self.model.settings.overcapacity_tier_multiplier ** overcapacity_tiers
             stacking_start_multiplier = row_start_multiplier * slot_start_multiplier
+            block_priority_multiplier = self.block_priority_multipliers.get(block_id, 1.0)
+            score = (score * destination * current * future * stacking_safety * capacity_multiplier
+                     * stacking_start_multiplier * block_priority_multiplier)
             parameters, _ = block.getPlacementParameters(row, slot, container.getContSize())
             candidates.append(CandidateEvaluation(
                 coordinate, parameters,
                 mass, equipment, distance, cluster,
-                score * destination * current * future * stacking_safety * capacity_multiplier * stacking_start_multiplier,
+                score,
                 equipment_access=access, occupied_access_multiplier=current,
                 destination_access_multiplier=destination,
                 future_access_multiplier=future,
@@ -982,6 +987,7 @@ class Yard:
                 capacity_multiplier=capacity_multiplier, overcapacity_tiers=overcapacity_tiers,
                 stacking_start_multiplier=stacking_start_multiplier,
                 stacking_start_row_multiplier=row_start_multiplier, stacking_start_slot_multiplier=slot_start_multiplier,
+                block_priority_multiplier=block_priority_multiplier,
             ))
         return sorted(
             candidates,

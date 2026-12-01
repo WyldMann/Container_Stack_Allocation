@@ -431,6 +431,12 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       }
       return result;
     } : null,
+    onPriorityMultiplier: globalThis.updateStackingBlockPriorityMultiplier ? async (block, multiplier) => {
+      const result = await globalThis.updateStackingBlockPriorityMultiplier({id, branch: branch.branch_code,
+        block_id: block.id, block_priority_multiplier: multiplier});
+      if (!finished()) await loadSuggestion({yardEdited: true});
+      return result;
+    } : null,
     onSave: globalThis.saveStackingBlockSettings ? block =>
       globalThis.saveStackingBlockSettings({id, branch: branch.branch_code, block_id: block.id}) : null,
     onSelectionChange: () => {
@@ -937,6 +943,7 @@ const multiplierLabels = {
   stacking_safety_multiplier: "Pyramid stacking multiplier",
   stacking_start_row_multiplier: "Start row multiplier",
   stacking_start_slot_multiplier: "Start slot multiplier",
+  block_priority_multiplier: "Block priority multiplier",
   capacity_multiplier: "Stack capacity multiplier"
 };
 

@@ -108,7 +108,7 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 }
 .yard-block-settings::backdrop { background: rgb(19 43 59 / 40%); }
 .yard-block-settings h4 { font-size: 18px; margin-bottom: 12px; }
-.yard-settings-borders, .yard-stacking-start-fields {
+.yard-settings-borders, .yard-stacking-start-fields, .yard-settings-priority {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -119,6 +119,10 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 }
 .yard-settings-borders { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .yard-settings-borders .yard-access-switch { position: static; min-width: 0; }
+.yard-settings-priority label { display: grid; gap: 4px; }
+.yard-settings-priority input { width: 9rem; }
+.yard-settings-priority .yard-caption { margin: 0; }
+.yard-settings-priority input:disabled { background: #f1f3f4; }
 .yard-stacking-starts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));

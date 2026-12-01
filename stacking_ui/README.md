@@ -65,10 +65,13 @@ start off for each block and the grey fields remain editable. An empty half-scor
 distance uses two rows or slots. When both switches are on, the placement score is
 multiplied by both factors. The slot factor uses the nearer slot of a 40 ft pair.
 The heatmap below **Row** and **Slot** shows the combined multiplier at each position.
-**Save block settings** keeps both switch states and preferences. Block settings
-lock after the branch processes its first inbound row.
+Block settings lock after the branch processes its first inbound row.
 
-**Save block settings** saves both settings for the selected block. The button
+**Block priority multiplier** scales the final heuristic score of each eligible
+stack in the block. The default is `1`. A value like `0.5` halves the score and a
+value like `2` doubles it. The field accepts finite values of zero or more.
+
+**Save block settings** saves the settings for the selected block. The button
 enables when any setting differs from its saved value. Edits to other blocks
 stay unsaved and the map shows which blocks still have changes.
 
@@ -89,6 +92,7 @@ columns store the slot preference using the same names. A missing switch value i
 off. Legacy `STACKING_START_AXIS` records load into the specified row or slot.
 An axis of `inherit` clears a legacy TOML preference for that block. Older
 configurations and CSV folders may still use the `block_accessibility` name.
+The optional `BLOCK_PRIORITY_MULTIPLIER` column defaults to `1` when omitted or blank.
 
 **Pyramid stacking** has two independent switches, both on by default:
 **Reduce score as the tier gap grows** applies the declining score curve, and

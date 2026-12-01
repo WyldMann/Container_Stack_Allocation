@@ -53,6 +53,60 @@ class BlockSettingsTests(unittest.TestCase):
         self.assertEqual(block["border_access"], dict.fromkeys(("above", "below", "left", "right"), False))
         self.assertEqual(branch["yard"].findCoordsCandidates(SimpleNamespace(getContSize=lambda: "20"))[2], [])
 
+    def test_priority_multiplier_rejects_invalid_csv_values(self):
+        csv = "BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT,BLOCK_PRIORITY_MULTIPLIER\n10,TRUE,TRUE,TRUE,TRUE,"
+        for value in ("-0.5", "NaN", "inf", "TRUE"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Block 10: Block priority multiplier"):
+                read_block_settings(csv + value)
+        self.assertEqual(read_block_settings(csv)["10"].block_priority_multiplier, 1)
+        self.assertEqual(read_block_settings(csv + "0")["10"].block_priority_multiplier, 0)
+
+    def test_priority_multiplier_changes_ranking_and_survives_save(self):
+        fixture = self.fixture()
+        fixture.rows["yard_blocks"].append(fixture.rows["yard_blocks"][0] | {"block_id": "11", "block_code": "B"})
+        fixture.write_files()
+        session = SimulationSession()
+        response = session.request({"op": "preview", "draft": fixture.payload})
+        blocks = response["preview"]["branches"][0]["yard_map"]["blocks"]
+        self.assertEqual([block["block_priority_multiplier"] for block in blocks], [1, 1])
+        identity = {"id": response["simulation"]["id"], "branch": "JKT74"}
+        suggest = {"op": "suggest", **identity}
+        baseline = session.request(suggest)
+        baseline_scores = {candidate["block"]: candidate["score"] for candidate in baseline["calculation"]["candidates"]}
+
+        edit = {"op": "update_block_priority_multiplier", **identity, "block_id": "11"}
+        for multiplier, winner in ((0.5, "A"), (2.0, "B")):
+            with self.subTest(multiplier=multiplier):
+                self.assertEqual(session.request(edit | {"block_priority_multiplier": multiplier}), multiplier)
+                result = session.request(suggest)
+                self.assertNotEqual(result["suggestion_id"], baseline["suggestion_id"])
+                calculation = result["calculation"]
+                self.assertIn("block_priority_multiplier", calculation["enabled_multipliers"])
+                self.assertEqual(next(candidate["block"] for candidate in calculation["candidates"] if candidate["selected"]), winner)
+                for candidate in calculation["candidates"]:
+                    factor = multiplier if candidate["block"] == "B" else 1
+                    self.assertEqual(candidate["block_priority_multiplier"], factor)
+                    self.assertAlmostEqual(candidate["score"], baseline_scores[candidate["block"]] * factor)
+
+        with TemporaryDirectory(dir=PROJECT_ROOT) as directory:
+            path = Path(directory) / "block_settings.csv"
+            with patch.object(session, "block_settings_path", return_value=path):
+                save = {"op": "save_block_settings", **identity, "block_id": "11"}
+                saved = session.request(save)
+                self.assertEqual(read_block_settings(saved["text"])["11"].block_priority_multiplier, 2)
+                upload = fixture.payload["files"]["block_settings"]
+                upload["content"] = saved["text"]
+                reloaded = public_preview(prepare_scenario(fixture.payload))["branches"][0]["yard_map"]["blocks"]
+                self.assertEqual([block["block_priority_multiplier"] for block in reloaded], [1, 2])
+
+                session.request(edit | {"block_priority_multiplier": 1})
+                reset = session.request(save)["text"]
+                self.assertIn("BLOCK_PRIORITY_MULTIPLIER", reset.splitlines()[0])
+                self.assertEqual(read_block_settings(reset)["11"].block_priority_multiplier, 1)
+                session.request({"op": "step", **identity, "position": 1})
+                with self.assertRaisesRegex(SimulationError, "locked"):
+                    session.request(edit | {"block_priority_multiplier": 2})
+
     def test_combined_save_reload_and_inherit_override(self):
         fixture = self.fixture()
         fixture.rows["yard_blocks"].append(fixture.rows["yard_blocks"][0] | {"block_id": "11", "block_code": "B"})

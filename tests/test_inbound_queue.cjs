@@ -69,6 +69,7 @@ async function openPreview(t, count, viewport = {width: 1200, height: 900}, fixt
     ["deleteStackingQueueRow", "delete_queue_row"],
     ["updateStackingBlockAccess", "update_block_access"],
     ["updateStackingBlockStart", "update_block_stacking_start"],
+    ["updateStackingBlockPriorityMultiplier", "update_block_priority_multiplier"],
     ["addStackingDummy", "add_stack_dummy"],
     ["removeStackingTop", "remove_stack_top"],
     ["removeStackingSlot", "remove_stack_slot"]
@@ -159,6 +160,19 @@ test("block settings grey the editable preference fields when scoring is off", a
   await button(b, "Close").click();
   await button(page, "Block A settings").click();
   const save = button(a, "Save block settings");
+  const priority = a.getByRole("spinbutton", {name: "Block priority multiplier", exact: true});
+  assert.equal(await priority.inputValue(), "1");
+  await priority.fill("-1");
+  await priority.press("Tab");
+  await a.getByText("Enter a block priority multiplier of 0 or more.", {exact: true}).waitFor();
+  assert.equal(await priority.inputValue(), "1");
+  await priority.fill("1.5");
+  await priority.press("Tab");
+  await page.waitForFunction(() => !document.querySelector(".yard-block-save").disabled);
+  await save.click();
+  await a.getByText("Saved settings for block A.", {exact: true}).waitFor();
+  assert.equal(await priority.inputValue(), "1.5");
+  saved.length = 0;
   for (const group of [aStart, aRow, aSlot]) assert.equal(await lock(group).isVisible(), false);
   const editableBackground = await background(aRow);
   assert.equal(await save.isDisabled(), true);
@@ -232,6 +246,7 @@ test("block settings grey the editable preference fields when scoring is off", a
   await page.getByText(/1 of 2 processed/).waitFor();
   await button(page, "Block A settings").click();
   await a.getByText(/Block settings are locked/).waitFor();
+  assert.equal(await priority.isDisabled(), true);
   for (const group of [aStart, aRow, aSlot]) assert.equal(await lock(group).isVisible(), true);
   const lockedBackground = await background(aRow);
   assert.notEqual(lockedBackground, editableBackground);

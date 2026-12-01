@@ -1,18 +1,22 @@
-"""Validate and serialize block border access and stacking-start preferences."""
+"""Validate and serialize block border access and scoring settings."""
 
 import csv
 from dataclasses import dataclass, replace
 from io import StringIO
+from math import isfinite
 from typing import Literal
 
 from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
-from config.csv_import.mapping_settings import BLOCK_SETTINGS_SCHEMA, LEGACY_STACKING_START_COLUMNS, STACKING_START_AXIS_COLUMNS
+from config.csv_import.mapping_settings import (
+    BLOCK_PRIORITY_MULTIPLIER_COLUMN, BLOCK_SETTINGS_SCHEMA, LEGACY_STACKING_START_COLUMNS, STACKING_START_AXIS_COLUMNS,
+)
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from utils import strGeneralize
 
 SIDES = BLOCK_SETTINGS_SCHEMA.required[1:]
 HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.required)
-STACKING_START_HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.optional)
+OPTIONAL_HEADERS = tuple(field.upper() for field in BLOCK_SETTINGS_SCHEMA.optional)
+BLOCK_PRIORITY_MULTIPLIER_HEADER = BLOCK_PRIORITY_MULTIPLIER_COLUMN.upper()
 STACKING_START_EXPORT_HEADERS = ("STACKING_START_AXIS",) + tuple(
     field.upper() for columns in STACKING_START_AXIS_COLUMNS.values() for field in columns
 )
@@ -23,10 +27,25 @@ class BlockSettings:
     border_access: BlockBorderAccessPolicy
     # A missing value lets legacy TOML supply the override. Inherit explicitly clears it.
     stacking_start: BlockStackingStart | StackingStartPreference | Literal["inherit"] | None = None
+    block_priority_multiplier: float = 1.0
 
     def __post_init__(self):
         if isinstance(self.stacking_start, StackingStartPreference):
             object.__setattr__(self, "stacking_start", BlockStackingStart.from_preference(self.stacking_start))
+        object.__setattr__(self, "block_priority_multiplier", parse_block_priority_multiplier(self.block_priority_multiplier))
+
+
+def parse_block_priority_multiplier(raw) -> float:
+    message = "Block priority multiplier must be a finite number of 0 or more."
+    if isinstance(raw, bool):
+        raise ValueError(message)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    if not isfinite(value) or value < 0:
+        raise ValueError(message)
+    return value
 
 
 def _read_stacking_start(row):
@@ -83,7 +102,13 @@ def block_settings(records):
             preference = _read_stacking_start(row)
         except (ValueError, TypeError, OverflowError) as error:
             raise ValueError(f"Block {block_id}: invalid stacking start ({error}).") from error
-        settings[block_id] = BlockSettings(BlockBorderAccessPolicy(**values), preference)
+        multiplier = row.get(BLOCK_PRIORITY_MULTIPLIER_COLUMN)
+        if multiplier is None or (isinstance(multiplier, str) and not multiplier.strip()):
+            multiplier = 1.0
+        try:
+            settings[block_id] = BlockSettings(BlockBorderAccessPolicy(**values), preference, multiplier)
+        except ValueError as error:
+            raise ValueError(f"Block {block_id}: {error}") from error
     return settings
 
 
@@ -109,7 +134,8 @@ def block_settings_csv(settings):
     stream = StringIO(newline="")
     writer = csv.writer(stream)
     include_start = any(block.stacking_start is not None for block in settings.values())
-    writer.writerow(HEADERS + (STACKING_START_EXPORT_HEADERS if include_start else ()))
+    headers = HEADERS + (STACKING_START_EXPORT_HEADERS if include_start else ())
+    writer.writerow(headers + (BLOCK_PRIORITY_MULTIPLIER_HEADER,))
     for block_id, block in sorted(settings.items()):
         row = [block_id, *(str(getattr(block.border_access, side)).upper() for side in SIDES)]
         if include_start:
@@ -122,6 +148,7 @@ def block_settings_csv(settings):
                 preference = getattr(start, axis, None)
                 row.extend((preference.position, preference.half_distance, str(preference.enabled).upper())
                            if preference is not None else (None, None, None))
+        row.append(block.block_priority_multiplier)
         writer.writerow(row)
     return stream.getvalue()
 
@@ -136,7 +163,7 @@ def read_block_settings(text):
     reader = csv.DictReader(StringIO(text.lstrip("\ufeff")))
     headers = reader.fieldnames or []
     if (len(set(headers)) != len(headers) or not set(HEADERS) <= set(headers)
-            or set(headers) - set(HEADERS + STACKING_START_HEADERS)):
+            or set(headers) - set(HEADERS + OPTIONAL_HEADERS)):
         raise ValueError("Block settings CSV requires BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT headers.")
     records = []
     for row in reader:

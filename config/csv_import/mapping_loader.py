@@ -4,7 +4,9 @@ import tomllib
 
 from ..application import ConfigurationError
 from ..application.input_filters import read_filter_columns
-from .mapping_settings import CSVMappingProfile, SCHEMAS, normalize_block_settings_key
+from .mapping_settings import (
+    BLOCK_PRIORITY_MULTIPLIER_COLUMN, CSVMappingProfile, SCHEMAS, normalize_block_settings_key,
+)
 
 
 def load_csv_mapping(path: str | Path) -> dict[str, CSVMappingProfile]:
@@ -61,6 +63,8 @@ def parse_mapping(document: dict, *, source: str = "csv") -> dict[str, CSVMappin
         columns = definition.get("columns", {})
         if not isinstance(columns, dict):
             raise ConfigurationError(f"{source}.{name}.columns must be a table.")
+        if name == "block_settings":
+            columns = {BLOCK_PRIORITY_MULTIPLIER_COLUMN: BLOCK_PRIORITY_MULTIPLIER_COLUMN.upper(), **columns}
 
         schema = SCHEMAS[name]
         unknown_fields = set(columns) - set(schema.fields)

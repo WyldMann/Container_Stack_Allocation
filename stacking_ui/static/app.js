@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const descriptions = {
   terminal_branches: ["Terminal branches", "Branch codes, IDs, and display names."],
   yard_blocks: ["Yard blocks", "Dimensions, tier limits, and block positions."],
-  block_settings: ["Block settings", "Set border access and choose a starting row or slot for each block. Unlisted blocks have open borders and no preference."],
+  block_settings: ["Block settings", "Set border access, starting positions, and the priority multiplier for each block."],
   existing_containers: ["Current containers", "The current yard snapshot."],
   inbound_containers: ["Inbound containers", "CSV rows set the initial queue order."],
   removed_slots: ["Removed slots", "Locations unavailable for stacking."],
@@ -1796,6 +1796,9 @@ async function previewOverview(branches, simulation, sharedIssues) {
       }),
       onStackingStart: simulation && globalThis.updateStackingBlockStart ? (block, preference) =>
         globalThis.updateStackingBlockStart({id: simulation.id, branch: branch.branch_code, block_id: block.id, preference}) : null,
+      onPriorityMultiplier: simulation && globalThis.updateStackingBlockPriorityMultiplier ? (block, multiplier) =>
+        globalThis.updateStackingBlockPriorityMultiplier({id: simulation.id, branch: branch.branch_code,
+          block_id: block.id, block_priority_multiplier: multiplier}) : null,
       onSave: simulation && globalThis.saveStackingBlockSettings ? block =>
         globalThis.saveStackingBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
     });

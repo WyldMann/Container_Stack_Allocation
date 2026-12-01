@@ -197,6 +197,7 @@ def _calculation(yard, search, result):
             "stacking_start_multiplier": candidate.stacking_start_multiplier,
             "stacking_start_row_multiplier": candidate.stacking_start_row_multiplier,
             "stacking_start_slot_multiplier": candidate.stacking_start_slot_multiplier,
+            "block_priority_multiplier": candidate.block_priority_multiplier,
             "stacking_start": stacking_starts[block_id],
             "score": _number(candidate.evaluation_score),
         })
@@ -225,6 +226,7 @@ def _calculation(yard, search, result):
                 ("capacity_multiplier", settings.stack_capacity_mode == "heuristic"),
                 ("stacking_start_row_multiplier", any(start["row"] is not None for start in stacking_starts.values())),
                 ("stacking_start_slot_multiplier", any(start["slot"] is not None for start in stacking_starts.values())),
+                ("block_priority_multiplier", any(candidate.block_priority_multiplier != 1.0 for candidate in candidates)),
             )
             if enabled
         ],

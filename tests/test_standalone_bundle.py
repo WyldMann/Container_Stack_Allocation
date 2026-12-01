@@ -25,7 +25,7 @@ class StandaloneBundleTest(unittest.TestCase):
             _, snapshot = project_snapshot(data_dir=directory)
             with ZipFile(BytesIO(snapshot)) as archive:
                 name = (directory / configured["block_settings"].name).relative_to(PROJECT_ROOT).as_posix()
-                self.assertEqual(archive.read(name).decode(), "BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT\r\n")
+                self.assertEqual(archive.read(name).decode(), "BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT,BLOCK_PRIORITY_MULTIPLIER\r\n")
             self.assertFalse((directory / configured["block_settings"].name).exists())
 
     def test_yard_branch_choices_require_bundled_blocks(self):
@@ -99,13 +99,16 @@ class StandaloneBundleTest(unittest.TestCase):
         old_mapping = "[csv.block_accessibility.columns]\nabove = 'ABOVE'\n"
         new_mapping = old_mapping.replace("block_accessibility", "block_settings")
         bundle_id = "1234567890abcdef"
+        headers = "BLOCK_ID,ABOVE,BELOW,LEFT,RIGHT"
+        row = "10,TRUE,TRUE,TRUE,TRUE"
         with ZipFile(bundle, "w") as archive:
             archive.writestr("defaults.js", f'const STACKING_BUNDLE_ID = "{bundle_id}";\n'
                              + "const TOML_DEFAULTS = " + json.dumps({"mapping_toml": old_mapping}) + ";\n")
-            archive.writestr("bundled-csvs.zip", csv_zip("block_accessibility.csv", "matching data"))
-        self.assertEqual(previous_block_settings_scope(bundle, csv_zip("block_settings.csv", "matching data"), new_mapping),
-                         bundle_id)
-        self.assertIsNone(previous_block_settings_scope(bundle, csv_zip("block_settings.csv", "different data"), new_mapping))
+            archive.writestr("bundled-csvs.zip", csv_zip("block_accessibility.csv", f"{headers}\n{row}\n"))
+        for multiplier, expected in ((1, bundle_id), (2, None)):
+            with self.subTest(multiplier=multiplier):
+                snapshot = csv_zip("block_settings.csv", f"{headers},BLOCK_PRIORITY_MULTIPLIER\n{row},{multiplier}\n")
+                self.assertEqual(previous_block_settings_scope(bundle, snapshot, new_mapping), expected)
 
 
 if __name__ == "__main__":

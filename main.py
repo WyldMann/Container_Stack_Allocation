@@ -35,6 +35,7 @@ def run_yard(input_settings, settings, *, separate_output=False):
         feasibility_settings=settings.feasibility,
         heuristic_settings=settings.heuristic,
         stacking_start_by_block=stacking_start_overrides(settings_by_block, settings.stacking_start_by_block.get(branch_code)),
+        block_priority_multipliers={block_id: block.block_priority_multiplier for block_id, block in settings_by_block.items()},
     )
     yard_presenter = YardPresenter()
     yard_presenter.outYard(yard)

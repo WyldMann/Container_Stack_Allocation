@@ -55,6 +55,7 @@ stacking_start_row_enabled = "STACKING_START_ROW_ENABLED"
 stacking_start_slot_position = "STACKING_START_SLOT_POSITION"
 stacking_start_slot_half_distance = "STACKING_START_SLOT_HALF_DISTANCE"
 stacking_start_slot_enabled = "STACKING_START_SLOT_ENABLED"
+block_priority_multiplier = "BLOCK_PRIORITY_MULTIPLIER"
 
 
 [csv.parameters.filter_columns]

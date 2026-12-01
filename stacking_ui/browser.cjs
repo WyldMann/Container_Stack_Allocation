@@ -83,6 +83,8 @@ async function openSetup(python, pageUrl) {
     await page.exposeBinding("removeStackingSlot", ({frame}, location) => request(frame, {...location, op: "remove_stack_slot"}));
     await page.exposeBinding("updateStackingBlockAccess", ({frame}, access) => request(frame, {...access, op: "update_block_access"}));
     await page.exposeBinding("updateStackingBlockStart", ({frame}, preference) => request(frame, {...preference, op: "update_block_stacking_start"}));
+    await page.exposeBinding("updateStackingBlockPriorityMultiplier", ({frame}, settings) =>
+      request(frame, {...settings, op: "update_block_priority_multiplier"}));
     await page.exposeBinding("saveStackingBlockSettings", ({frame}, settings) => request(frame, {...settings, op: "save_block_settings"}));
     await page.exposeBinding("compareStackingYard", ({frame}, comparison) => request(frame, {...comparison, op: "compare_yard"}));
     await page.goto(pageUrl);
