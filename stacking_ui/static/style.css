@@ -476,12 +476,15 @@
   font-weight: 650;
 }
 .equipment-reach-grid {
+  --reach-diagram-scale: 0.75;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 10px;
   margin-bottom: 8px;
 }
 .equipment-reach-panel {
+  display: grid;
+  grid-template-rows: auto 1fr;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -494,17 +497,45 @@
   font-weight: 650;
 }
 .equipment-reach-panel svg {
+  --reach-diagram-max-width: 283px;
+  --reach-diagram-width-ratio: 1;
   display: block;
+  align-self: center;
   color: var(--green);
-  width: 100%;
-  max-width: 220px;
+  width: calc(100% * var(--reach-diagram-scale) * var(--reach-diagram-width-ratio));
+  max-width: calc(var(--reach-diagram-max-width) * var(--reach-diagram-scale) * var(--reach-diagram-width-ratio));
   margin: 2px auto 0;
 }
+.equipment-reach-panel .reach-wide-diagram,
+.equipment-reach-rs-panel svg { --reach-diagram-max-width: 340px; }
+/* Keep the slot scale consistent across different viewBox widths. */
+.equipment-reach-panel .reach-wide-diagram { --reach-diagram-width-ratio: calc(344 / 310); }
+.equipment-reach-sl-panel svg { --reach-diagram-width-ratio: calc(268 / 258); }
+.equipment-reach-rs-panel svg { --reach-diagram-width-ratio: calc(400 / 310); }
 .reach-yard-grid { fill: none; stroke: #b8c9c1; }
 .reach-yard-grid rect { stroke: #8fa69c; }
 .reach-coverage, .reach-working-cell { fill: #e7f1eb; }
 .reach-target { fill: #c5e0d3; stroke: currentColor; }
 .reach-roof-ribs { fill: none; stroke: #71978a; }
+.reach-destination-label {
+  fill: #174637;
+  stroke: #c5e0d3;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font-size: 11px;
+  font-weight: 750;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.reach-destination-cross {
+  display: none;
+  fill: none;
+  stroke: #9b3826;
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+}
+[data-destination-access].is-rejected .reach-destination-cross { display: inline; }
 .reach-arrow {
   fill: none;
   stroke: currentColor;
@@ -515,11 +546,10 @@
 .reach-crane-lane { fill: none; stroke: #8a9b94; stroke-dasharray: 5 3; }
 .reach-crane { fill: #72998e; stroke: #274a40; stroke-width: 1.5; }
 .reach-crane-wheel { fill: #274a40; }
-@media (min-width: 1020px) {
-  .equipment-reach-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@media (max-width: 520px) {
+@media (max-width: 680px) {
   .equipment-reach-grid { grid-template-columns: 1fr; }
+  .equipment-reach-rtg-panel svg,
+  .equipment-reach-sl-panel svg { width: calc(100% * 258 / 310 * var(--reach-diagram-scale) * var(--reach-diagram-width-ratio)); }
 }
 .pyramid-neighbor-editor h4 { margin: 0; color: var(--green); }
 .pyramid-neighbor-grid {

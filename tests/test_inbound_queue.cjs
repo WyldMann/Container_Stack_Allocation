@@ -294,7 +294,7 @@ test("equipment access controls can edit a TOML with legacy loader keys", async 
     assert.equal(await group.getByRole("radiogroup", {name, exact: true}).count(), 1);
   }
   assert.equal(await page.getByRole("radiogroup", {name: "Placements above the stack height limit", exact: true}).count(), 1);
-  const text = '[feasibility]\nloader_destination_access_mode = "heuristic"\n' +
+  const text = '[feasibility]\nreach_stacker_20ft_side_access = true\nloader_destination_access_mode = "heuristic"\n' +
     '[heuristic]\nloader_inaccessible_destination_multiplier = 0.6\n';
   await page.locator("#load-config").setInputFiles({
     name: "legacy-access.toml", mimeType: "application/toml", buffer: Buffer.from(text)
@@ -303,46 +303,90 @@ test("equipment access controls can edit a TOML with legacy loader keys", async 
 
   const modes = group.getByRole("radiogroup", {name: "Unreachable destinations"});
   const weight = group.getByRole("textbox", {name: "Unreachable destination multiplier"});
+  const sideAccess = group.getByRole("switch", {name: "Allow reach stackers to access 20 ft containers from the side"});
+  const diagram = group.getByRole("figure", {name: "Equipment reach"});
+  const blockedLabels = diagram.locator('[data-destination-access="blocked"] .reach-destination-label');
+  const sideLabel = diagram.locator('[data-destination-access="sides"] .reach-destination-label');
+  const visibleCrosses = diagram.locator(".reach-destination-cross:visible");
+  const rtg = diagram.getByRole("img", {name: /^The crane spans the yard rows/});
   assert.equal(await modes.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
   assert.equal(await weight.inputValue(), "0.6");
+  assert.deepEqual(await blockedLabels.allTextContents(), ["0.6×", "0.6×", "0.6×"]);
+  assert.equal(await sideLabel.textContent(), "1×");
+  assert.deepEqual(await rtg.locator(".reach-destination-label").allTextContents(), ["1×", "1×"]);
   await weight.fill("0.7");
+  assert.deepEqual(await blockedLabels.allTextContents(), ["0.7×", "0.7×", "0.7×"]);
   assert.equal(await page.evaluate(() => buildDraft().config_toml), text.replace("0.6", "0.7"));
+  await sideAccess.uncheck();
+  assert.equal(await sideLabel.textContent(), "0.7×");
+  await sideAccess.check();
   await modes.getByText("Reject", {exact: true}).click();
+  assert.equal(await visibleCrosses.count(), 3);
+  assert.deepEqual(await blockedLabels.allTextContents(), ["", "", ""]);
+  assert.equal(await sideLabel.textContent(), "1×");
+  assert.deepEqual(await rtg.locator(".reach-destination-label").allTextContents(), ["1×", "1×"]);
   assert.match(await page.evaluate(() => buildDraft().config_toml), /loader_destination_access_mode = "feasibility"/);
   await modes.getByText("Off", {exact: true}).click();
+  assert.equal(await visibleCrosses.count(), 0);
+  await sideAccess.uncheck();
+  assert.deepEqual(await diagram.locator(".reach-destination-label").allTextContents(), Array(9).fill("1×"));
+  assert.equal(await visibleCrosses.count(), 0);
   assert.match(await page.evaluate(() => buildDraft().config_toml), /loader_destination_access_mode = "off"/);
+  await sideAccess.check();
   await modes.getByText("Reduce score", {exact: true}).click();
+  assert.deepEqual(await blockedLabels.allTextContents(), ["0.7×", "0.7×", "0.7×"]);
+  assert.equal(await sideLabel.textContent(), "1×");
   assert.match(await page.evaluate(() => buildDraft().config_toml), /loader_destination_access_mode = "heuristic"/);
 });
 
-test("reach stacker side access switch updates the TOML and equipment diagram", async t => {
+test("reach stacker side access defaults to off and updates the TOML and equipment diagram", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
   const group = page.getByRole("group", {name: "Equipment access", exact: true});
   const toggle = group.getByRole("switch", {name: "Allow reach stackers to access 20 ft containers from the side"});
-  const sideApproaches = group.locator("[data-side-approach]:visible");
+  const rs = group.locator("[data-reach-stacker-20ft]");
+  const sideApproaches = rs.locator("[data-side-approach]:visible");
+  const sideExample = rs.locator(":scope > g").filter({has: page.locator('[data-destination-access="sides"]')});
+  const leftArrow = sideExample.locator('.reach-arrow[data-side-approach="left"]');
+  const rightArrow = sideExample.locator('.reach-arrow[data-side-approach="right"]');
+  const sideCross = sideExample.locator(".reach-destination-cross:visible");
+  const blockedCross = rs.locator('[data-destination-access="blocked"] .reach-destination-cross:visible');
+  const fortyFootCross = group.locator('svg[aria-describedby="reach-pair-outcome"] .reach-destination-cross:visible');
   const previewToml = () => page.evaluate(() => buildDraft().config_toml);
-  assert.equal(await toggle.isChecked(), true);
-  assert.equal(await sideApproaches.count(), 3);
+  assert.equal(await rs.locator("text:not(.reach-destination-label)").count(), 0);
+  assert.equal(await toggle.isChecked(), false);
+  assert.match(await previewToml(), /^reach_stacker_20ft_side_access = false$/m);
+  assert.equal(await sideApproaches.count(), 0);
+  assert.equal(await sideCross.count(), 1);
+  await toggle.check();
+  assert.match(await previewToml(), /^reach_stacker_20ft_side_access = true$/m);
+  assert.equal(await leftArrow.isVisible(), true);
+  assert.equal(await rightArrow.isVisible(), true);
+  assert.equal(await sideCross.count(), 0);
+  assert.equal(await blockedCross.count(), 1);
+  assert.equal(await fortyFootCross.count(), 1);
   await toggle.uncheck();
   assert.match(await previewToml(), /^reach_stacker_20ft_side_access = false$/m);
   assert.equal(await sideApproaches.count(), 0);
+  assert.equal(await sideCross.count(), 1);
+  assert.equal(await blockedCross.count(), 1);
+  assert.equal(await fortyFootCross.count(), 1);
 
-  for (const [source, disabled] of [
+  for (const [source, enabled] of [
     ["[feasibility]\nstacking_safety = false\n",
-      "[feasibility]\nreach_stacker_20ft_side_access = false\nstacking_safety = false\n"],
+      "[feasibility]\nreach_stacker_20ft_side_access = true\nstacking_safety = false\n"],
     ["feasibility = { stacking_safety = false }\n",
-      "feasibility = { reach_stacker_20ft_side_access = false, stacking_safety = false }\n"]
+      "feasibility = { reach_stacker_20ft_side_access = true, stacking_safety = false }\n"]
   ]) {
     await page.locator("#load-config").setInputFiles({
       name: "side-access.toml", mimeType: "application/toml", buffer: Buffer.from(source)
     });
     await feedback(page, "Loaded side-access.toml.").waitFor();
-    assert.equal(await toggle.isChecked(), true);
+    assert.equal(await toggle.isChecked(), false);
     assert.equal(await previewToml(), source);
-    await toggle.uncheck();
-    assert.equal(await previewToml(), disabled);
     await toggle.check();
+    assert.equal(await previewToml(), enabled);
+    await toggle.uncheck();
     assert.equal(await previewToml(), source);
   }
 });
@@ -721,7 +765,9 @@ test("manual equipment options follow the selected stack and the chosen loader m
 });
 
 test("manual equipment refreshes as approaches change and allows a placement without equipment", async t => {
-  const page = await openPreview(t, 1, undefined, {equipmentChoices: "blocked"});
+  const page = await openPreview(t, 1, undefined, {
+    equipmentChoices: "blocked", configToml: "[feasibility]\nreach_stacker_20ft_side_access = true\n",
+  });
   await button(page, "Use manual input").click();
   const picker = page.locator("#alternate-location");
   const select = name => picker.getByRole("combobox", {name, exact: true});

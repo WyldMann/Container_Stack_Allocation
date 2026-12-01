@@ -34,9 +34,9 @@ lose access after placement. Each rule has its own mode and enables its weight
 in **Reduce score** mode. The default unreachable destination multiplier is 0.25.
 Each access loss weight defaults to 1 per location that loses access.
 
-**Allow reach stackers to access 20 ft containers from the side** is on by
-default. Turn it off to require an Above or Below approach for 20 ft containers.
-In TOML, set `reach_stacker_20ft_side_access = false` under `[feasibility]`.
+**Allow reach stackers to access 20 ft containers from the side** is off by
+default. Turn it on to allow left and right approaches for 20 ft containers.
+In TOML, set `reach_stacker_20ft_side_access = true` under `[feasibility]` to enable it.
 The setting applies to destination reachability, access preservation, and manual
 equipment selection.
 

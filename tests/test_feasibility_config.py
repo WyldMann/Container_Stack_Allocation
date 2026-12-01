@@ -49,7 +49,7 @@ equipment_access = false
         self.assertFalse(settings.equipment_access)
         self.assertTrue(settings.preserve_future_access)
         self.assertFalse(settings.ignore_stacks_without_legal_next_tier)
-        self.assertTrue(settings.reach_stacker_20ft_side_access)
+        self.assertFalse(settings.reach_stacker_20ft_side_access)
 
     def test_reach_stacker_side_access_round_trips(self):
         for enabled in (True, False):

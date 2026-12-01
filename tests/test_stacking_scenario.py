@@ -545,6 +545,7 @@ class ScenarioTests(unittest.TestCase):
             self.rows["equipment_history"].append(self.rows["equipment_history"][0] | {"equipment_code": code})
         config = tomllib.loads(self.payload["config_toml"])
         config["feasibility"]["destination_access_mode"] = "off"
+        config["feasibility"]["reach_stacker_20ft_side_access"] = True
         self.payload["config_toml"] = dump_toml(config)
         self.write_files()
         session = SimulationSession()

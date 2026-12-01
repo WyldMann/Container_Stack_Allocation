@@ -23,7 +23,7 @@ class FeasibilitySettings:
     stacking_safety_neighbor_left: bool = False
     stacking_safety_neighbor_right: bool = False
     stacking_safety_penalty_start: int | None = None
-    reach_stacker_20ft_side_access: bool = True
+    reach_stacker_20ft_side_access: bool = False
 
     def __post_init__(self) -> None:
         if type(self.stacking_safety_maxima) is not int or self.stacking_safety_maxima < 1:

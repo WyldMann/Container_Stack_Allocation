@@ -23,6 +23,7 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
         self.yard.feasibility.settings = replace(
             self.yard.feasibility.settings, preserve_future_access=False,
             ignore_stacks_without_legal_next_tier=True,
+            reach_stacker_20ft_side_access=True,
         )
         for block in self.yard.blocks_by_id.values():
             for row, stacks in enumerate(block.getSlots()):
