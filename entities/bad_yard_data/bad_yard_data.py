@@ -304,7 +304,16 @@ class BadYardData:
             stack = block.getStack(r, s)
             if not stack.isTierEmpty(tier_index):
                 raise PlacementRejected("A destination tier is already occupied.")
+        self.validatePlacementParameters(container, block, proposal)
         return proposal
+
+    @staticmethod
+    def validatePlacementParameters(container: Container, block: Block, proposal: PlacementProposal) -> None:
+        if proposal.container_size == "40" and block.placementParameterScore(
+            proposal.row_index, proposal.slot_index, proposal.container_size,
+            lambda parameter: parameter.evaluate(container),
+        ) is None:
+            raise PlacementRejected("A planned 40 ft placement needs a matching parameter assigned to both stacks.")
 
     @staticmethod
     def validateEquipmentMove(

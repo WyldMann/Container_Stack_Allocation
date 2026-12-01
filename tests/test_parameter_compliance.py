@@ -37,25 +37,39 @@ class BlockComplianceTests(unittest.TestCase):
     def make_block(self):
         return Block('BR', 'B', 'B', '3', '1', '3', '0', '0')
 
-    def test_best_ratio_and_average_count_forty_once_at_anchor(self):
+    def test_best_shared_ratio_and_average_count_forty_once(self):
         block = self.make_block()
         forty = make_container()
         for slot in (0, 1):
             block.getStack(0, slot).addContainer(forty, 0)
-        block.getStack(0, 0).addParameter(make_parameter(and_score='10'))
+        partner = block.getStack(0, 0)
         anchor = block.getStack(0, 1)
-        anchor.addParameter(make_parameter(
+        anchor.addParameter(make_parameter(parameter_id='ANCHOR', and_score='10'))
+        lower_ratio = make_parameter(
             parameter_id='P1', principal='LINE', principal_score='6',
             container_fill='F', container_fill_score='4',
-        ))
-        anchor.addParameter(make_parameter(
+        )
+        higher_ratio = make_parameter(
             parameter_id='P2', principal='LINE', principal_score='4',
             container_fill='F', container_fill_score='1',
-        ))
+        )
+        for stack in (partner, anchor):
+            stack.addParameter(lower_ratio)
+            stack.addParameter(higher_ratio)
         block.getStack(0, 2).addContainer(
             make_container(container_id='C2', container_size='20'), 0,
         )
         self.assertAlmostEqual(block.parameterCompliance(), 0.4)
+
+    def test_unshared_parameters_contribute_zero(self):
+        block = self.make_block()
+        forty = make_container()
+        for slot in (0, 1):
+            stack = block.getStack(0, slot)
+            stack.addContainer(forty, 0)
+            stack.addParameter(make_parameter(parameter_id=f'P{slot}', and_score='10'))
+
+        self.assertEqual(block.parameterCompliance(), 0.0)
 
     def test_empty_dummy_and_floating_containers(self):
         block = self.make_block()

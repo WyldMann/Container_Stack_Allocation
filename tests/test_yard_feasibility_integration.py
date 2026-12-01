@@ -7,8 +7,9 @@ from config.application.heuristic_settings import StackingStartPreference
 from entities import Container
 from entities.bad_yard_data import PlacementRejected
 from entities.equipment import RTG
+from entities.feasibility import PlacementProposal
 from entities.yard import Yard
-from tests.test_parameter_evaluation import make_container
+from tests.test_parameter_evaluation import make_container, make_parameter
 
 
 class YardFeasibilityIntegrationTests(unittest.TestCase):
@@ -185,6 +186,66 @@ class UnplannedStackSelectionTests(unittest.TestCase):
         self.assertEqual(traced_access, access)
         self.assertEqual(rejections, {'stack_unavailable': 1})
         self.assertEqual([call.args[3] for call in evaluate.call_args_list], [0, 1, 2])
+
+
+class FortyFootParameterSelectionTests(unittest.TestCase):
+    def make_yard(self, slot_parameters):
+        yard = Yard([dict(
+            branch_id='B', block_id='A', block_code='A', slot_count=str(len(slot_parameters)),
+            row_count='1', max_tier='2', pos_x='0', pos_y='0',
+        )])
+        parameters = {
+            'P1': make_parameter(parameter_id='P1', and_score='30'),
+            'P2': make_parameter(parameter_id='P2', and_score='20'),
+            'P3': make_parameter(parameter_id='P3', and_score='4'),
+            'P4': make_parameter(parameter_id='P4', principal='OTHER', and_score='40'),
+        }
+        for slot, parameter_ids in enumerate(slot_parameters):
+            for parameter_id in parameter_ids:
+                parameter = parameters[parameter_id]
+                yard.parameters[parameter_id] = parameter
+                yard.getStack('A', 0, slot).addParameter(parameter)
+        return yard
+
+    def test_ranking_uses_only_shared_parameters_and_keeps_unplanned_fallback(self):
+        yard = self.make_yard([('P1',), ('P2',), ('P1', 'P3'), ('P2', 'P3'), (), ()])
+        incoming = make_container()
+        for trace in (None, {}):
+            result = yard.assignContainer(incoming, trace=trace)
+            self.assertEqual(result.max_parameter_score, 4)
+            self.assertEqual(result.getCoords(), [('A', 0, 3, 0)])
+            self.assertEqual(result.getStrParameters(), [['P3']])
+
+        yard.placeContainerWithAssignResult(result)
+        manual = make_container(container_id='MANUAL')
+        yard.placeContainerManually(manual, PlacementProposal('A', 0, 3, 1, '40'))
+        self.assertIs(yard.getStack('A', 0, 2).getContainer(1), manual)
+        fallback = yard.assignContainer(make_container(container_id='NEXT'), trace={})
+        self.assertEqual(fallback.max_parameter_score, 0)
+        self.assertEqual(fallback.getCoords(), [('A', 0, 5, 0)])
+
+    def test_no_positive_shared_parameter_rejects_all_placement_paths(self):
+        proposal = PlacementProposal('A', 0, 1, 0, '40')
+        for slot_parameters in (
+            [('P1',), ('P2',)],
+            [('P1',), ()],
+            [(), ('P1',)],
+            [('P1', 'P4'), ('P2', 'P4')],
+        ):
+            with self.subTest(slot_parameters=slot_parameters):
+                yard = self.make_yard(slot_parameters)
+                incoming = make_container()
+                for trace in (None, {}):
+                    self.assertIsNone(yard.assignContainer(incoming, trace=trace))
+                for place, args in (
+                    (yard.addContainerByCoords, (proposal.coordinates,)),
+                    (yard.placeContainer, (proposal.coordinates, None)),
+                    (yard.placeContainerManually, (proposal,)),
+                ):
+                    with self.assertRaisesRegex(PlacementRejected, 'matching parameter assigned to both stacks'):
+                        place(incoming, *args)
+                self.assertNotIn(incoming.getId(), yard.containers)
+                self.assertTrue(all(yard.getStack('A', 0, slot).isTierEmpty(0) for slot in (0, 1)))
 
 
 class AnomalousStackSelectionTests(unittest.TestCase):

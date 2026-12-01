@@ -1,9 +1,10 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from itertools import zip_longest
 
 from .stack import Stack
 from .container import DummyContainer, InboundDummyContainer
 from .equipment import *
+from .parameter import Parameter
 
 class Block:
     block_id: str
@@ -51,6 +52,30 @@ class Block:
     def getSlots(self) -> list[list[Stack]]:return self.slots
     def getStack(self, row_index:int, slot_index:int) -> Stack: return self.slots[row_index][slot_index]
 
+    def getPlacementParameters(
+        self, row_index: int, slot_index: int, container_size: str,
+    ) -> tuple[list[Parameter], bool]:
+        """Return shared parameters and whether any stack in the footprint is planned."""
+        parameters = self.getStack(row_index, slot_index).getParameters()
+        if container_size != "40":
+            return parameters, bool(parameters)
+
+        # A 40-foot footprint ends at its odd-indexed anchor.
+        partner_parameters = self.getStack(row_index, slot_index - 1).getParameters()
+        if not parameters or not partner_parameters:
+            return [], bool(parameters or partner_parameters)
+        partner_ids = {parameter.getId() for parameter in partner_parameters}
+        return [parameter for parameter in parameters if parameter.getId() in partner_ids], True
+
+    def placementParameterScore(
+        self, row_index: int, slot_index: int, container_size: str,
+        score_parameter: Callable[[Parameter], float],
+    ) -> float | None:
+        """Return the best eligible score, or None if a planned footprint has no match."""
+        parameters, planned = self.getPlacementParameters(row_index, slot_index, container_size)
+        score = max((score_parameter(parameter) for parameter in parameters), default=0)
+        return score if score > 0 or not planned else None
+
     def iterStacks(self, *, slot_wise: bool) -> Iterator[tuple[int, int, Stack]]:
         if slot_wise:
             for slot_index, stacks in enumerate(zip_longest(*self.slots)):
@@ -76,7 +101,7 @@ class Block:
         return anomalies
 
     def parameterCompliance(self) -> float | None:
-        """Average each real container's best normalized anchor-stack parameter score.
+        """Average each real container's best normalized footprint parameter score.
 
         Containers without parameters contribute zero. Blocks with no real containers return None.
         Parameter criteria and nonnegative scores must remain as initialized.
@@ -84,18 +109,19 @@ class Block:
         total_compliance = 0.0
         container_count = 0
 
-        for row_stacks in self.slots:
+        for row_index, row_stacks in enumerate(self.slots):
             for slot_index, stack in enumerate(row_stacks):
                 for container in stack.getContainers():
                     if container is None or isinstance(container, (DummyContainer, InboundDummyContainer)):
                         continue
                     # Count 40-foot containers only at their odd-indexed anchor.
-                    if container.getContSize() == "40" and slot_index % 2 == 0:
+                    container_size = container.getContSize()
+                    if container_size == "40" and slot_index % 2 == 0:
                         continue
 
+                    parameters, _ = self.getPlacementParameters(row_index, slot_index, container_size)
                     total_compliance += max(
-                        (parameter.compliance(container)
-                         for parameter in stack.getParameters()),
+                        (parameter.compliance(container) for parameter in parameters),
                         default=0.0,
                     )
                     container_count += 1

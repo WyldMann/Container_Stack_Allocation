@@ -582,7 +582,11 @@ class Yard:
             parameter_scores[str(parameter)] = parameter.evaluate(container)
         parameter_scores = dict(sorted(parameter_scores.items(), key=lambda item: item[1], reverse=True))
 
-        score_groups: dict[float, list[tuple[Block, int, int, float]]] = {}
+        def score_parameter(parameter: Parameter) -> float:
+            return parameter_scores[str(parameter)]
+
+        container_size = container.getContSize()
+        score_groups: dict[float, list[tuple[Block, int, int, float | None]]] = {}
         slot_wise = self.model.settings.scan_order == "slot_wise"
         for block in self.blocks_by_id.values():
             if require_equipment and not self.canServeBlock(block):
@@ -593,17 +597,18 @@ class Yard:
                     )
                 continue
             for row_index, slot_index, stack in block.iterStacks(slot_wise=slot_wise):
-                parameters = stack.getParameters()
-                current_score = max(
-                    (parameter_scores[str(parameter)] for parameter in parameters),
-                    default=0,
-                )
-                if rejection_counts is None and (
-                    current_score < 0 or (current_score == 0 and parameters)
-                ):
-                    continue
+                current_score = None
+                if container_size != "40" or not stack.getEven():
+                    current_score = block.placementParameterScore(
+                        row_index, slot_index, container_size, score_parameter,
+                    )
                 # A trace uses one group to count every rejection in scan order.
-                group_score = current_score if rejection_counts is None else 0
+                if rejection_counts is not None:
+                    group_score = 0
+                elif current_score is None:
+                    continue
+                else:
+                    group_score = current_score
                 score_groups.setdefault(group_score, []).append(
                     (block, row_index, slot_index, current_score)
                 )
@@ -622,7 +627,7 @@ class Yard:
                 equipment = None
                 if side_access and block.getRTG() is None:
                     equipment, _ = self.nearestEquipmentDistance(
-                        block_id, row_index, slot_index, container_size=container.getContSize(),
+                        block_id, row_index, slot_index, container_size=container_size,
                         access_context=access_contexts[block_id],
                     )
                 result = self.feasibility.evaluate(
@@ -639,9 +644,7 @@ class Yard:
                         rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
                     continue
 
-                if current_score < max_score:
-                    continue
-                if current_score == 0 and block.getStack(row_index, slot_index).getParameters():
+                if current_score is None or current_score < max_score:
                     continue
                 if current_score > max_score:
                     max_score = current_score
@@ -724,6 +727,7 @@ class Yard:
         row = block.getSlots()[proposal.row_index]
         if any(not 0 <= slot < len(row) for _, _, slot in proposal.footprint):
             raise PlacementRejected("Choose a coordinate with the entire container inside the yard grid.")
+        self.bad_data.validatePlacementParameters(container, block, proposal)
         movement = None
         equipment_location = (proposal.block_id, proposal.row_index, proposal.slot_index)
         if equipment is not None:
@@ -966,8 +970,9 @@ class Yard:
                     ))
                     capacity_multiplier = self.model.settings.overcapacity_tier_multiplier ** overcapacity_tiers
             stacking_start_multiplier = row_start_multiplier * slot_start_multiplier
+            parameters, _ = block.getPlacementParameters(row, slot, container.getContSize())
             candidates.append(CandidateEvaluation(
-                coordinate, self.getStack(block_id, row, slot).getParameters(),
+                coordinate, parameters,
                 mass, equipment, distance, cluster,
                 score * destination * current * future * stacking_safety * capacity_multiplier * stacking_start_multiplier,
                 equipment_access=access, occupied_access_multiplier=current,
