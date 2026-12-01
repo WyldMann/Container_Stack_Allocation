@@ -123,6 +123,31 @@ test("scan order switch writes the selected mode into the preview TOML", async t
   assert.equal(await previewToml(), 'heuristic = { scan_order = "row_wise", enable_equipment_distance = false }\n');
 });
 
+test("block settings close on a backdrop click", async t => {
+  const page = await openPreview(t, 1);
+  const trigger = button(page, "Block A settings");
+  const dialog = page.getByRole("dialog", {name: "Block A settings"});
+  await trigger.click();
+  const {x, y} = await dialog.boundingBox();
+  await page.mouse.click(x + 5, y + 5);
+  assert.equal(await dialog.isVisible(), true);
+  await page.mouse.move(x + 5, y + 5);
+  await page.mouse.down();
+  await page.mouse.move(x - 5, y + 5);
+  await page.mouse.up();
+  assert.equal(await dialog.isVisible(), true);
+
+  const priority = dialog.getByRole("spinbutton", {name: "Block priority multiplier"});
+  await priority.fill("1.5");
+  await page.mouse.click(x - 5, y + 5);
+  await dialog.waitFor({state: "hidden"});
+  assert.equal(await trigger.evaluate(element => element === document.activeElement), true);
+  await trigger.click();
+  assert.equal(await priority.inputValue(), "1.5");
+  await page.mouse.click(x - 5, y + 5);
+  await dialog.waitFor({state: "hidden"});
+});
+
 test("block settings grey the editable preference fields when scoring is off", async t => {
   const saved = [];
   const page = await openPreview(t, 2, {width: 980, height: 850}, {

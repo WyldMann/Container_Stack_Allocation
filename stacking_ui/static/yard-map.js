@@ -419,7 +419,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     save.textContent = "Save block settings";
     const actions = el("div", undefined, "actions");
     actions.append(close, save);
+    let closeWhenReady = false;
     const report = (text, error = false) => {
+      if (error) closeWhenReady = false;
       status.textContent = text;
       status.classList.toggle("not-ready", error);
     };
@@ -455,7 +457,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
         block.stacking_start = await mapOptions.onStackingStart(block, preference);
         sync();
         heatmap.update();
-      }, reportError);
+      }, text => {
+        closeWhenReady = false;
+        reportError(text);
+      });
     };
     const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
     const heatmap = starts.length ? blockStackingStartHeatmap(block) : null;
@@ -467,6 +472,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
     dialog.append(status, actions);
     activeSettings = {report, paintBorders: () => switches.forEach(control => control.paint()), sync() {
+      if (closeWhenReady && !blockSettingsPending) {
+        dialog.close();
+        return;
+      }
       lock.hidden = blockSettingsEditable;
       dialog.classList.toggle("is-run-locked", !blockSettingsEditable);
       switches.forEach(control => control.setLocked());
@@ -481,6 +490,20 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
         "No block settings changes to save.";
     }};
     close.addEventListener("click", () => dialog.close());
+    function isBackdrop(event) {
+      if (event.target !== dialog) return false;
+      const {left, right, top, bottom} = dialog.getBoundingClientRect();
+      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+    }
+    let pressedBackdrop = false;
+    dialog.addEventListener("pointerdown", event => { pressedBackdrop = isBackdrop(event); });
+    dialog.addEventListener("click", event => {
+      if (pressedBackdrop && isBackdrop(event)) {
+        closeWhenReady = true;
+        if (!blockSettingsPending) dialog.close();
+      }
+      pressedBackdrop = false;
+    });
     dialog.addEventListener("cancel", event => { if (blockSettingsPending) event.preventDefault(); });
     dialog.addEventListener("close", () => {
       starts.forEach(start => start.graph.disconnect());
