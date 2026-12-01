@@ -428,19 +428,28 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const priority = el("input");
     priority.type = "number";
     priority.min = "0";
-    priority.step = "any";
+    priority.step = "0.1";
     priority.required = true;
     priority.value = block.block_priority_multiplier;
     const priorityLabel = el("label", "Block priority multiplier");
     priorityLabel.append(priority);
+    const priorityWarning = el("p", undefined, "yard-settings-priority-warning severity-warning");
+    priorityWarning.setAttribute("role", "status");
     const prioritySettings = el("div", undefined, "yard-settings-priority");
     prioritySettings.append(priorityLabel, el("p",
-      "The default is 1. Lower values reduce priority and higher values increase it.", "yard-caption"));
+      "The default is 1. Lower values reduce priority and higher values increase it.", "yard-caption"), priorityWarning);
+    function updatePriorityWarning() {
+      priorityWarning.textContent = priority.valueAsNumber === 0 ?
+        "A multiplier of 0 puts this block at the lowest heuristic priority." : "";
+    }
+    updatePriorityWarning();
+    priority.addEventListener("input", updatePriorityWarning);
     priority.addEventListener("change", async () => {
       if (!blockSettingsEditable || !mapOptions.onPriorityMultiplier) return;
       const multiplier = priority.valueAsNumber;
-      if (!priority.checkValidity()) {
+      if (!Number.isFinite(multiplier) || multiplier < 0) {
         priority.value = block.block_priority_multiplier;
+        updatePriorityWarning();
         report("Enter a block priority multiplier of 0 or more.", true);
         return;
       }
@@ -450,6 +459,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
         block.block_priority_multiplier = await mapOptions.onPriorityMultiplier(block, multiplier);
       }, report);
       priority.value = block.block_priority_multiplier;
+      updatePriorityWarning();
     });
     const updateStart = (preference, sync, reportError) => {
       if (!blockSettingsEditable || !mapOptions.onStackingStart) return;

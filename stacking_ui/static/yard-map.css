@@ -123,6 +123,8 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-settings-priority input { width: 9rem; }
 .yard-settings-priority .yard-caption { margin: 0; }
 .yard-settings-priority input:disabled { background: #f1f3f4; }
+.yard-settings-priority-warning { margin: 0; }
+.yard-settings-priority-warning:empty { position: absolute; }
 .yard-stacking-starts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));

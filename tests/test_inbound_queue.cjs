@@ -148,6 +148,34 @@ test("block settings close on a backdrop click", async t => {
   await dialog.waitFor({state: "hidden"});
 });
 
+test("block priority arrows step by a tenth and zero shows a warning", async t => {
+  const page = await openPreview(t, 1);
+  const trigger = button(page, "Block A settings");
+  const dialog = page.getByRole("dialog", {name: "Block A settings"});
+  const priority = dialog.getByRole("spinbutton", {name: "Block priority multiplier"});
+  const warning = dialog.getByText("A multiplier of 0 puts this block at the lowest heuristic priority.", {exact: true});
+  await trigger.click();
+  assert.equal(await warning.isVisible(), false);
+  await priority.press("ArrowDown");
+  assert.equal(await priority.inputValue(), "0.9");
+
+  await priority.fill("0");
+  await warning.waitFor();
+  await priority.press("Tab");
+  await button(dialog, "Close").click();
+  await trigger.click();
+  assert.equal(await warning.isVisible(), true);
+  await priority.press("ArrowUp");
+  await warning.waitFor({state: "hidden"});
+  assert.equal(await priority.inputValue(), "0.1");
+
+  await priority.fill("0.05");
+  await priority.press("Tab");
+  await button(dialog, "Close").click();
+  await trigger.click();
+  assert.equal(await priority.inputValue(), "0.05");
+});
+
 test("block settings grey the editable preference fields when scoring is off", async t => {
   const saved = [];
   const page = await openPreview(t, 2, {width: 980, height: 850}, {
