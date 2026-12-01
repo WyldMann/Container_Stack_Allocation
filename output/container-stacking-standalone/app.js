@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const descriptions = {
   terminal_branches: ["Terminal branches", "Branch codes, IDs, and display names."],
   yard_blocks: ["Yard blocks", "Dimensions, tier limits, and block positions."],
-  block_settings: ["Block settings", "Set border access and choose a starting row or slot for each block. Unlisted blocks have open borders and no preference."],
+  block_settings: ["Block settings", "Set border access, starting positions, and the priority multiplier for each block."],
   existing_containers: ["Current containers", "The current yard snapshot."],
   inbound_containers: ["Inbound containers", "CSV rows set the initial queue order."],
   removed_slots: ["Removed slots", "Locations unavailable for stacking."],
@@ -366,12 +366,41 @@ function equipmentReachDiagram(rows) {
     }
     reachStacker.setAttribute("aria-label", "A reach stacker can approach a 20 ft container " +
       (input.checked ? "from the adjacent row above or below, or the adjacent slot on the left or right."
-        : "from the adjacent row above or below."));
+        : "from the adjacent row above or below.") +
+      " The examples show all sides open, just the left and right slots open, and all sides blocked.");
   }
   input.addEventListener("input", update);
   update();
   diagram.prepend(option);
   return diagram;
+}
+
+function updateEquipmentReachOutcomes(outcome) {
+  const [sideAccess] = tomlDocuments.config.placementRows.get(reachStackerSideAccessPath);
+  const sideAccessEnabled = sideAccess.querySelector("input").checked;
+  const exact = outcome ? outcome.multiplier + "×" : "—";
+  const rejected = outcome?.rejected ?? false;
+  const value = rejected ? "" : exact.length > 7 ? outcome.formatted : exact;
+  const blockedDescription = !outcome ? "has an unavailable multiplier." :
+    rejected ? "is rejected." : "uses a " + exact + " multiplier.";
+  for (const svg of $("equipment-reach-title").parentElement.querySelectorAll("svg[aria-describedby]")) {
+    const reachableName = svg.hasAttribute("data-reach-stacker-20ft") ? "The destination with all sides open" : "The left destination";
+    const descriptions = [reachableName + " uses a 1× multiplier."];
+    for (const footprint of svg.querySelectorAll("[data-destination-access]")) {
+      const reachableFromSide = sideAccessEnabled && footprint.dataset.destinationAccess === "sides";
+      const footprintValue = reachableFromSide ? "1×" : value;
+      footprint.classList.toggle("is-rejected", rejected && !reachableFromSide);
+      const label = footprint.querySelector("text");
+      label.textContent = footprintValue;
+      if (footprintValue.length > 5 && label.hasAttribute("data-compact-label")) label.setAttribute("textLength", "28");
+      else label.removeAttribute("textLength");
+      const name = footprint.dataset.destinationName ?? "The right destination";
+      const status = reachableFromSide ? "is reachable from either side and uses a 1× multiplier." : blockedDescription;
+      descriptions.push(name + " " + status);
+    }
+    svg.querySelector("desc").textContent = outcome?.current === "off" ?
+      "All destinations use a 1× multiplier." : descriptions.join(" ");
+  }
 }
 
 function pyramidNeighborSwitches(rows) {
@@ -664,20 +693,20 @@ function addBoundedRuleWeight(rows, fields, start, end, value, {key, defaultValu
   slider.addEventListener("input", () => applyValue(slider.valueAsNumber));
   number.addEventListener("input", () => {
     number.removeAttribute("aria-invalid");
-    refreshPlacementGraphs();
+    refreshPlacementVisuals();
   });
   function commitNumber() {
     if (!Number.isFinite(number.valueAsNumber)) {
       number.value = slider.value;
       if (!warning.hidden) number.setAttribute("aria-invalid", "true");
-      refreshPlacementGraphs();
+      refreshPlacementVisuals();
       return;
     }
     const capped = Math.max(0, Math.min(1, number.valueAsNumber));
     if (capped !== slider.valueAsNumber || !warning.hidden) applyValue(capped);
     else {
       number.value = slider.value;
-      refreshPlacementGraphs();
+      refreshPlacementVisuals();
     }
   }
   number.addEventListener("blur", commitNumber);
@@ -860,14 +889,14 @@ function addPlacementSwitch(rows, path, checked) {
 }
 
 function addReachStackerSideAccess(rows, fields, source, {start, prefix, suffix, qualified}) {
-  const input = addPlacementSwitch(rows, reachStackerSideAccessPath, source?.value !== "false");
+  const input = addPlacementSwitch(rows, reachStackerSideAccessPath, source?.value === "true");
   if (source) {
     if (!["true", "false"].includes(source.value)) input.setAttribute("aria-invalid", "true");
     fields.push({...source, input, format: value => input.hasAttribute("aria-invalid") ? source.value : value});
     return;
   }
   const key = qualified ? reachStackerSideAccessPath : reachStackerSideAccessPath.split(".")[1];
-  fields.push({start, end: start, input, format: value => value === "true" ? "" : prefix + key + " = false" + suffix});
+  fields.push({start, end: start, input, format: value => value === "true" ? prefix + key + " = true" + suffix : ""});
 }
 
 function addMissingStackingNeighbors(rows, fields, source, offset) {
@@ -1163,8 +1192,11 @@ function editedToml({source, fields}, preserveHidden = false) {
   return result + source.slice(cursor);
 }
 
-function refreshPlacementGraphs() {
-  for (const graph of Object.values(tomlDocuments.config.graphs ?? {})) graph.update();
+function refreshPlacementVisuals() {
+  for (const [key, graph] of Object.entries(tomlDocuments.config.graphs ?? {})) {
+    const data = graph.update();
+    if (key === "destination") updateEquipmentReachOutcomes(data?.destinationOutcome);
+  }
 }
 
 function updateTomlSave(kind) {
@@ -1185,7 +1217,7 @@ function updateTomlSave(kind) {
   const label = modified ? document.sourceLabel + (standalone ? " · Edited" : " · Unsaved changes") :
     document.saved ? "Saved " + status.dataset.projectFile : document.sourceLabel;
   if (status.textContent !== label) status.textContent = label;
-  if (kind === "config") refreshPlacementGraphs();
+  if (kind === "config") refreshPlacementVisuals();
 }
 
 function buildDraft() {
@@ -1325,20 +1357,29 @@ function showDatasets() {
 
 function setupBundledBranches() {
   const select = $("bundled-branch");
+  const save = $("default-yard-branch");
   const {branches, default_code: defaultCode} = STACKING_YARD_BRANCHES;
   for (const {code, name} of branches) {
     const option = el("option", name ? code + " · " + name : code);
     option.value = code;
     select.append(option);
   }
-  if (defaultCode) select.value = defaultCode;
+  const savedCode = globalThis.readStackingYardBranchDefault();
+  if (branches.some(({code}) => code === savedCode)) select.value = savedCode;
+  else if (defaultCode) select.value = defaultCode;
   if (!branches.length) {
     const option = el("option", "No yard branches available");
     option.value = "";
     select.append(option);
     select.disabled = true;
+    save.disabled = true;
   }
   select.addEventListener("change", changed);
+  save.addEventListener("click", () => action(() => {
+    const code = select.value;
+    globalThis.saveStackingYardBranchDefault(code);
+    message("Saved " + code + " as the default yard branch in this browser.");
+  }));
 }
 
 function table(headers, rows) {
@@ -1796,6 +1837,9 @@ async function previewOverview(branches, simulation, sharedIssues) {
       }),
       onStackingStart: simulation && globalThis.updateStackingBlockStart ? (block, preference) =>
         globalThis.updateStackingBlockStart({id: simulation.id, branch: branch.branch_code, block_id: block.id, preference}) : null,
+      onPriorityMultiplier: simulation && globalThis.updateStackingBlockPriorityMultiplier ? (block, multiplier) =>
+        globalThis.updateStackingBlockPriorityMultiplier({id: simulation.id, branch: branch.branch_code,
+          block_id: block.id, block_priority_multiplier: multiplier}) : null,
       onSave: simulation && globalThis.saveStackingBlockSettings ? block =>
         globalThis.saveStackingBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
     });

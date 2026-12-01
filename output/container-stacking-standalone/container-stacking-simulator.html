@@ -41,7 +41,10 @@
     </div>
     <div id="bundled-inputs" hidden>
       <label for="bundled-branch">Yard branch</label>
-      <select id="bundled-branch"></select>
+      <div class="actions">
+        <select id="bundled-branch"></select>
+        <button id="default-yard-branch" type="button" class="secondary">Save as default</button>
+      </div>
     </div>
     <div id="datasets" class="dataset-grid"></div>
     <details id="stacking-inputs" open>
@@ -101,14 +104,27 @@
   <figure class="equipment-reach" aria-labelledby="equipment-reach-title">
     <figcaption id="equipment-reach-title">Equipment reach</figcaption>
     <div class="equipment-reach-grid">
-      <div class="equipment-reach-panel">
+      <div class="equipment-reach-panel equipment-reach-rtg-panel">
         <h4>RTG · Assigned block</h4>
-        <svg viewBox="0 0 220 120" role="img" aria-label="The crane spans the yard rows and travels along its assigned block to reach eligible 20 ft and 40 ft stacks.">
+        <svg viewBox="-19 0 258 120" role="img" aria-label="The crane spans the yard rows and travels along its assigned block to reach eligible 20 ft and 40 ft stacks. Both containers use a 1× multiplier.">
           <defs>
             <g id="reach-yard-grid" class="reach-yard-grid">
               <rect x="15" y="18" width="190" height="84" rx="3"/>
               <path d="M53 18v84m38-84v84m38-84v84m38-84v84M15 46h190M15 74h190"/>
             </g>
+            <g id="reach-20ft-grid" class="reach-yard-grid">
+              <rect width="114" height="84" rx="3"/>
+              <path d="M38 0v84m38-84v84M0 28h114M0 56h114"/>
+            </g>
+            <g id="reach-pair-grid" class="reach-yard-grid">
+              <rect width="152" height="140" rx="3"/>
+              <path d="M38 0v140m38-140v140m38-140v140M0 28h152M0 56h152M0 84h152M0 112h152"/>
+            </g>
+            <pattern id="reach-blocked-pattern" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect width="5" height="5" fill="#eef0ef"/>
+              <path d="M0 0v5" stroke="#a9b4af" stroke-width="2"/>
+            </pattern>
+            <rect id="reach-blocked-cell" width="36" height="26" rx="2" fill="url(#reach-blocked-pattern)"/>
             <rect id="reach-working-cell" class="reach-working-cell" width="36" height="26" rx="2"/>
             <g id="reach-roof-20">
               <rect class="reach-target" width="32" height="22" rx="2"/>
@@ -123,6 +139,8 @@
           <use href="#reach-yard-grid"/>
           <use href="#reach-roof-20" x="56" y="49"/>
           <use href="#reach-roof-40" x="94" y="77"/>
+          <text class="reach-destination-label" x="72" y="60">1×</text>
+          <text class="reach-destination-label" x="129" y="88">1×</text>
           <path class="reach-crane-lane" d="M15 11h190M15 109h190"/>
           <rect class="reach-crane" x="179" y="11" width="14" height="98" rx="2"/>
           <rect class="reach-crane-wheel" x="174" y="6" width="24" height="10" rx="2"/>
@@ -131,42 +149,103 @@
         </svg>
       </div>
       <div class="equipment-reach-panel">
-        <h4>RS · 20 ft container</h4>
-        <svg viewBox="0 0 220 120" role="img" data-reach-stacker-20ft>
-          <use href="#reach-working-cell" x="92" y="19"/>
-          <use href="#reach-working-cell" x="54" y="47" data-side-approach/>
-          <use href="#reach-working-cell" x="130" y="47" data-side-approach/>
-          <use href="#reach-working-cell" x="92" y="75"/>
-          <use href="#reach-yard-grid"/>
-          <use href="#reach-roof-20" x="94" y="49"/>
-          <path class="reach-arrow" d="M110 27v17m-5-5 5 5 5-5M110 93V76m-5 5 5-5 5 5"/>
-          <path class="reach-arrow" d="M64 60h25m-5-5 5 5-5 5M156 60h-25m5-5-5 5 5 5" data-side-approach/>
-        </svg>
-      </div>
-      <div class="equipment-reach-panel">
-        <h4>SL · 20 ft container</h4>
-        <svg viewBox="0 0 220 120" role="img" aria-label="A loader can approach a 20 ft container from the adjacent row above or below.">
-          <use href="#reach-working-cell" x="92" y="19"/>
-          <use href="#reach-working-cell" x="92" y="75"/>
-          <use href="#reach-yard-grid"/>
-          <use href="#reach-roof-20" x="94" y="49"/>
-          <path class="reach-arrow" d="M110 27v17m-5-5 5 5 5-5M110 93V76m-5 5 5-5 5 5"/>
-        </svg>
-      </div>
-      <div class="equipment-reach-panel">
         <h4>RS and SL · 40 ft container</h4>
-        <svg viewBox="0 0 220 120" role="img" aria-label="A reach stacker or loader serving a 40 ft container needs two aligned working positions in the row above, or two in the row below.">
-          <use href="#reach-working-cell" x="92" y="19"/>
-          <use href="#reach-working-cell" x="130" y="19"/>
-          <use href="#reach-working-cell" x="92" y="75"/>
-          <use href="#reach-working-cell" x="130" y="75"/>
-          <use href="#reach-yard-grid"/>
-          <use href="#reach-roof-40" x="94" y="49"/>
-          <path class="reach-arrow" d="M110 27v17m-5-5 5 5 5-5M148 27v17m-5-5 5 5 5-5M110 93V76m-5 5 5-5 5 5M148 93V76m-5 5 5-5 5 5"/>
+        <svg class="reach-wide-diagram" viewBox="0 0 344 160" role="img" aria-label="A reach stacker or loader serving a 40 ft container needs two aligned working positions in the row above, or two in the row below." aria-describedby="reach-pair-outcome">
+          <desc id="reach-pair-outcome"></desc>
+          <g transform="translate(11 10)">
+            <use href="#reach-working-cell" x="39" y="29"/>
+            <use href="#reach-working-cell" x="77" y="29"/>
+            <use href="#reach-working-cell" x="39" y="85"/>
+            <use href="#reach-working-cell" x="77" y="85"/>
+            <use href="#reach-pair-grid"/>
+            <use href="#reach-roof-40" x="41" y="59"/>
+            <text class="reach-destination-label" x="76" y="70">1×</text>
+            <path class="reach-arrow" d="M57 37v17m-5-5 5 5 5-5M95 37v17m-5-5 5 5 5-5M57 103V86m-5 5 5-5 5 5M95 103V86m-5 5 5-5 5 5"/>
+          </g>
+          <g transform="translate(181 10)">
+            <use href="#reach-blocked-cell" x="39" y="29"/>
+            <use href="#reach-blocked-cell" x="77" y="29"/>
+            <use href="#reach-blocked-cell" x="39" y="85"/>
+            <use href="#reach-blocked-cell" x="77" y="85"/>
+            <use href="#reach-pair-grid"/>
+            <g transform="translate(41 59)" data-destination-access="blocked">
+              <use href="#reach-roof-40"/>
+              <text class="reach-destination-label" x="35" y="11"></text>
+              <path class="reach-destination-cross" d="M2 2l66 18M68 2L2 20"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="equipment-reach-panel equipment-reach-sl-panel">
+        <h4>SL · 20 ft container</h4>
+        <svg viewBox="0 0 268 108" role="img" aria-label="A loader can approach a 20 ft container from the adjacent row above or below." aria-describedby="reach-sl-outcome">
+          <desc id="reach-sl-outcome"></desc>
+          <g transform="translate(11 12)">
+            <use href="#reach-working-cell" x="39" y="1"/>
+            <use href="#reach-working-cell" x="39" y="57"/>
+            <use href="#reach-20ft-grid"/>
+            <use href="#reach-roof-20" x="41" y="31"/>
+            <text class="reach-destination-label" x="57" y="42">1×</text>
+            <path class="reach-arrow" d="M57 9v17m-5-5 5 5 5-5M57 75V58m-5 5 5-5 5 5"/>
+          </g>
+          <g transform="translate(143 12)">
+            <use href="#reach-blocked-cell" x="39" y="1"/>
+            <use href="#reach-blocked-cell" x="39" y="57"/>
+            <use href="#reach-20ft-grid"/>
+            <g transform="translate(41 31)" data-destination-access="blocked">
+              <use href="#reach-roof-20"/>
+              <text class="reach-destination-label" x="16" y="11" lengthAdjust="spacingAndGlyphs" data-compact-label></text>
+              <path class="reach-destination-cross" d="M2 2l28 18M30 2L2 20"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="equipment-reach-panel equipment-reach-rs-panel">
+        <h4>RS · 20 ft container</h4>
+        <svg viewBox="0 0 400 108" role="img" aria-describedby="reach-rs-outcome" data-reach-stacker-20ft>
+          <desc id="reach-rs-outcome"></desc>
+          <g transform="translate(11 12)">
+            <use href="#reach-working-cell" x="39" y="1"/>
+            <use href="#reach-working-cell" x="1" y="29" data-side-approach="left"/>
+            <use href="#reach-working-cell" x="77" y="29" data-side-approach="right"/>
+            <use href="#reach-working-cell" x="39" y="57"/>
+            <use href="#reach-20ft-grid"/>
+            <use href="#reach-roof-20" x="41" y="31"/>
+            <text class="reach-destination-label" x="57" y="42">1×</text>
+            <path class="reach-arrow" d="M57 9v17m-5-5 5 5 5-5M57 75V58m-5 5 5-5 5 5"/>
+            <path class="reach-arrow" d="M11 42h25m-5-5 5 5-5 5" data-side-approach="left"/>
+            <path class="reach-arrow" d="M103 42H78m5-5-5 5 5 5" data-side-approach="right"/>
+          </g>
+          <g transform="translate(143 12)">
+            <use href="#reach-blocked-cell" x="39" y="1"/>
+            <use href="#reach-working-cell" x="1" y="29" data-side-approach="left"/>
+            <use href="#reach-working-cell" x="77" y="29" data-side-approach="right"/>
+            <use href="#reach-blocked-cell" x="39" y="57"/>
+            <use href="#reach-20ft-grid"/>
+            <g transform="translate(41 31)" data-destination-access="sides" data-destination-name="The destination with only the side slots open">
+              <use href="#reach-roof-20"/>
+              <text class="reach-destination-label" x="16" y="11" lengthAdjust="spacingAndGlyphs" data-compact-label></text>
+              <path class="reach-destination-cross" d="M2 2l28 18M30 2L2 20"/>
+            </g>
+            <path class="reach-arrow" d="M11 42h25m-5-5 5 5-5 5" data-side-approach="left"/>
+            <path class="reach-arrow" d="M103 42H78m5-5-5 5 5 5" data-side-approach="right"/>
+          </g>
+          <g transform="translate(275 12)">
+            <use href="#reach-blocked-cell" x="39" y="1"/>
+            <use href="#reach-blocked-cell" x="1" y="29"/>
+            <use href="#reach-blocked-cell" x="77" y="29"/>
+            <use href="#reach-blocked-cell" x="39" y="57"/>
+            <use href="#reach-20ft-grid"/>
+            <g transform="translate(41 31)" data-destination-access="blocked" data-destination-name="The fully blocked destination">
+              <use href="#reach-roof-20"/>
+              <text class="reach-destination-label" x="16" y="11" lengthAdjust="spacingAndGlyphs" data-compact-label></text>
+              <path class="reach-destination-cross" d="M2 2l28 18M30 2L2 20"/>
+            </g>
+          </g>
         </svg>
       </div>
     </div>
-    <p class="placement-help">Arrows mark working positions on the yard grid. Ground equipment needs reachable working space or an open border beside the destination. For 40 ft, both aligned positions must be available on the same side.</p>
+    <p class="placement-help">Arrows mark working positions and hatching marks blocked space. Ground equipment needs reachable working space or an open border beside the destination. A 40 ft container needs two aligned positions in the row above or two in the row below.</p>
   </figure>
 </template>
 </body>

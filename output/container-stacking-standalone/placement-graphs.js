@@ -73,13 +73,6 @@ function createPlacementGraphs(read, keys) {
     return {lines: [series(points, "", true)], rejected};
   }
 
-  function binary(current, labels, penalty) {
-    const multiplier = current === "heuristic" ? penalty() : 1;
-    return {start: -0.35, end: 1.35, ticks: [0, 1], labels, step: true,
-      ...rule(current, [0, 1], x => x === 1 ? multiplier : 1, x => x === 1),
-      note: labels[0] + " 1× · " + labels[1] + " " + (current === "feasibility" ? "rejected" : score(multiplier))};
-  }
-
   function access(current, weight) {
     const factor = count => weight === 0 ? 1 : 1 / (1 + weight * count);
     let note = "Rule off · 1× for all counts.";
@@ -118,8 +111,14 @@ function createPlacementGraphs(read, keys) {
           (cutoff ? "Above " + label(hard) + " tiers: rejected." : "Above " + label(hard) + " tiers: keep " + score(floor) + ".")};
     }},
     destination: {title: "Destination access", axis: "Equipment reachability", calculate() {
-      return binary(mode("destination_access_mode", sharedAccess), ["Reachable", "Unreachable"],
-        () => number("unreachable_destination_multiplier", 0.25, 0, 1));
+      const current = mode("destination_access_mode", sharedAccess);
+      const multiplier = current === "heuristic" ? number("unreachable_destination_multiplier", 0.25, 0, 1) : 1;
+      const rejected = current === "feasibility";
+      const formatted = score(multiplier);
+      return {start: -0.35, end: 1.35, ticks: [0, 1], labels: ["Reachable", "Unreachable"], step: true,
+        ...rule(current, [0, 1], x => x === 1 ? multiplier : 1, x => x === 1),
+        note: "Reachable 1× · Unreachable " + (rejected ? "rejected" : formatted),
+        destinationOutcome: {current, rejected, multiplier, formatted}};
     }},
     occupied: {title: "Occupied-stack access", axis: "Occupied stacks losing access", calculate() {
       const current = occupiedMode();
@@ -261,6 +260,7 @@ function createPlacementGraphs(read, keys) {
       axis.hidden = !data;
       yTitle.hidden = !data;
       draw();
+      return data;
     }
 
     function draw() {
