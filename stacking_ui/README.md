@@ -64,7 +64,8 @@ have their own **Enable** switch, position, and half-score distance. The switche
 start off for each block and the grey fields remain editable. An empty half-score
 distance uses two rows or slots. When both switches are on, the placement score is
 multiplied by both factors. The slot factor uses the nearer slot of a 40 ft pair.
-The heatmap below **Row** and **Slot** shows the combined multiplier at each position.
+The heatmap below **Row** and **Slot** multiplies the row preference, slot
+preference, and block priority at each position.
 Block settings lock after the branch processes its first inbound row.
 
 **Block priority multiplier** scales the final heuristic score of each eligible

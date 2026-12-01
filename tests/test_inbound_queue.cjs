@@ -153,27 +153,34 @@ test("block priority arrows step by a tenth and zero shows a warning", async t =
   const trigger = button(page, "Block A settings");
   const dialog = page.getByRole("dialog", {name: "Block A settings"});
   const priority = dialog.getByRole("spinbutton", {name: "Block priority multiplier"});
-  const warning = dialog.getByText("A multiplier of 0 puts this block at the lowest heuristic priority.", {exact: true});
+  const warning = dialog.getByText("A multiplier of 0 puts this block at the lowest possible priority.", {exact: true});
+  const firstCell = dialog.getByRole("table", {name: "Combined score multiplier"}).getByRole("cell").first();
   await trigger.click();
   assert.equal(await warning.isVisible(), false);
+  assert.equal(await firstCell.textContent(), "1.00");
   await priority.press("ArrowDown");
   assert.equal(await priority.inputValue(), "0.9");
+  assert.equal(await firstCell.textContent(), "0.90");
 
   await priority.fill("0");
   await warning.waitFor();
+  assert.equal(await firstCell.textContent(), "0.00");
   await priority.press("Tab");
   await button(dialog, "Close").click();
   await trigger.click();
   assert.equal(await warning.isVisible(), true);
+  assert.equal(await firstCell.textContent(), "0.00");
   await priority.press("ArrowUp");
   await warning.waitFor({state: "hidden"});
   assert.equal(await priority.inputValue(), "0.1");
+  assert.equal(await firstCell.textContent(), "0.10");
 
   await priority.fill("0.05");
   await priority.press("Tab");
   await button(dialog, "Close").click();
   await trigger.click();
   assert.equal(await priority.inputValue(), "0.05");
+  assert.equal(await firstCell.textContent(), "0.05");
 });
 
 test("block settings grey the editable preference fields when scoring is off", async t => {
@@ -196,7 +203,7 @@ test("block settings grey the editable preference fields when scoring is off", a
   const bSlot = axisSettings(startSettings(b), "Slot");
   const lock = group => group.locator(":scope > legend > .yard-stacking-start-lock");
   const enabled = group => group.getByRole("switch", {name: "Enable"});
-  const heatmap = a.getByRole("table", {name: "Combined row and slot multiplier"});
+  const heatmap = a.getByRole("table", {name: "Combined score multiplier"});
   const heatmapCell = (row, slot) => heatmap.locator("tbody tr").nth(row - 1).getByRole("cell").nth(slot - 1);
   const heatmapValue = (row, slot) => heatmapCell(row, slot).textContent();
   const background = locator => locator.evaluate(element => getComputedStyle(element).backgroundColor);
@@ -232,7 +239,7 @@ test("block settings grey the editable preference fields when scoring is off", a
   assert.equal(await start.isEnabled(), true);
   assert.equal(await enabled(aRow).isChecked(), false);
   assert.equal(await enabled(aSlot).isChecked(), false);
-  assert.equal(await heatmapValue(1, 1), "1.00");
+  assert.equal(await heatmapValue(1, 1), "1.50");
   await start.fill("3");
   await start.press("Tab");
   await aRow.getByText("Choose a whole number from 1 to 2.", {exact: true}).waitFor();
@@ -245,7 +252,7 @@ test("block settings grey the editable preference fields when scoring is off", a
   await slotNumber.fill("3");
   await slotNumber.press("Tab");
   await aSlot.getByText("Slot 3 1× · 2 slots away 0.5×", {exact: true}).waitFor();
-  assert.equal(await heatmapValue(1, 1), "1.00");
+  assert.equal(await heatmapValue(1, 1), "1.50");
   await a.getByRole("switch", {name: "Block A above border access"}).click();
   await page.waitForFunction(() => !document.querySelector("dialog[open] .yard-block-save").disabled);
   assert.equal(await a.getByRole("switch", {name: "Block A above border access"}).isChecked(), false);
@@ -255,17 +262,18 @@ test("block settings grey the editable preference fields when scoring is off", a
   assert.deepEqual(saved.map(({branch, block_id}) => [branch, block_id]), [["JKT74", "10"]]);
   await enabled(aRow).click();
   await aRow.getByText("Active preference · Row 2", {exact: true}).waitFor();
-  assert.equal(await heatmapValue(1, 1), "0.63");
+  assert.equal(await heatmapValue(1, 1), "0.94");
   assert.notEqual(await optionsBackground(aRow), offBackground);
   assert.equal(await optionsBackground(aSlot), offBackground);
   assert.equal(await enabled(aSlot).isChecked(), false);
   await enabled(aSlot).click();
   await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
   assert.equal(await enabled(aRow).isChecked(), true);
-  assert.equal(await heatmapValue(1, 1), "0.31");
-  assert.equal(await heatmapValue(2, 3), "1.00");
+  assert.equal(await heatmapValue(1, 1), "0.47");
+  assert.equal(await heatmapValue(2, 3), "1.50");
   const heatmapColor = (row, slot) => heatmapCell(row, slot).evaluate(cell => getComputedStyle(cell).backgroundColor);
   assert.notEqual(await heatmapColor(1, 1), await heatmapColor(2, 3));
+  assert.notEqual(await heatmapColor(2, 3), "rgba(0, 0, 0, 0)");
   await button(a, "Close").click();
   await button(page, "Block B settings").click();
   assert.equal(await enabled(bSlot).isChecked(), false);
@@ -278,13 +286,13 @@ test("block settings grey the editable preference fields when scoring is off", a
   await enabled(aRow).click();
   await aRow.getByText("Row scoring is off.", {exact: true}).waitFor();
   assert.equal(await enabled(aSlot).isChecked(), true);
-  assert.equal(await heatmapValue(1, 1), "0.50");
+  assert.equal(await heatmapValue(1, 1), "0.75");
   assert.equal(await optionsBackground(aRow), offBackground);
   assert.equal(await start.inputValue(), "2");
   assert.equal(await half.inputValue(), "1.5");
   await enabled(aSlot).click();
   await aSlot.getByText("Slot scoring is off.", {exact: true}).waitFor();
-  assert.equal(await heatmapValue(1, 1), "1.00");
+  assert.equal(await heatmapValue(1, 1), "1.50");
   assert.equal(await save.isDisabled(), true);
   const toml = await page.evaluate(() => buildDraft().config_toml);
   assert.doesNotMatch(toml, /half_distance = 1.5/);
@@ -307,7 +315,7 @@ test("block settings grey the editable preference fields when scoring is off", a
   assert.equal(await background(aSlot), lockedBackground);
   assert.equal(await optionsBackground(aRow), offBackground);
   assert.notEqual(await background(slotNumber), editableSlotInput);
-  assert.equal(await heatmapValue(1, 1), "0.50");
+  assert.equal(await heatmapValue(1, 1), "0.75");
   assert.equal(await enabled(aRow).isDisabled(), true);
   assert.equal(await enabled(aSlot).isDisabled(), true);
   assert.equal(await enabled(aSlot).isChecked(), true);

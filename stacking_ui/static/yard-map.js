@@ -230,12 +230,12 @@ function blockStackingStartEditor(block, axis, onChange) {
   return {fields, graph};
 }
 
-function blockStackingStartHeatmap(block) {
+function blockMultiplierHeatmap(block) {
   const element = el("div", undefined, "yard-stacking-heatmap");
   const viewport = el("div", undefined, "yard-stacking-heatmap-scroll");
   viewport.tabIndex = 0;
   viewport.setAttribute("role", "region");
-  viewport.setAttribute("aria-label", "Row and slot multiplier grid");
+  viewport.setAttribute("aria-label", "Score multiplier grid");
   const table = el("table");
   const head = el("thead");
   const headings = el("tr");
@@ -256,29 +256,33 @@ function blockStackingStartHeatmap(block) {
     body.append(row);
     return rowCells;
   });
-  table.append(el("caption", "Combined row and slot multiplier"), head, body);
+  table.append(el("caption", "Combined score multiplier"), head, body);
   viewport.append(table);
-  element.append(viewport, el("p", "For a 40 ft container, use the higher value of its two slots.", "yard-caption"));
+  element.append(viewport, el("p",
+    "Row preference × slot preference × block priority. For a 40 ft container, use the higher value of its two slots.",
+    "yard-caption"));
 
   function multipliers(count, preference) {
     return Array.from({length: count}, (_, index) => preference ?
       halfScoreMultiplier(Math.abs(index + 1 - preference.position), preference.half_distance) : 1);
   }
 
-  function update() {
+  function update(blockPriority = block.block_priority_multiplier) {
     const {row, slot} = block.stacking_start.effective;
     const rowFactors = multipliers(block.rows, row);
     const slotFactors = multipliers(block.slots, slot);
     cells.forEach((rowCells, rowIndex) => rowCells.forEach((cell, slotIndex) => {
-      const value = rowFactors[rowIndex] * slotFactors[slotIndex];
+      const value = rowFactors[rowIndex] * slotFactors[slotIndex] * blockPriority;
+      const boosted = value > 1;
+      const strength = boosted ? 1 - 1 / value : value;
       cell.textContent = value > 0 && value < 0.01 ? "<0.01" : value.toFixed(2);
       cell.title = value.toPrecision(4) + "×";
-      cell.style.setProperty("--heatmap-strength", value * 100 + "%");
+      cell.style.setProperty("--heatmap-strength", strength * 100 + "%");
       cell.classList.toggle("is-strong", value >= 0.81);
+      cell.classList.toggle("is-boosted", boosted);
     }));
   }
 
-  update();
   return {element, update};
 }
 
@@ -438,18 +442,19 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const prioritySettings = el("div", undefined, "yard-settings-priority");
     prioritySettings.append(priorityLabel, el("p",
       "The default is 1. Lower values reduce priority and higher values increase it.", "yard-caption"), priorityWarning);
-    function updatePriorityWarning() {
-      priorityWarning.textContent = priority.valueAsNumber === 0 ?
-        "A multiplier of 0 puts this block at the lowest heuristic priority." : "";
+    function previewPriority() {
+      const value = priority.valueAsNumber;
+      priorityWarning.textContent = value === 0 ?
+        "A multiplier of 0 puts this block at the lowest possible priority." : "";
+      heatmap?.update(Number.isFinite(value) && value >= 0 ? value : block.block_priority_multiplier);
     }
-    updatePriorityWarning();
-    priority.addEventListener("input", updatePriorityWarning);
+    priority.addEventListener("input", previewPriority);
     priority.addEventListener("change", async () => {
       if (!blockSettingsEditable || !mapOptions.onPriorityMultiplier) return;
       const multiplier = priority.valueAsNumber;
       if (!Number.isFinite(multiplier) || multiplier < 0) {
         priority.value = block.block_priority_multiplier;
-        updatePriorityWarning();
+        previewPriority();
         report("Enter a block priority multiplier of 0 or more.", true);
         return;
       }
@@ -459,7 +464,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
         block.block_priority_multiplier = await mapOptions.onPriorityMultiplier(block, multiplier);
       }, report);
       priority.value = block.block_priority_multiplier;
-      updatePriorityWarning();
+      previewPriority();
     });
     const updateStart = (preference, sync, reportError) => {
       if (!blockSettingsEditable || !mapOptions.onStackingStart) return;
@@ -473,7 +478,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       });
     };
     const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
-    const heatmap = starts.length ? blockStackingStartHeatmap(block) : null;
+    const heatmap = starts.length ? blockMultiplierHeatmap(block) : null;
+    previewPriority();
     dialog.append(el("h4", title), lock, borders, prioritySettings);
     if (heatmap) {
       const preferences = el("fieldset", undefined, "yard-stacking-starts");
