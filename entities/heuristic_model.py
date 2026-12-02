@@ -81,7 +81,7 @@ class HeuristicModel:
         """Multiply independent same-size reward and different-size penalty.
 
         Count stacks independently of height and paired 40-ft slots only once.
-        Measure neighbor distances between the closest footprint cells.
+        Apply search radii to the closest footprint cells and decay to the centers.
         A matching container directly underneath adds one unit of reward evidence.
         """
         if not self.enable_size_cluster:
@@ -91,6 +91,7 @@ class HeuristicModel:
         _, candidate_row, candidate_slot, tier = coordinate
         container_size = container.getContSize()
         candidate_slots = (candidate_slot - 1, candidate_slot) if container_size == '40' else (candidate_slot,)
+        candidate_center = (candidate_slots[0] + candidate_slots[-1]) / 2
         reward_radius = self.size_cluster_reward_radius if self.settings.enable_size_cluster_reward_cutoff else None
         penalty_radius = self.size_cluster_penalty_radius if self.settings.enable_size_cluster_penalty_cutoff else None
         search_radii = (reward_radius if self.enable_size_cluster_reward else 0,
@@ -125,14 +126,22 @@ class HeuristicModel:
                 neighbor_slots = (anchor - 1, anchor) if mode == '40' else (anchor,)
                 if row_index == candidate_row and any(s in candidate_slots for s in neighbor_slots):
                     continue
-                distance = min(math.hypot(row_index - candidate_row, s - c)
-                               for s in neighbor_slots for c in candidate_slots)
-                if mode == container_size:
-                    if self.enable_size_cluster_reward and (reward_radius is None or distance <= reward_radius):
-                        same += 2 ** (-distance / self.hl_size_cluster_reward_distance)
+                matching = mode == container_size
+                if not (self.enable_size_cluster_reward if matching else self.enable_size_cluster_penalty):
+                    continue
+                row_gap = row_index - candidate_row
+                radius = reward_radius if matching else penalty_radius
+                if radius is not None:
+                    slot_gap = max(candidate_slots[0] - neighbor_slots[-1],
+                                   neighbor_slots[0] - candidate_slots[-1], 0)
+                    if math.hypot(row_gap, slot_gap) > radius:
+                        continue
+                neighbor_center = (neighbor_slots[0] + neighbor_slots[-1]) / 2
+                distance = math.hypot(row_gap, neighbor_center - candidate_center)
+                if matching:
+                    same += 2 ** (-distance / self.hl_size_cluster_reward_distance)
                 else:
-                    if self.enable_size_cluster_penalty and (penalty_radius is None or distance <= penalty_radius):
-                        other += 2 ** (-distance / self.hl_size_cluster_penalty_distance)
+                    other += 2 ** (-distance / self.hl_size_cluster_penalty_distance)
 
         reward_exponent = self.size_cluster_reward_bias * (same / (same + self.size_cluster_reward_prior))
         penalty_exponent = self.size_cluster_penalty_bias * (other / (other + self.size_cluster_penalty_prior))

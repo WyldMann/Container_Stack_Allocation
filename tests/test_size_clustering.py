@@ -11,6 +11,8 @@ from entities.heuristic_model import HeuristicModel
 from entities.yard import Yard
 from presenter import YardPresenter
 
+ALIGNED_MIXED_SIZE_DISTANCE = math.hypot(1, 0.5)
+
 
 class SizeClusteringTests(unittest.TestCase):
     def setUp(self):
@@ -57,16 +59,47 @@ class SizeClusteringTests(unittest.TestCase):
 
     def test_forty_foot_pair_counts_once(self):
         self.occupy(2, 1, '40')
+        self.yard.model = HeuristicModel(HeuristicSettings(size_cluster_reward_radius=1))
         multiplier = self.cluster(self.container('40'), ('A', 2, 3, 0))
-        evidence = 2 ** (-1 / 1.5)
+        evidence = 2 ** (-2 / 1.5)
         self.assertAlmostEqual(multiplier, 2 ** (evidence / (evidence + 2)))
+
+    def test_forty_foot_reward_favors_aligned_rows_at_equal_footprint_gap(self):
+        for row, anchor, center_distance in ((1, 3, 1), (3, 3, 1), (2, 1, 2), (2, 5, 2)):
+            with self.subTest(row=row, anchor=anchor):
+                self.setUp()
+                self.occupy(row, anchor, '40')
+                self.yard.model = HeuristicModel(HeuristicSettings(
+                    size_cluster_reward_radius=1, hl_size_cluster_reward_distance=0.5,
+                ))
+                evidence = 2 ** (-center_distance / 0.5)
+                expected = 2 ** (evidence / (evidence + 2))
+                self.assertAlmostEqual(self.cluster(self.container('40'), ('A', 2, 3, 0)), expected)
+
+    def test_mixed_size_penalty_uses_centers_in_either_size_direction(self):
+        cases = (
+            ('40', '20', 1, 3, ALIGNED_MIXED_SIZE_DISTANCE),
+            ('20', '40', 1, 3, ALIGNED_MIXED_SIZE_DISTANCE),
+            ('40', '20', 2, 4, 1.5),
+            ('20', '40', 2, 5, 1.5),
+        )
+        for candidate_size, neighbor_size, row, anchor, center_distance in cases:
+            with self.subTest(candidate_size=candidate_size, row=row, anchor=anchor):
+                self.setUp()
+                self.occupy(row, anchor, neighbor_size)
+                self.yard.model = HeuristicModel(HeuristicSettings(
+                    size_cluster_penalty_radius=1, hl_size_cluster_penalty_distance=0.5,
+                ))
+                evidence = 2 ** (-center_distance / 0.5)
+                expected = 2 ** (-evidence / (evidence + 2))
+                self.assertAlmostEqual(self.cluster(self.container(candidate_size), ('A', 2, 3, 0)), expected)
 
     def test_fractional_reward_radius_includes_only_diagonal_stack_in_range(self):
         self.occupy(1, 5, '40')
         self.occupy(4, 3, '40')
         candidate = self.container('40')
         coordinate = ('A', 2, 3, 0)
-        evidence = 2 ** (-math.sqrt(2) / 0.5)
+        evidence = 2 ** (-math.sqrt(5) / 0.5)
         diagonal_reward = 2 ** (evidence / (evidence + 2))
         for radius, expected in ((1.4, 1), (math.sqrt(2), diagonal_reward), (1.5, diagonal_reward)):
             with self.subTest(radius=radius):
@@ -92,8 +125,9 @@ class SizeClusteringTests(unittest.TestCase):
         ))
         self.occupy(2, 2, '20')
         self.occupy(1, 3, '40')
-        # Both neighbors have evidence 0.5. Reward = sqrt(2), penalty = 2 ** -0.75.
-        self.assertAlmostEqual(self.cluster(self.container('20'), ('A', 2, 3, 0)), 2 ** -0.25)
+        different_size_evidence = 2 ** -ALIGNED_MIXED_SIZE_DISTANCE
+        penalty_exponent = 3 * different_size_evidence / (different_size_evidence + 1.5)
+        self.assertAlmostEqual(self.cluster(self.container('20'), ('A', 2, 3, 0)), 2 ** (0.5 - penalty_exponent))
 
     def test_reward_and_penalty_use_their_own_distance_decay(self):
         self.yard.model = HeuristicModel(HeuristicSettings(
@@ -101,15 +135,17 @@ class SizeClusteringTests(unittest.TestCase):
         ))
         self.occupy(2, 2, '20')
         self.occupy(1, 3, '40')
-        # At distance 1, matching evidence is 0.5 and different-size evidence is 0.25.
+        different_size_evidence = 2 ** (-ALIGNED_MIXED_SIZE_DISTANCE / 0.5)
         self.assertAlmostEqual(self.cluster(self.container('20'), ('A', 2, 3, 0)),
-                               2 ** (0.5 / 2.5 - 0.25 / 2.25))
+                               2 ** (0.5 / 2.5 - different_size_evidence / (different_size_evidence + 2)))
 
     def test_reward_and_penalty_switches_independently_control_scoring(self):
         self.occupy(2, 2, '20')
         self.occupy(1, 3, '40')
-        cases = ((True, True, 2 ** -0.25), (True, False, 2 ** 0.5),
-                 (False, True, 2 ** -0.75), (False, False, 1))
+        evidence = 2 ** -ALIGNED_MIXED_SIZE_DISTANCE
+        penalty_exponent = 3 * evidence / (evidence + 1.5)
+        cases = ((True, True, 2 ** (0.5 - penalty_exponent)), (True, False, 2 ** 0.5),
+                 (False, True, 2 ** -penalty_exponent), (False, False, 1))
         for reward, penalty, expected in cases:
             with self.subTest(reward=reward, penalty=penalty):
                 self.yard.model = HeuristicModel(HeuristicSettings(
@@ -125,7 +161,8 @@ class SizeClusteringTests(unittest.TestCase):
     def test_each_radius_filters_only_its_own_neighbor_type(self):
         self.occupy(2, 1, '20')
         self.occupy(0, 3, '40')
-        for reward_radius, penalty_radius, expected in ((1, 2, 2 ** -0.2), (2, 1, 2 ** 0.2)):
+        evidence = 2 ** (-math.hypot(2, 0.5) / 2)
+        for reward_radius, penalty_radius, expected in ((1, 2, 2 ** (-evidence / (evidence + 2))), (2, 1, 2 ** 0.2)):
             with self.subTest(reward_radius=reward_radius, penalty_radius=penalty_radius):
                 self.yard.model = HeuristicModel(HeuristicSettings(
                     size_cluster_reward_radius=reward_radius, size_cluster_penalty_radius=penalty_radius,
@@ -138,7 +175,7 @@ class SizeClusteringTests(unittest.TestCase):
         self.occupy(4, 8, '20')
         self.occupy(4, 11, '40')
         reward_exponent = 0.5 / (0.5 + 2)
-        penalty_evidence = 2 ** (-math.hypot(4, 10) / 4)
+        penalty_evidence = 2 ** (-math.hypot(4, 10.5) / 4)
         penalty_exponent = penalty_evidence / (penalty_evidence + 2)
         for cutoff, enabled, expected in (
             (True, True, 2 ** reward_exponent),
@@ -157,7 +194,7 @@ class SizeClusteringTests(unittest.TestCase):
         self.occupy(0, 1, '40')
         self.occupy(4, 11, '40')
         self.occupy(4, 8, '20')
-        far_evidence = 2 ** (-math.hypot(4, 9) / 4)
+        far_evidence = 2 ** (-math.hypot(4, 10) / 4)
         for cutoff, enabled, evidence in ((True, True, 1), (False, True, 1 + far_evidence), (False, False, 0)):
             with self.subTest(cutoff=cutoff, reward_enabled=enabled):
                 self.yard.model = HeuristicModel(HeuristicSettings(
@@ -172,7 +209,8 @@ class SizeClusteringTests(unittest.TestCase):
         self.occupy(2, 2, '20')
         self.occupy(1, 3, '40')
         coordinate = ('A', 2, 3, 0)
-        for term, expected in (('reward', 2 ** -0.2), ('penalty', 2 ** 0.2)):
+        evidence = 2 ** -ALIGNED_MIXED_SIZE_DISTANCE
+        for term, expected in (('reward', 2 ** (-evidence / (evidence + 2))), ('penalty', 2 ** 0.2)):
             with self.subTest(term=term):
                 self.yard.model = HeuristicModel(HeuristicSettings(
                     **{f'size_cluster_{term}_radius': 0},
@@ -214,7 +252,9 @@ class SizeClusteringTests(unittest.TestCase):
         self.assertLess(self.cluster(candidate, coordinate), before)
 
     def test_equal_balanced_terms_and_zero_strengths_are_neutral(self):
-        self.yard.model = HeuristicModel(HeuristicSettings(hl_size_cluster_distance=1))
+        self.yard.model = HeuristicModel(HeuristicSettings(
+            hl_size_cluster_reward_distance=1, hl_size_cluster_penalty_distance=ALIGNED_MIXED_SIZE_DISTANCE,
+        ))
         self.occupy(2, 2, '20')
         self.occupy(1, 3, '40')
         coordinate = ('A', 2, 3, 0)
@@ -231,7 +271,8 @@ class SizeClusteringTests(unittest.TestCase):
                 self.occupy(2, 3, container_size, height=2)
                 self.occupy(2, 1 if container_size == '40' else 2, container_size)
                 candidate = self.container(container_size)
-                support_and_neighbor = 1 + 2 ** (-1 / 1.5)
+                neighbor_distance = 2 if container_size == '40' else 1
+                support_and_neighbor = 1 + 2 ** (-neighbor_distance / 1.5)
                 self.assertAlmostEqual(self.cluster(candidate, ('A', 2, 3, 2)),
                                        2 ** (support_and_neighbor / (support_and_neighbor + 2)))
                 self.yard.model = HeuristicModel(HeuristicSettings(

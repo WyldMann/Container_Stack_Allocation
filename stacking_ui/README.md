@@ -140,8 +140,9 @@ The clustering multiplier is reward × penalty. `S` sums
 `2 ** (-distance / hl_size_cluster_reward_distance)` for occupied matching
 stacks within `size_cluster_reward_radius`. `O` sums
 `2 ** (-distance / hl_size_cluster_penalty_distance)` for occupied
-different-size stacks within `size_cluster_penalty_radius`. Distances use
-the closest footprint cells in grid units. A matching container directly
+different-size stacks within `size_cluster_penalty_radius`. Each cutoff uses
+the closest footprint cells. Distance decay uses the centers of those
+footprints. Both distances use yard grid units. A matching container directly
 underneath the placement contributes one unit of reward evidence at distance
 zero. Each stack contributes once, including a 40 ft pair, regardless of height.
 Each prior must be positive. A larger prior makes its effect
@@ -155,9 +156,13 @@ to apply that term's distance decay throughout the block.
 Each distance half-influence value must be positive.
 The green reward panel and brown penalty panel have separate controls and
 formula labels, with both effects shown in the shared graph below.
-The graph draws the reward curve from zero to the configured radius. Stacks
-beyond that cutoff contribute zero reward evidence. Separate stacks in the
-yard grid start at distance one.
+The graph puts footprint gaps and cutoffs on the horizontal axis. A single
+positive cutoff is centered on the axis. The curves use
+center-distance weights for stacks aligned across rows. Dots mark aligned
+examples at gaps of one and two where those gaps are in range. The notes
+compare aligned and side-by-side scores at a footprint gap of one. The solid
+1× line starts at the first active cutoff and uses that term's color. Past
+both cutoffs it turns black.
 `enable_size_cluster_reward` and `enable_size_cluster_penalty` independently
 switch each term on or off. Off contributes a neutral multiplier of 1,
 disables only that panel's numeric controls, and retains its configured values.

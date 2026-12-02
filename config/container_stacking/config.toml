@@ -76,7 +76,7 @@ enable_size_cluster_reward_cutoff = true
 # Search radius in closest-footprint grid units when the cutoff is on.
 # Decimals are allowed. Zero rewards only a matching support.
 size_cluster_reward_radius = 1
-# Distance at which a matching stack's evidence halves. Must be positive.
+# Center-to-center distance at which matching evidence halves. Must be positive.
 hl_size_cluster_reward_distance = 0.5
 # Larger prior makes the reward build more slowly; it must be positive.
 size_cluster_reward_prior = 2.0
@@ -91,7 +91,7 @@ enable_size_cluster_penalty_cutoff = true
 # Search radius in closest-footprint grid units when the cutoff is on.
 # Zero gives a neutral penalty when the cutoff is on.
 size_cluster_penalty_radius = 5
-# Distance at which a different-size stack's evidence halves. Must be positive.
+# Center-to-center distance at which different-size evidence halves. Must be positive.
 hl_size_cluster_penalty_distance = 0.5
 # Larger prior makes the penalty build more slowly; it must be positive.
 size_cluster_penalty_prior = 0.5
