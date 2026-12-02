@@ -69,9 +69,12 @@ no_delta_container_mass_value = 0.1
 
 # Same-size reward = 2 ** (bias * S / (S + prior)).
 # S is the distance-weighted total of occupied same-size stacks.
+# A same-size container directly underneath contributes once at distance 0.
 enable_size_cluster_reward = false
-# Search radius in closest-footprint grid units. Decimals are allowed.
-# Zero disables only the reward.
+# Apply the radius cutoff. Off applies distance decay throughout the block.
+enable_size_cluster_reward_cutoff = true
+# Search radius in closest-footprint grid units when the cutoff is on.
+# Decimals are allowed. Zero rewards only a matching support.
 size_cluster_reward_radius = 1
 # Distance at which a matching stack's evidence halves. Must be positive.
 hl_size_cluster_reward_distance = 0.5
@@ -83,7 +86,10 @@ size_cluster_reward_bias = 10
 # Different-size penalty = 2 ** (-bias * O / (O + prior)).
 # O is the distance-weighted total of occupied different-size stacks.
 enable_size_cluster_penalty = false
-# Search radius in closest-footprint grid units. Zero disables only the penalty.
+# Apply the radius cutoff. Off applies distance decay throughout the block.
+enable_size_cluster_penalty_cutoff = true
+# Search radius in closest-footprint grid units when the cutoff is on.
+# Zero gives a neutral penalty when the cutoff is on.
 size_cluster_penalty_radius = 5
 # Distance at which a different-size stack's evidence halves. Must be positive.
 hl_size_cluster_penalty_distance = 0.5

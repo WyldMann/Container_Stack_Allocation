@@ -183,7 +183,7 @@ test("block priority arrows step by a tenth and zero shows a warning", async t =
   assert.equal(await firstCell.textContent(), "0.05");
 });
 
-test("block settings grey the editable preference fields when scoring is off", async t => {
+test("block settings grey inactive preferences and lock the full settings group after the branch starts", async t => {
   const saved = [];
   const page = await openPreview(t, 2, {width: 980, height: 850}, {
     equipmentChoices: "open",
@@ -201,7 +201,9 @@ test("block settings grey the editable preference fields when scoring is off", a
   const aRow = axisSettings(aStart, "Row");
   const aSlot = axisSettings(aStart, "Slot");
   const bSlot = axisSettings(startSettings(b), "Slot");
-  const lock = group => group.locator(":scope > legend > .yard-stacking-start-lock");
+  const settingsFields = a.getByRole("group", {name: "Block settings controls", exact: true});
+  const lockNotice = a.locator(".yard-block-settings-lock-notice");
+  const lockIcon = a.locator(".yard-access-lock");
   const enabled = group => group.getByRole("switch", {name: "Enable"});
   const heatmap = a.getByRole("table", {name: "Combined score multiplier"});
   const heatmapCell = (row, slot) => heatmap.locator("tbody tr").nth(row - 1).getByRole("cell").nth(slot - 1);
@@ -233,8 +235,10 @@ test("block settings grey the editable preference fields when scoring is off", a
   await a.getByText("Saved settings for block A.", {exact: true}).waitFor();
   assert.equal(await priority.inputValue(), "1.5");
   saved.length = 0;
-  for (const group of [aStart, aRow, aSlot]) assert.equal(await lock(group).isVisible(), false);
-  const editableBackground = await background(aRow);
+  assert.equal(await lockIcon.count(), 1);
+  assert.equal(await lockIcon.isVisible(), false);
+  const editableBackground = await background(settingsFields);
+  const rowBackground = await background(aRow);
   assert.equal(await save.isDisabled(), true);
   assert.equal(await start.isEnabled(), true);
   assert.equal(await enabled(aRow).isChecked(), false);
@@ -301,20 +305,26 @@ test("block settings grey the editable preference fields when scoring is off", a
   await enabled(aSlot).click();
   await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
   const editableSlotInput = await background(slotNumber);
+  const editableHeatmapColor = await heatmapColor(1, 1);
   await button(a, "Close").click();
   assert.equal(await page.getByRole("switch", {name: "Block A above border access"}).isChecked(), false);
   await button(page, "Place container").click();
   await page.getByText(/1 of 2 processed/).waitFor();
   await button(page, "Block A settings").click();
-  await a.getByText(/Block settings are locked/).waitFor();
+  await lockNotice.waitFor();
+  assert.equal(await lockNotice.evaluate(element => element === document.activeElement), true);
+  assert.equal(await lockIcon.count(), 1);
+  assert.equal(await lockIcon.isVisible(), true);
+  assert.equal(await settingsFields.evaluate(element => element.disabled), true);
+  assert.equal(await settingsFields.locator("button:enabled, input:enabled").count(), 0);
   assert.equal(await priority.isDisabled(), true);
-  for (const group of [aStart, aRow, aSlot]) assert.equal(await lock(group).isVisible(), true);
-  const lockedBackground = await background(aRow);
-  assert.notEqual(lockedBackground, editableBackground);
-  assert.notEqual(lockedBackground, offBackground);
-  assert.equal(await background(aSlot), lockedBackground);
+  assert.notEqual(await background(settingsFields), editableBackground);
+  assert.equal(await settingsFields.evaluate(element => getComputedStyle(element).filter), "grayscale(1)");
+  assert.equal(await background(aRow), rowBackground);
   assert.equal(await optionsBackground(aRow), offBackground);
-  assert.notEqual(await background(slotNumber), editableSlotInput);
+  assert.equal(await background(slotNumber), editableSlotInput);
+  assert.equal(await settingsFields.locator(".yard-stacking-heatmap").count(), 0);
+  assert.equal(await heatmapColor(1, 1), editableHeatmapColor);
   assert.equal(await heatmapValue(1, 1), "0.75");
   assert.equal(await enabled(aRow).isDisabled(), true);
   assert.equal(await enabled(aSlot).isDisabled(), true);
@@ -561,6 +571,48 @@ test("the dummy option disables optional details and leaves drafted values for a
   assert.equal(details.Size, "20 ft");
   assert.equal(details.Vessel, "—");
   assert.equal(details.Source, "Dummy container");
+});
+
+test("tier contents open the trace for a placed container and omit actions for existing and dummy tiers", async t => {
+  const page = await openPreview(t, 1, {width: 390, height: 900}, {firstSize: "40"});
+  const contents = page.locator(".yard-tier-table");
+  const tier = name => contents.getByRole("row").filter({has: page.getByText(name, {exact: true})});
+  const assignment = page.getByRole("combobox", {name: "View assignment"});
+  const status = page.locator(".simulation-outcome [role=status]");
+  await button(page, "Place container").waitFor();
+
+  await page.getByRole("button", {name: /^Block A, row 1, Slot 01,/}).click();
+  await contents.getByRole("columnheader", {name: "Op.", exact: true}).waitFor();
+  await tier("OLD").waitFor();
+  assert.equal(await tier("OLD").getByRole("button").count(), 0);
+  await button(page, "Add dummy container").click();
+  await tier("Dummy container").waitFor();
+  assert.equal(await tier("Dummy container").getByRole("button").count(), 0);
+
+  await button(page, "Add container").click();
+  const form = page.locator("#inbound-add-form");
+  await form.getByRole("checkbox", {name: "Dummy container"}).check();
+  await form.getByRole("combobox", {name: "Size", exact: true}).selectOption("20");
+  await button(page, "Add to queue").click();
+  await feedback(page, "DUMMY-INBOUND-2 added to the inbound queue.").waitFor();
+
+  await button(page, "Place container").click();
+  await status.filter({hasText: "#2 DUMMY-INBOUND-2"}).waitFor();
+  const pairedStack = page.getByRole("button", {name: /^Block A, row \d, Slots \d\d–\d\d,/});
+  await pairedStack.click();
+  const viewTrace = button(tier("NEW01"), "View trace for NEW01");
+  assert.equal(await viewTrace.textContent(), "View trace");
+  await viewTrace.click();
+  await status.filter({hasText: "#1 NEW01 placed"}).waitFor();
+  assert.equal(await assignment.inputValue(), "0");
+  assert.equal(await assignment.evaluate(select => select === document.activeElement), true);
+  assert.equal(await pairedStack.getAttribute("aria-pressed"), "true");
+
+  await assignment.selectOption("current");
+  await button(page, "Place container").click();
+  await status.filter({hasText: "#2 DUMMY-INBOUND-2 placed"}).waitFor();
+  await tier("DUMMY-INBOUND-2").waitFor();
+  assert.equal(await tier("DUMMY-INBOUND-2").getByRole("button").count(), 0);
 });
 
 test("simulation action buttons keep their positions when labels and visibility change", async t => {

@@ -135,19 +135,10 @@ function layoutYardBlocks(blocks) {
 
 const stackingStartAxes = ["row", "slot"];
 
-function stackingStartLegend(label) {
-  const legend = el("legend", label);
-  const lock = el("span", undefined, "yard-access-lock yard-stacking-start-lock");
-  lock.setAttribute("aria-hidden", "true");
-  lock.title = "Locked for this run";
-  legend.append(lock);
-  return legend;
-}
-
 function blockStackingStartEditor(block, axis, onChange) {
   const axisLabel = axis === "row" ? "Row" : "Slot";
   const fields = el("fieldset", undefined, "yard-stacking-start-fields");
-  fields.append(stackingStartLegend(axisLabel));
+  fields.append(el("legend", axisLabel));
   const enabled = el("input");
   enabled.type = "checkbox";
   enabled.setAttribute("role", "switch");
@@ -375,9 +366,11 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       "yard-access-switch" + (positioned ? " yard-access-" + side : ""));
     toggle.setAttribute("role", "switch");
     const direction = el("span", label, "yard-access-direction");
-    const lock = el("span", undefined, "yard-access-lock");
-    lock.setAttribute("aria-hidden", "true");
-    direction.append(lock);
+    if (positioned) {
+      const lock = el("span", undefined, "yard-access-lock");
+      lock.setAttribute("aria-hidden", "true");
+      direction.append(lock);
+    }
     function paint() {
       const open = block.border_access[side];
       toggle.setAttribute("aria-checked", String(open));
@@ -410,7 +403,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const title = "Block " + block.code + " settings";
     const dialog = el("dialog", undefined, "yard-block-settings");
     dialog.setAttribute("aria-label", title);
-    const lock = el("p", "Block settings are locked for this run. Generate a fresh preview to edit them.", "yard-caption");
+    const lock = el("p", undefined, "yard-caption yard-block-settings-lock-notice");
+    lock.tabIndex = -1;
+    lock.autofocus = !blockSettingsEditable;
+    const lockIcon = el("span", undefined, "yard-access-lock");
+    lockIcon.setAttribute("aria-hidden", "true");
+    lock.append(lockIcon, el("span", "Block settings are locked for this run. Generate a fresh preview to edit them."));
+    const settingsFields = el("fieldset", undefined, "yard-block-settings-fields");
+    settingsFields.setAttribute("aria-label", "Block settings controls");
     const borders = el("fieldset", undefined, "yard-settings-borders");
     borders.append(el("legend", "Border access"));
     const switches = accessSides.map(([side, label]) => borderSwitch(block, side, label));
@@ -435,6 +435,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     priority.step = "0.1";
     priority.required = true;
     priority.value = block.block_priority_multiplier;
+    priority.disabled = !mapOptions.onPriorityMultiplier;
     const priorityLabel = el("label", "Block priority multiplier");
     priorityLabel.append(priority);
     const priorityWarning = el("p", undefined, "yard-settings-priority-warning severity-warning");
@@ -480,12 +481,15 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const starts = block.stacking_start ? stackingStartAxes.map(axis => blockStackingStartEditor(block, axis, updateStart)) : [];
     const heatmap = starts.length ? blockMultiplierHeatmap(block) : null;
     previewPriority();
-    dialog.append(el("h4", title), lock, borders, prioritySettings);
+    settingsFields.append(borders, prioritySettings);
     if (heatmap) {
       const preferences = el("fieldset", undefined, "yard-stacking-starts");
-      preferences.append(stackingStartLegend("Start stacking from"), ...starts.map(start => start.fields), heatmap.element);
-      dialog.append(preferences);
+      preferences.disabled = !mapOptions.onStackingStart;
+      preferences.append(el("legend", "Start stacking from"), ...starts.map(start => start.fields));
+      settingsFields.append(preferences);
     }
+    dialog.append(el("h4", title), lock, settingsFields);
+    if (heatmap) dialog.append(heatmap.element);
     dialog.append(status, actions);
     activeSettings = {report, paintBorders: () => switches.forEach(control => control.paint()), sync() {
       if (closeWhenReady && !blockSettingsPending) {
@@ -493,12 +497,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
         return;
       }
       lock.hidden = blockSettingsEditable;
-      dialog.classList.toggle("is-run-locked", !blockSettingsEditable);
-      switches.forEach(control => control.setLocked());
-      priority.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onPriorityMultiplier;
-      for (const start of starts) {
-        start.fields.disabled = !blockSettingsEditable || blockSettingsPending || !mapOptions.onStackingStart;
-      }
+      settingsFields.classList.toggle("is-run-locked", !blockSettingsEditable);
+      settingsFields.disabled = !blockSettingsEditable || blockSettingsPending;
       const canSave = mapOptions.onSave && settingsChanged(block);
       save.disabled = blockSettingsPending || !canSave;
       save.dataset.accessLocked = String(!canSave);
@@ -736,12 +736,21 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
           "—", "—", "—", "—"]);
         continue;
       }
+      const openTrace = mapOptions.traceAction?.(tier.container_id);
+      let container = tier.container_id;
+      if (openTrace) {
+        const traceButton = button("View trace for " + tier.container_id, "secondary yard-tier-trace");
+        traceButton.textContent = "View trace";
+        traceButton.addEventListener("click", openTrace);
+        container = el("div", undefined, "yard-tier-container");
+        container.append(el("span", tier.container_id), traceButton);
+      }
       rows.push([
-        number, tier.container_id, tier.size + " ft", {F: "Full", E: "Empty"}[tier.fill] ?? tier.fill,
+        number, container, tier.size + " ft", {F: "Full", E: "Empty"}[tier.fill] ?? tier.fill,
         tier.operation || "—", tier.grade, tier.weight == null ? "—" : tier.weight.toLocaleString(),
       ]);
     }
-    const contents = table(["Tier", "Container", "Size", "Fill", "Operation", "Grade", "Weight"], rows);
+    const contents = table(["Tier", "Container", "Size", "Fill", "Op.", "Grade", "Weight"], rows);
     contents.classList.add("yard-tier-table");
     if (placed) contents.querySelectorAll("tbody tr")[highestTier - placed.tier].classList.add("yard-placed-tier");
     panel.append(contents);

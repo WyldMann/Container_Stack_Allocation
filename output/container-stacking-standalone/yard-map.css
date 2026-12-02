@@ -108,6 +108,22 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 }
 .yard-block-settings::backdrop { background: rgb(19 43 59 / 40%); }
 .yard-block-settings h4 { font-size: 18px; margin-bottom: 12px; }
+.yard-block-settings-lock-notice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.yard-block-settings-fields { min-width: 0; margin: 0 0 10px; padding: 0; border: 0; }
+.yard-block-settings-fields > :last-child { margin-bottom: 0; }
+.yard-block-settings-fields.is-run-locked {
+  padding: 10px;
+  border-radius: 8px;
+  background: #edf0f2;
+  filter: grayscale(1);
+}
+.yard-block-settings-fields.is-run-locked .yard-access-switch,
+.yard-block-settings-fields.is-run-locked .toml-switch input:disabled + .toml-switch-track { opacity: 1; }
 .yard-settings-borders, .yard-stacking-start-fields, .yard-settings-priority {
   display: grid;
   gap: 8px;
@@ -122,7 +138,6 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-settings-priority label { display: grid; gap: 4px; }
 .yard-settings-priority input { width: 9rem; }
 .yard-settings-priority .yard-caption { margin: 0; }
-.yard-settings-priority input:disabled { background: #f1f3f4; }
 .yard-settings-priority-warning { margin: 0; }
 .yard-settings-priority-warning:empty { position: absolute; }
 .yard-stacking-starts {
@@ -135,8 +150,7 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   border: 0;
 }
 .yard-stacking-starts > legend { margin-bottom: 8px; padding: 0; font-weight: 650; }
-.yard-stacking-start-fields { align-content: start; }
-.yard-block-settings.is-run-locked .yard-stacking-start-fields { background: #f6f7f8; }
+.yard-stacking-start-fields { align-content: start; margin-bottom: 0; }
 .yard-stacking-start-fields > :is(.yard-caption, .placement-graph) { margin: 0; }
 .yard-stacking-start-fields label { display: grid; gap: 4px; min-width: 0; }
 .yard-stacking-start-fields .yard-stacking-start-toggle {
@@ -160,15 +174,12 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   color: #465562;
 }
 .yard-stacking-start-options input, .yard-stacking-start-options select { width: 100%; min-width: 0; }
-.yard-block-settings.is-run-locked .yard-stacking-start-options:not(.is-scoring-off) input {
-  background: #f1f3f4;
-}
 .yard-stacking-start-options.is-scoring-off :is(input, select) {
   background: #f3f5f6;
   border-color: #87949e;
   color: inherit;
 }
-.yard-stacking-heatmap { grid-column: 1 / -1; min-width: 0; }
+.yard-stacking-heatmap { min-width: 0; }
 .yard-stacking-heatmap-scroll { max-height: 20rem; overflow: auto; }
 .yard-stacking-heatmap table {
   width: max-content;
@@ -222,12 +233,8 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   content: ""; position: absolute; left: 1px; bottom: 5px; width: 6px; height: 5px;
   box-sizing: border-box; border: 1px solid currentColor; border-radius: 3px 3px 0 0;
 }
-.yard-access-switch[data-access-locked="true"] .yard-access-lock { display: block; }
-.yard-block-settings.is-run-locked .yard-stacking-start-lock {
-  display: inline-block;
-  margin: 0 0 1px 7px;
-  vertical-align: middle;
-}
+.yard-access-switch[data-access-locked="true"] .yard-access-lock,
+.yard-block-settings-lock-notice .yard-access-lock { display: block; }
 .yard-access-switch[aria-checked="false"] { background: #f9ece9; border-color: #d6aaa2; color: #873b31; }
 .yard-access-switch:disabled { cursor: default; opacity: .75; }
 .yard-access-above, .yard-access-below { left: 50%; transform: translateX(-50%); min-width: 96px; }
@@ -413,6 +420,8 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-tier-table table { font-size: 11px; }
 .yard-tier-table td, .yard-tier-table th { padding: 5px 4px; }
 .yard-tier-table td:nth-child(2) { font-weight: 650; white-space: nowrap; }
+.yard-tier-container { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.yard-tier-trace { font-size: inherit; padding: 2px 6px; }
 .yard-tier-table .yard-placed-tier { background: #efe7fa; color: #512498; }
 .yard-stack-actions { display: grid; justify-items: start; gap: 7px; margin-top: 10px; }
 .yard-dummy-add { align-items: center; gap: 7px; }

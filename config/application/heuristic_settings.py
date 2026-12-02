@@ -87,6 +87,8 @@ class HeuristicSettings:
     stacking_start_axis: str = "off"
     stacking_start_position: int = 1
     hl_stacking_start_distance: float = 2.0
+    enable_size_cluster_penalty_cutoff: bool = True
+    enable_size_cluster_reward_cutoff: bool = True
 
     def __post_init__(self) -> None:
         if self.stacking_safety_limit_multiplier is None:

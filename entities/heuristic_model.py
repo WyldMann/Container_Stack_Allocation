@@ -81,23 +81,36 @@ class HeuristicModel:
         """Multiply independent same-size reward and different-size penalty.
 
         Count stacks independently of height and paired 40-ft slots only once.
-        Distances are measured between the closest cells of each footprint,
-        within the candidate's block. Exclude its supporting footprint.
+        Measure neighbor distances between the closest footprint cells.
+        A matching container directly underneath adds one unit of reward evidence.
         """
         if not self.enable_size_cluster:
             return 1.0
 
         rows = block.getSlots()
+        _, candidate_row, candidate_slot, tier = coordinate
         container_size = container.getContSize()
-        candidate_slots = (coordinate[2] - 1, coordinate[2]) if container_size == '40' else (coordinate[2],)
-        scan_radius = math.floor(max(
-            self.size_cluster_reward_radius if self.enable_size_cluster_reward else 0,
-            self.size_cluster_penalty_radius if self.enable_size_cluster_penalty else 0,
-        ))
+        candidate_slots = (candidate_slot - 1, candidate_slot) if container_size == '40' else (candidate_slot,)
+        reward_radius = self.size_cluster_reward_radius if self.settings.enable_size_cluster_reward_cutoff else None
+        penalty_radius = self.size_cluster_penalty_radius if self.settings.enable_size_cluster_penalty_cutoff else None
+        search_radii = (reward_radius if self.enable_size_cluster_reward else 0,
+                        penalty_radius if self.enable_size_cluster_penalty else 0)
+        if None in search_radii:
+            scan_radius = max(len(rows), max(map(len, rows), default=0))
+        else:
+            scan_radius = math.floor(max(search_radii))
         same = other = 0.0
+        if self.enable_size_cluster_reward and tier > 0:
+            for slot in candidate_slots:
+                stack = rows[candidate_row][slot]
+                support = stack.getContainer(tier - 1) if tier <= len(stack.getContainers()) else None
+                if support is None or support.getContSize() != container_size:
+                    break
+            else:
+                same = 1.0
         seen: set[tuple[int,int]] = set()
 
-        for row_index in range(max(0, coordinate[1] - scan_radius), min(len(rows), coordinate[1] + scan_radius + 1)):
+        for row_index in range(max(0, candidate_row - scan_radius), min(len(rows), candidate_row + scan_radius + 1)):
             for slot_index in range(max(0, min(candidate_slots) - scan_radius),
                                     min(len(rows[row_index]), max(candidate_slots) + scan_radius + 1)):
                 stack = rows[row_index][slot_index]
@@ -110,15 +123,15 @@ class HeuristicModel:
                     continue
                 seen.add(key)
                 neighbor_slots = (anchor - 1, anchor) if mode == '40' else (anchor,)
-                if row_index == coordinate[1] and any(s in candidate_slots for s in neighbor_slots):
+                if row_index == candidate_row and any(s in candidate_slots for s in neighbor_slots):
                     continue
-                distance = min(math.hypot(row_index - coordinate[1], s - c)
+                distance = min(math.hypot(row_index - candidate_row, s - c)
                                for s in neighbor_slots for c in candidate_slots)
                 if mode == container_size:
-                    if self.enable_size_cluster_reward and distance <= self.size_cluster_reward_radius:
+                    if self.enable_size_cluster_reward and (reward_radius is None or distance <= reward_radius):
                         same += 2 ** (-distance / self.hl_size_cluster_reward_distance)
                 else:
-                    if self.enable_size_cluster_penalty and distance <= self.size_cluster_penalty_radius:
+                    if self.enable_size_cluster_penalty and (penalty_radius is None or distance <= penalty_radius):
                         other += 2 ** (-distance / self.hl_size_cluster_penalty_distance)
 
         reward_exponent = self.size_cluster_reward_bias * (same / (same + self.size_cluster_reward_prior))

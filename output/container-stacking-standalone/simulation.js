@@ -410,9 +410,14 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     onAdd: typeof globalThis.addStackingQueueRow === "function" ? addContainer : null
   });
   const {panel: queuePanel, track, refreshDetails} = queue;
+  const placedTracePositions = new Map();
   const mapOptions = {
     editable: run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function",
     ...stackEdits,
+    traceAction(containerId) {
+      const position = placedTracePositions.get(containerId);
+      return position === undefined ? null : () => openTrace(position);
+    },
     onStackEdit: async () => {
       clearComparison();
       if (finished()) showTrace(true);
@@ -516,10 +521,13 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
 
   const finished = () => run.processed === branch.queue.length;
 
-  function appendTraceOption({row}) {
+  function appendTraceOption({row, calculation}) {
     const option = el("option", "#" + row.position + " " + (row.container_id || "Missing container ID"));
     option.value = String(row.position - 1);
     tracePicker.append(option);
+    if (row.status === "placed" && !row.dummy && calculation) {
+      placedTracePositions.set(row.container_id, option.value);
+    }
   }
   run.traces.forEach(appendTraceOption);
 
@@ -628,11 +636,17 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     });
     picker.refreshSelectedStack();
   }
-  tracePicker.addEventListener("change", () => showTrace());
-  viewTrace.addEventListener("click", () => {
+  function openTrace(position) {
+    if (busy) return;
+    if (position !== undefined) {
+      tracePicker.value = position;
+      showTrace(true);
+    }
     scrollBelowControls(outcome);
     tracePicker.focus({preventScroll: true});
-  });
+  }
+  tracePicker.addEventListener("change", () => showTrace());
+  viewTrace.addEventListener("click", () => openTrace());
 
   function updateProgress() {
     const unplaced = run.processed - run.placed - run.invalid;

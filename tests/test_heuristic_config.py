@@ -22,6 +22,7 @@ from config.application.config_loader import parse_config
 FACTOR_SWITCHES = (
     'enable_delta_container_mass', 'enable_equipment_distance', 'enable_size_cluster',
     'enable_size_cluster_reward', 'enable_size_cluster_penalty', 'enable_block_stacking_start',
+    'enable_size_cluster_penalty_cutoff', 'enable_size_cluster_reward_cutoff',
 )
 
 

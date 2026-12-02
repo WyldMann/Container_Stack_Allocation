@@ -169,7 +169,7 @@ function createPlacementGraphs(read, keys) {
         specials: [["Outside block", number("equipment_outside_block_fallback_score", fallback)]],
         note: "Zero distance " + score(peak) + " · Half-score distance " + score(peak / 2)};
     }},
-    cluster: {axis: "Distance to one neighboring stack (yard grid units)", calculate() {
+    cluster: {axis: "Distance to one stack (yard grid units)", calculate() {
       const legacyOn = flag("heuristic.enable_size_cluster", true);
       const neighbors = [
         {term: "reward", name: "Same-size reward", sign: 1, style: ""},
@@ -177,54 +177,80 @@ function createPlacementGraphs(read, keys) {
       ].map(neighbor => {
         const {term} = neighbor;
         const on = flag("heuristic.enable_size_cluster_" + term, legacyOn);
-        const radius = on ? number("size_cluster_" + term + "_radius",
+        const cutoff = flag("heuristic.enable_size_cluster_" + term + "_cutoff", true);
+        const radius = on && cutoff ? number("size_cluster_" + term + "_radius",
           () => number("size_cluster_radius", 3, 0, Number.MAX_VALUE, true), 0, Number.MAX_VALUE, term === "penalty") : 0;
-        return {...neighbor, on, radius,
-          bias: radius ? number("size_cluster_" + term + "_bias", () => number("size_cluster_bias", 1, 0), 0) : 0,
+        return {...neighbor, on, cutoff, radius,
+          bias: on && (!cutoff || term === "reward" || radius > 0)
+            ? number("size_cluster_" + term + "_bias", () => number("size_cluster_bias", 1, 0), 0) : 0,
           half: on ? number("hl_size_cluster_" + term + "_distance", () => number("hl_size_cluster_distance", 1.5)) : 1,
           prior: on ? number("size_cluster_" + term + "_prior", () => number("size_cluster_prior", 2)) : 1};
       });
       const radius = Math.max(...neighbors.map(neighbor => neighbor.radius));
-      const end = Math.max(4, radius, Math.min(Number.MAX_VALUE, radius * 1.25));
+      const active = neighbors.filter(neighbor => neighbor.bias > 0);
+      const unboundedRanges = active.filter(neighbor => !neighbor.cutoff).map(neighbor => rangeEnd(neighbor.half, 8));
+      const end = Math.max(4, radius, Math.min(Number.MAX_VALUE, radius * 1.25), ...unboundedRanges);
       const ticks = end <= 12 ? [0, 1, 2, end] : [0, end / 2, end];
       const base = {start: 0, end, ticks};
-      if (neighbors.every(neighbor => !neighbor.on) || radius === 0 || neighbors.every(neighbor => neighbor.bias === 0)) {
+      const neutralKey = ["Neutral · 1×", "neutral"];
+      if (!active.length) {
         const state = neighbors.every(neighbor => !neighbor.on) ? "Reward and penalty switches are off" :
-          radius === 0 ? "Active search radii are zero" : "Reward and penalty effects are off";
-        return {...base, ...neutral(1, end, state + " · 1× for any neighbor.")};
+          "Reward and penalty effects are off";
+        return {...base, lines: [series([[0, 1], [end, 1]], "neutral")], keys: [neutralKey],
+          note: state + " · 1× for any neighbor."};
       }
-      const factor = (distance, {radius, bias, half, prior, sign}) => {
-        if (distance > radius || bias === 0) return 1;
+      const factor = (distance, {cutoff, radius, bias, half, prior, sign}) => {
+        if ((cutoff && distance > radius) || bias === 0) return 1;
         const evidence = 2 ** (-distance / half);
         return 2 ** (sign * bias * (evidence / (evidence + prior)));
       };
-      // Preview fractional cutoffs with separate curves on either side of the cutoff.
-      const outsideStart = radius => Number.isInteger(radius) ? Math.hypot(radius, 1) : radius;
-      const lines = neighbors.flatMap(neighbor => {
-        const {radius, bias, style} = neighbor;
-        if (radius < 1 || bias === 0) return [series([[1, 1], [end, 1]], style)];
-        const inside = radius === 1 ? [[1, factor(1, neighbor)]] : sample(1, radius, distance => factor(distance, neighbor));
-        const outside = outsideStart(radius);
-        return [series(inside, style), ...(outside < end ? [series([[outside, 1], [end, 1]], style)] : [])];
-      });
-      const firstOutside = Math.max(1, outsideStart(radius));
-      if (firstOutside < end) lines.push(series([[firstOutside, 1], [end, 1]], "neutral"));
-      const markers = [];
+      const [firstCutoff, secondCutoff] = active.filter(neighbor => neighbor.cutoff).sort((a, b) => a.radius - b.radius);
+      const firstEnd = secondCutoff?.radius ?? end;
+      const lines = [];
+      const keys = active.map(({name, style}) => [name, style]);
+      if (firstCutoff && firstCutoff.radius < firstEnd) {
+        lines.push(series([[firstCutoff.radius, 1], [firstEnd, 1]], firstCutoff.style));
+      }
+      if (secondCutoff && secondCutoff.radius < end) {
+        lines.push(series([[secondCutoff.radius, 1], [end, 1]], "neutral"));
+        keys.push(neutralKey);
+      }
+      lines.push(...active.map(neighbor => {
+        const {term, cutoff, radius, style} = neighbor;
+        const curveEnd = cutoff ? radius : end;
+        const curveStart = term === "reward" && curveEnd <= 1 ? 0 : 1;
+        const at = distance => factor(distance, neighbor);
+        const inside = curveEnd === curveStart ? [[curveStart, at(curveStart)]] : sample(curveStart, curveEnd, at);
+        if (term === "reward" && curveStart === 1) {
+          inside.unshift(...sample(0, 1, at, 20).slice(0, -1));
+        }
+        if (term === "penalty" && cutoff) inside.push([radius, 1]);
+        return series(inside, style);
+      }));
+      const reward = neighbors[0];
+      const supportReward = factor(0, reward);
+      const supportLabel = "Matching support at distance 0 · " + score(supportReward);
+      const markers = reward.bias > 0 ? [[0, supportReward, supportLabel, reward.style]] : [];
       const comparison = [1, 2].map(distance => {
         const results = neighbors.map(neighbor => {
-          const {name, radius, style, on} = neighbor;
+          const {name, cutoff, radius, bias, style, on} = neighbor;
+          const inRange = !cutoff || distance <= radius;
           const value = factor(distance, neighbor);
-          const description = name + " " + score(value) + (!on ? " (off)" : distance > radius ? " (outside radius)" : "");
-          markers.push([distance, value, "Distance " + distance + " · " + description, style]);
+          const description = name + " " + score(value) + (!on ? " (off)" : !inRange ? " (outside radius)" : "");
+          if (bias > 0 && inRange) {
+            markers.push([distance, value, "Distance " + distance + " · " + description, style]);
+          }
           return description;
         });
         return "At " + distance + " · " + results.join(", ");
       });
-      const guides = neighbors[0].radius === neighbors[1].radius ? [[radius, "Both radii", "neutral"]] :
-        neighbors.filter(neighbor => neighbor.radius > 0).map(({term, radius, style}) =>
+      const activeRadii = neighbors.filter(({on, cutoff, term, radius}) => on && cutoff && (term === "reward" || radius > 0));
+      const guides = activeRadii.length === 2 && neighbors[0].radius === neighbors[1].radius
+        ? [[radius, "Both radii", "neutral"]]
+        : activeRadii.map(({term, radius, style}) =>
           [radius, term === "reward" ? "Reward radius" : "Penalty radius", style]);
-      return {...base, guides, lines, markers, keys: [...neighbors.map(({name, style}) => [name, style]),
-        ["Outside both radii · 1×", "neutral"]], note: comparison.join(". ") + "."};
+      return {...base, guides, lines, markers, keys,
+        note: [supportLabel, ...comparison].join(". ") + "."};
     }}
   };
 

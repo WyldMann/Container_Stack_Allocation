@@ -141,15 +141,23 @@ The clustering multiplier is reward × penalty. `S` sums
 stacks within `size_cluster_reward_radius`. `O` sums
 `2 ** (-distance / hl_size_cluster_penalty_distance)` for occupied
 different-size stacks within `size_cluster_penalty_radius`. Distances use
-the closest footprint cells in grid units. Stack height does not
-increase the evidence, 40 ft pairs count once, and the supporting footprint
-is excluded. Each prior must be positive; a larger prior makes its effect
+the closest footprint cells in grid units. A matching container directly
+underneath the placement contributes one unit of reward evidence at distance
+zero. Each stack contributes once, including a 40 ft pair, regardless of height.
+Each prior must be positive. A larger prior makes its effect
 build more slowly. Each bias must be non-negative; zero disables that term.
-The reward radius accepts non-negative decimals. The penalty radius uses
-whole numbers. Zero disables the corresponding term.
+The reward radius accepts non-negative decimals. With the reward cutoff on,
+a radius of zero counts only a matching container directly underneath. The
+penalty radius uses whole numbers. With the penalty cutoff on, zero gives a
+neutral penalty. Both cutoffs default to on. Turn off
+`enable_size_cluster_reward_cutoff` or `enable_size_cluster_penalty_cutoff`
+to apply that term's distance decay throughout the block.
 Each distance half-influence value must be positive.
 The green reward panel and brown penalty panel have separate controls and
 formula labels, with both effects shown in the shared graph below.
+The graph draws the reward curve from zero to the configured radius. Stacks
+beyond that cutoff contribute zero reward evidence. Separate stacks in the
+yard grid start at distance one.
 `enable_size_cluster_reward` and `enable_size_cluster_penalty` independently
 switch each term on or off. Off contributes a neutral multiplier of 1,
 disables only that panel's numeric controls, and retains its configured values.

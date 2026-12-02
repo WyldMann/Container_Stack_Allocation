@@ -617,6 +617,11 @@
 .cluster-term > .cluster-formula { margin-top: 8px; }
 .cluster-formula sup { margin-left: 2px; font-size: 12px; }
 .cluster-term .placement-options { grid-template-columns: 1fr; margin-top: 14px; }
+.cluster-search-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 8px 12px;
+}
 .placement-option .toml-setting {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px 12px;
@@ -628,6 +633,7 @@
   width: 8rem;
   font-variant-numeric: tabular-nums;
 }
+.cluster-search-settings .placement-option input[type="text"] { width: 4rem; }
 .toml-range {
   display: flex;
   align-items: center;
@@ -669,7 +675,7 @@
 .placement-graph {
   --score-line: var(--green);
   --other-score-line: #98532f;
-  --neutral-score-line: #5d6a64;
+  --neutral-score-line: #000;
   grid-column: 1 / -1;
   min-width: 0;
   margin: 12px 0 0;
@@ -700,19 +706,19 @@
 .placement-graph svg .other { --score-line: var(--other-score-line); }
 .placement-graph svg .neutral { --score-line: var(--neutral-score-line); }
 .placement-graph svg .rejected-zone { fill: #f9e9e3; stroke: none; }
-.placement-graph svg polyline.other, .placement-graph svg polyline.neutral { stroke-dasharray: 5 4; }
 .placement-graph-keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
 .placement-graph-keys:empty { display: none; }
 .placement-graph-keys span { display: inline-flex; align-items: center; gap: 5px; }
 .placement-graph-keys span::before { content: ""; width: 14px; border-top: 2px solid var(--score-line); }
-.placement-graph-keys .other::before { border-top: 2px dashed var(--other-score-line); }
-.placement-graph-keys .neutral::before { border-top: 2px dashed var(--neutral-score-line); }
+.placement-graph-keys .other::before { border-top-color: var(--other-score-line); }
+.placement-graph-keys .neutral::before { border-top-color: var(--neutral-score-line); }
 .placement-graph-note { margin: 6px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 @media (max-width: 850px) {
   .placement-options { grid-template-columns: 1fr; }
   .cluster-terms { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {
+  .cluster-search-settings { grid-template-columns: 1fr; }
   .placement-option:has(.toml-segments) .toml-setting { grid-template-columns: 1fr; }
 }
 .toml-comment {

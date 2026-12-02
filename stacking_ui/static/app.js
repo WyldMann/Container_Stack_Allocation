@@ -61,6 +61,10 @@ const accessScoringOptions = [
 ];
 const stackingNeighborDefaults = {up: true, down: true, left: false, right: false};
 const stackingNeighborPaths = Object.keys(stackingNeighborDefaults).map(direction => "feasibility.stacking_safety_neighbor_" + direction);
+const clusterSearchPaths = {
+  reward: {radius: "heuristic.size_cluster_reward_radius", cutoff: "heuristic.enable_size_cluster_reward_cutoff", inputMode: "decimal"},
+  penalty: {radius: "heuristic.size_cluster_penalty_radius", cutoff: "heuristic.enable_size_cluster_penalty_cutoff", inputMode: "numeric"},
+};
 const placementGroups = [
   {title: "Candidate selection", options: {
     [scanOrderPath]: ["Scan order",
@@ -141,32 +145,38 @@ const placementGroups = [
   formulaText: "Clustering multiplier = same-size reward × different-size penalty",
   sections: [
     {title: "Same-size reward", style: "reward", formula: "bₛ · S / (S + pₛ)",
-      description: "Favors placements near same-size stacks, helping matching containers form compact groups.",
-      evidenceDescription: "S is the distance-weighted total of same-size neighboring stacks. This term is at least 1×.",
+      description: "Favors placements on or near same-size stacks.",
+      evidenceDescription: "S is the distance-weighted total of matching stacks. A matching container directly below counts once at distance 0.",
       toggle: "heuristic.enable_size_cluster_reward",
-      paths: ["heuristic.enable_size_cluster_reward", "heuristic.size_cluster_reward_radius", "heuristic.hl_size_cluster_reward_distance",
+      paths: ["heuristic.enable_size_cluster_reward", clusterSearchPaths.reward.cutoff, clusterSearchPaths.reward.radius,
+        "heuristic.hl_size_cluster_reward_distance",
         "heuristic.size_cluster_reward_bias", "heuristic.size_cluster_reward_prior"]},
     {title: "Different-size penalty", style: "penalty", formula: "−bₒ · O / (O + pₒ)",
       description: "Lowers scores near different-size stacks, encouraging separation between container sizes.",
       evidenceDescription: "O is the distance-weighted total of different-size neighboring stacks. This term is at most 1×.",
       toggle: "heuristic.enable_size_cluster_penalty",
-      paths: ["heuristic.enable_size_cluster_penalty", "heuristic.size_cluster_penalty_radius", "heuristic.hl_size_cluster_penalty_distance",
+      paths: ["heuristic.enable_size_cluster_penalty", clusterSearchPaths.penalty.cutoff, clusterSearchPaths.penalty.radius,
+        "heuristic.hl_size_cluster_penalty_distance",
         "heuristic.size_cluster_penalty_bias", "heuristic.size_cluster_penalty_prior"]}
   ], options: {
     "heuristic.enable_size_cluster_reward": ["Enable same-size reward",
-      "Reward matching neighbors. Off gives a neutral reward of 1× and keeps these settings for later."],
+      "Reward matching stacks below or nearby. Off gives a neutral reward of 1× and keeps these settings for later."],
     "heuristic.enable_size_cluster_penalty": ["Enable different-size penalty",
       "Penalize different-size neighbors. Off gives a neutral penalty of 1× and keeps these settings for later."],
-    "heuristic.size_cluster_reward_radius": ["Reward search radius",
-      "Reward matching stacks within this many yard grid units. Accepts decimals. Zero disables only the reward."],
+    [clusterSearchPaths.reward.radius]: ["Radius",
+      "Search distance in yard grid units when the cutoff is on. Accepts decimals. Zero rewards only matching support."],
+    [clusterSearchPaths.reward.cutoff]: ["Cutoff radius",
+      "Turn off to apply distance decay throughout the block."],
     "heuristic.hl_size_cluster_reward_distance": ["Reward distance for half influence",
       "A matching stack's evidence halves at this distance, measured in yard grid units."],
     "heuristic.size_cluster_reward_bias": ["Reward strength (bₛ)",
       "The reward approaches 2 raised to this value. Zero disables only the same-size reward."],
     "heuristic.size_cluster_reward_prior": ["Reward smoothing (pₛ)",
       "Positive denominator offset for same-size evidence. Higher values make the reward build more slowly."],
-    "heuristic.size_cluster_penalty_radius": ["Penalty search radius",
-      "Penalize different-size stacks within this many yard grid units. Zero disables only the penalty."],
+    [clusterSearchPaths.penalty.radius]: ["Radius",
+      "Search distance in yard grid units when the cutoff is on. Zero gives a neutral penalty of 1×."],
+    [clusterSearchPaths.penalty.cutoff]: ["Cutoff radius",
+      "Turn off to apply distance decay throughout the block."],
     "heuristic.hl_size_cluster_penalty_distance": ["Penalty distance for half influence",
       "A different-size stack's evidence halves at this distance, measured in yard grid units."],
     "heuristic.size_cluster_penalty_bias": ["Penalty strength (bₒ)",
@@ -333,11 +343,19 @@ function showPlacementGroups(editor, rows, graphs) {
       const terms = el("div", undefined, "cluster-terms");
       for (const section of sections) {
         const term = el("section", undefined, "cluster-term " + section.style);
+        const heading = el("h4", section.title);
+        heading.id = "cluster-" + section.style + "-heading";
+        term.setAttribute("aria-labelledby", heading.id);
         const formula = el("p", (section.style === "reward" ? "Reward" : "Penalty") + " = 2", "cluster-formula");
         formula.append(el("sup", section.formula));
         const controls = el("div", undefined, "placement-options");
         controls.append(...section.paths.flatMap(path => rows.get(path) ?? []));
-        term.append(el("h4", section.title), el("p", section.description, "placement-help"),
+        const {cutoff, radius} = clusterSearchPaths[section.style];
+        const search = el("div", undefined, "cluster-search-settings");
+        const cutoffOption = rows.get(cutoff)[0];
+        cutoffOption.before(search);
+        search.append(cutoffOption, rows.get(radius)[0]);
+        term.append(heading, el("p", section.description, "placement-help"),
           formula, el("p", section.evidenceDescription, "placement-help"), controls);
         terms.append(term);
       }
@@ -504,7 +522,7 @@ function addCandidateSelection(rows, fields, source, {start, prefix, suffix, qua
     fields.push({...source, input});
   } else {
     const key = qualified ? scanOrderPath : "scan_order";
-    fields.push({start, end: start, input,
+    fields.push({start, end: start, input, joinInline: suffix === "",
       format: value => value === scanDefault ? "" : prefix + key + " = " + value + suffix});
   }
 }
@@ -515,15 +533,18 @@ function stackingStartLabel(preference) {
 }
 
 function updatePlacementDependencies(rows) {
-  const isOff = path => rows.get(path)?.[0].querySelector('input[type="checkbox"]')?.checked === false;
+  const inline = tomlDocuments.config.inlinePlacement;
+  const isOff = (path, fallback) => (placementGraphValue(rows, inline, path) ?? fallback) === "false";
   for (const {toggle, options, sections} of placementGroups) {
     const dependencies = toggle ? [{toggle, paths: Object.keys(options)}] : sections ?? [];
-    for (const {toggle, paths} of dependencies) {
+    for (const {toggle, paths, style} of dependencies) {
       if (!toggle) continue;
-      const inactive = isOff(toggle);
+      const inactive = isOff(toggle, sections ? inline.get("heuristic.enable_size_cluster") : undefined);
+      const search = clusterSearchPaths[style];
       for (const path of paths) {
         if (path === toggle) continue;
-        for (const option of rows.get(path) ?? []) setPlacementInactive(option, inactive);
+        const disabled = inactive || (path === search?.radius && isOff(search.cutoff));
+        for (const option of rows.get(path) ?? []) setPlacementInactive(option, disabled);
       }
     }
   }
@@ -899,6 +920,44 @@ function addReachStackerSideAccess(rows, fields, source, {start, prefix, suffix,
   fields.push({start, end: start, input, format: value => value === "true" ? prefix + key + " = true" + suffix : ""});
 }
 
+function addClusterSearchSettings(rows, fields, sources, inline, {start, prefix, suffix, qualified}) {
+  const defaultRadius = inline.get("heuristic.size_cluster_radius") ?? "3";
+  const settings = Object.values(clusterSearchPaths).flatMap(({radius, cutoff, inputMode}) => [
+    {path: radius, defaultValue: defaultRadius, inputMode},
+    {path: cutoff, defaultValue: "true", boolean: true},
+  ]);
+  for (const {path, defaultValue, boolean, inputMode} of settings) {
+    if (rows.has(path)) continue;
+    const source = sources.get(path);
+    const value = source?.value ?? defaultValue;
+    let input;
+    if (boolean) {
+      input = addPlacementSwitch(rows, path, value === "true");
+      if (!["true", "false"].includes(value)) input.setAttribute("aria-invalid", "true");
+      input.addEventListener("input", () => updatePlacementDependencies(rows));
+    } else {
+      input = el("input");
+      input.type = "text";
+      input.inputMode = inputMode;
+      input.value = value;
+      input.addEventListener("input", () => {
+        updateTomlSave("config");
+        changed();
+      });
+      const row = el("label", undefined, "toml-setting");
+      row.append(el("span"), input);
+      addPlacementOption(rows, path, row, input);
+    }
+    if (source) {
+      fields.push({...source, input, format: current => input.hasAttribute("aria-invalid") ? value : current});
+    } else {
+      const key = qualified ? path : path.split(".")[1];
+      fields.push({start, end: start, input, joinInline: suffix === "",
+        format: current => current === defaultValue ? "" : prefix + key + " = " + current + suffix});
+    }
+  }
+}
+
 function addMissingStackingNeighbors(rows, fields, source, offset) {
   const separator = offset && source[offset - 1] !== "\n" ? "\n" : "";
   for (const [direction, enabled] of Object.entries(stackingNeighborDefaults)) {
@@ -931,7 +990,7 @@ function showToml(kind, text, loadedFrom) {
   }
   editor.replaceChildren();
   tomlDocuments[kind] = {
-    source, fields, csvPaths, ruleControls, placementRows,
+    source, fields, csvPaths, ruleControls, placementRows, inlinePlacement,
     usesProject: loadedFrom == null, projectText: projectTomls[tomlEditors[kind]]
   };
 
@@ -941,6 +1000,7 @@ function showToml(kind, text, loadedFrom) {
   let heuristicStart = 0;
   let scanOrderSource;
   const inlineInsertions = new Map();
+  const clusterSearchSources = new Map();
   let sideAccessSource;
   let inlineFeasibility = false;
   let inlineHeuristic = false;
@@ -1108,6 +1168,9 @@ function showToml(kind, text, loadedFrom) {
         readInlinePlacementOptions(inlinePlacement, root, literal, start, (path, range) => {
           if (path === scanOrderPath) scanOrderSource = range;
           if (path === reachStackerSideAccessPath) sideAccessSource = range;
+          if (Object.values(clusterSearchPaths).some(({radius, cutoff}) => path === radius || path === cutoff)) {
+            clusterSearchSources.set(path, range);
+          }
         });
       }
     } else if (visible && kind !== "config") {
@@ -1138,10 +1201,12 @@ function showToml(kind, text, loadedFrom) {
       addMissingStackingNeighbors(placementRows, fields, source, feasibilityStart);
     }
     const separator = heuristicStart && source[heuristicStart - 1] !== "\n" ? "\n" : "";
-    addCandidateSelection(placementRows, fields, scanOrderSource, inlineInsertions.get("heuristic") ?? {
+    const heuristicInsertion = inlineInsertions.get("heuristic") ?? {
       start: heuristicStart, prefix: separator, suffix: "\n", qualified: !heuristicStart
-    });
+    };
+    addCandidateSelection(placementRows, fields, scanOrderSource, heuristicInsertion);
     if (!inlineHeuristic) addMissingHeuristicScores(placementRows, fields, source, heuristicStart, legacyFallbackScore, inlinePlacement);
+    addClusterSearchSettings(placementRows, fields, clusterSearchSources, inlinePlacement, heuristicInsertion);
     fields.sort((a, b) => a.start - b.start || a.end - b.end);
     updateRuleControls(ruleControls, placementRows);
     updatePlacementDependencies(placementRows);
@@ -1184,9 +1249,16 @@ async function refreshProjectTomls(replace = false) {
 function editedToml({source, fields}, preserveHidden = false) {
   let cursor = 0;
   let result = "";
-  for (const {start, end, input, format} of fields) {
+  let inlineOffset;
+  for (const {start, end, input, format, joinInline} of fields) {
     if (!input && preserveHidden) continue;
-    result += source.slice(cursor, start) + (input ? tomlFieldValue(input, format) : "");
+    const value = input ? tomlFieldValue(input, format) : "";
+    result += source.slice(cursor, start);
+    if (joinInline && value) {
+      if (inlineOffset === start) result += ", ";
+      inlineOffset = start;
+    }
+    result += value;
     cursor = end;
   }
   return result + source.slice(cursor);
