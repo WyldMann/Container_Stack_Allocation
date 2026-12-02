@@ -70,7 +70,7 @@ no_delta_container_mass_value = 0.1
 # Same-size reward = 2 ** (bias * S / (S + prior)).
 # S is the distance-weighted total of occupied same-size stacks.
 # A same-size container directly underneath contributes once at distance 0.
-enable_size_cluster_reward = false
+enable_size_cluster_reward = true
 # Apply the radius cutoff. Off applies distance decay throughout the block.
 enable_size_cluster_reward_cutoff = true
 # Search radius in closest-footprint grid units when the cutoff is on.
@@ -85,9 +85,9 @@ size_cluster_reward_bias = 10
 
 # Different-size penalty = 2 ** (-bias * O / (O + prior)).
 # O is the distance-weighted total of occupied different-size stacks.
-enable_size_cluster_penalty = false
+enable_size_cluster_penalty = true
 # Apply the radius cutoff. Off applies distance decay throughout the block.
-enable_size_cluster_penalty_cutoff = true
+enable_size_cluster_penalty_cutoff = false
 # Search radius in closest-footprint grid units when the cutoff is on.
 # Zero gives a neutral penalty when the cutoff is on.
 size_cluster_penalty_radius = 5

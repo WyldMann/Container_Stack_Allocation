@@ -150,7 +150,7 @@ build more slowly. Each bias must be non-negative; zero disables that term.
 The reward radius accepts non-negative decimals. With the reward cutoff on,
 a radius of zero counts only a matching container directly underneath. The
 penalty radius uses whole numbers. With the penalty cutoff on, zero gives a
-neutral penalty. Both cutoffs default to on. Turn off
+neutral penalty. A TOML that omits a cutoff switch uses that cutoff. Turn off
 `enable_size_cluster_reward_cutoff` or `enable_size_cluster_penalty_cutoff`
 to apply that term's distance decay throughout the block.
 Each distance half-influence value must be positive.
@@ -166,7 +166,8 @@ both cutoffs it turns black.
 `enable_size_cluster_reward` and `enable_size_cluster_penalty` independently
 switch each term on or off. Off contributes a neutral multiplier of 1,
 disables only that panel's numeric controls, and retains its configured values.
-Both switches start off in the project configuration.
+The project configuration enables both scoring terms and the reward cutoff.
+The penalty uses distance decay throughout the block.
 
 Older TOMLs can still use `size_cluster_bias`, `size_cluster_prior`,
 `size_cluster_radius`, and `hl_size_cluster_distance` as fallbacks for
