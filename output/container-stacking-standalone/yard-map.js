@@ -563,9 +563,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   addDummy.type = "button";
   const dummySize = el("select");
   dummySize.setAttribute("aria-label", "Dummy container size");
-  for (const [value, label] of [["auto", "20ft/Auto"], ["40", "40 ft"]]) {
-    const option = el("option", label);
-    option.value = value;
+  for (const size of ["20", "40"]) {
+    const option = el("option", size + " ft");
+    option.value = size;
     dummySize.append(option);
   }
   const dummyAdd = el("div", undefined, "actions yard-dummy-add");
@@ -612,7 +612,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   addDummy.addEventListener("click", () => {
     if (blockSettingsPending || busy || addDummy.disabled) return;
     return editSelectedStack(addDummy, () => mapOptions.onAddDummy({
-      ...selectedLocation(), size: dummySize.value === "40" ? "40" : null
+      ...selectedLocation(), size: dummySize.value
     }), "Dummy added");
   });
   dummySize.addEventListener("change", () => {
@@ -645,18 +645,18 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     let reason = "";
     if (stack.removed) reason = "This stack is removed.";
     else if (height >= stack.capacity) reason = "There is no tier available above this stack.";
-    else if (dummySize.value === "40" || top?.size === "40") {
+    else if (dummySize.value === "40") {
       const partnerSlot = stack.slot % 2 ? stack.slot + 1 : stack.slot - 1;
       const partner = partnerSlot <= block.slots ? block.stacks[(stack.row - 1) * block.slots + partnerSlot - 1] : null;
       if (!partner || partner.removed) reason = "Select a complete, active slot pair.";
       else if ((partner.tiers.at(-1)?.tier ?? 0) !== height) reason = "Both slots need the same stack height.";
       else if (height >= partner.capacity) reason = "The paired slot has no tier available above it.";
-    }
+    } else if (top?.size === "40") reason = "A 20 ft dummy cannot be added above a 40 ft container.";
     addDummy.disabled = Boolean(reason);
     addDummy.dataset.accessLocked = String(addDummy.disabled);
     addDummy.title = reason;
-    dummyAvailability.textContent = dummySize.value === "40" ? reason : "";
-    dummyAvailability.hidden = !dummyAvailability.textContent;
+    dummyAvailability.textContent = reason;
+    dummyAvailability.hidden = !reason;
   }
 
   function appendStackActions(panel, block, stack) {
