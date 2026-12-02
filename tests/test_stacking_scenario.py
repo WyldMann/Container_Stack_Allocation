@@ -981,7 +981,7 @@ class ScenarioTests(unittest.TestCase):
         request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
         original_csv = session.request({"op": "yard_csv"})
         old_suggestion = session.request({"op": "suggest", **request})
-        location = {**request, "op": "add_stack_dummy", "block": "A", "row": 1, "slot": 1}
+        location = {**request, "op": "add_stack_dummy", "block": "A", "row": 1, "slot": 1, "size": "20"}
 
         added = session.request(location)
         placement = added["placement"]
@@ -1001,7 +1001,8 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(SimulationError, "inside the yard grid"):
             session.request(location | {"row": 0})
         empty_placement = session.request(location | {"slot": 2})["placement"]
-        self.assertEqual(empty_placement["stacks"][0]["tiers"], [{"tier": 1, "dummy": True}])
+        empty_stack, = empty_placement["stacks"]
+        self.assertEqual(empty_stack["tiers"], [{"tier": 1, "dummy": True}])
         self.assertEqual(session.request({"op": "yard_csv"}), original_csv)
 
         fresh = session.request({"op": "preview", "draft": self.payload})["preview"]["branches"][0]
@@ -1019,8 +1020,11 @@ class ScenarioTests(unittest.TestCase):
         request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
         location = {**request, "op": "add_stack_dummy", "block": "A", "row": 2, "slot": 1}
 
+        for size in (None, "20"):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, "20 ft dummy.*40 ft container"):
+                session.request(location | {"size": size})
         for tier in (3, 4):
-            added = session.request(location)
+            added = session.request(location | {"size": "40"})
             placement = added["placement"]
             self.assertEqual((placement["slot"], placement["tier"]), (2, tier))
             left, right = placement["stacks"]
@@ -1066,6 +1070,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual([stack["tiers"] for stack in placed["stacks"]], [[tier], [tier]])
         self.assertIs(block.getStack(1, 0).getContainer(0), block.getStack(1, 1).getContainer(0))
         self.assertEqual([block.getStack(1, slot).getMode() for slot in (0, 1)], ["40", "40"])
+        with self.assertRaisesRegex(ValueError, "20 ft dummy.*40 ft container"):
+            session.request(add | {"row": 2, "slot": 1, "size": "20"})
 
         placed = session.request(add | {"row": 1, "slot": 3})["placement"]
         self.assertEqual((placed["tier"], placed["slot"]), (2, 4))

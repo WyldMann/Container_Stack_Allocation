@@ -248,9 +248,10 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    containers** can temporarily fill gaps the simulator can repair safely.
    Select a stack on the yard map and click **Add dummy container** to add one
    temporary tier above its highest occupied tier. An empty stack starts at tier 1.
-   **20ft/Auto** follows the existing footprint. Choose **40 ft** to add a
-   dummy across a complete slot pair with level stack tops and room for another
-   tier. Either slot can be selected. Stack details label these tiers **Dummy
+   Choose **20 ft** to add a single-slot dummy. This size is unavailable above a
+   40 ft container or dummy. Choose **40 ft** to add a dummy across a complete
+   slot pair with level stack tops and room for another tier. Either slot can
+   be selected. Stack details label these tiers **Dummy
    container**. They count as occupied and are excluded from the yard CSV.
    **Remove top container** removes the highest occupied tier after confirmation.
    If that container spans two slots, it must be on top in both slots. Removing

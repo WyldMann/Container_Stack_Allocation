@@ -311,8 +311,8 @@ class SimulationSession:
                     "container_id": container_id, "parameter_compliance": block.parameterCompliance()}
         else:
             size = request.get("size")
-            if size not in (None, "40"):
-                raise SimulationError("Choose 20ft/Auto or 40 ft for a dummy container.")
+            if size not in (None, "20", "40"):
+                raise SimulationError("Choose 20 ft or 40 ft for a dummy container.")
             tier, footprint = yard.addDummyOnTop(block, row - 1, slot - 1, pair=size == "40")
             edit = {"tier": tier + 1, "dummy": True}
         simulation.invalidate_suggestion(code)

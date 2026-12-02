@@ -429,7 +429,7 @@ class Yard:
             self._fillStackGaps(self.getBlockByID(block_id), stack)
 
     def addDummyOnTop(self, block: Block, row: int, slot: int, *, pair: bool = False) -> tuple[int, list[Stack]]:
-        """Place a temporary occupied tier over the selected stack's top footprint."""
+        """Place a 20 ft dummy on the selected stack or a 40 ft dummy across its pair."""
         slots = block.getSlots()[row]
         stack = slots[slot]
         tier = stack.occupiedHeight()
@@ -439,14 +439,14 @@ class Yard:
             if partner is None:
                 raise ValueError("Select a complete slot pair for a 40 ft dummy container.")
             footprint = [stack, partner] if stack.getEven() else [partner, stack]
-        elif tier:
-            footprint = self._topFootprint(slots, slot, tier - 1)
         if any(member.getMode() == "X" for member in footprint):
             raise ValueError("A dummy container cannot be added to a removed stack.")
         if pair and any(member.occupiedHeight() != tier for member in footprint):
             raise ValueError("Both slots must have the same stack height for a 40 ft dummy container.")
         if any(tier >= member.getMaxTier() for member in footprint):
             raise ValueError("There is no tier available above the selected stack.")
+        if not pair and tier and self._spansPair(stack.getContainerOrRaise(tier - 1)):
+            raise ValueError("A 20 ft dummy cannot be added above a 40 ft container.")
 
         self._putDummyTier(block, row, footprint[-1].getCoords()[2], tier, footprint)
         for member in footprint:
@@ -488,13 +488,16 @@ class Yard:
     def _topFootprint(self, slots: list[Stack], slot: int, tier: int) -> list[Stack]:
         stack = slots[slot]
         top = stack.getContainerOrRaise(tier)
-        spans_pair = top.spans_pair if isinstance(top, DummyContainer) else top.getContSize() == "40"
-        if spans_pair:
+        if self._spansPair(top):
             partner = self._pairedStack(slots, slot)
             if partner is None or partner.occupiedHeight() != tier + 1 or partner.getContainer(tier) is not top:
                 raise ValueError("Both slots must share the same top container to edit a 40 ft stack.")
             return [stack, partner] if stack.getEven() else [partner, stack]
         return [stack]
+
+    @staticmethod
+    def _spansPair(container: Container) -> bool:
+        return container.spans_pair if isinstance(container, DummyContainer) else container.getContSize() == "40"
 
     @staticmethod
     def _stackMode(contents: list[Container | None]) -> str:
