@@ -70,18 +70,19 @@ const placementGroups = [
     [scanOrderPath]: ["Scan order",
       "Break placement ties by visiting all slots in each row, or all rows at each slot."]
   }},
-  {title: "Stack capacity", graph: "capacity", options: {
+  {title: "Stack capacity", graph: "capacity", advanced: true, options: {
     "feasibility.stack_capacity_mode": ["Placements above the stack height limit",
       "Off allows placements above the limit without a capacity penalty. Reduce score allows them with a penalty per extra tier. Reject prevents placements above the limit."],
     "heuristic.overcapacity_tier_multiplier": [capacityScoringOption.label, capacityScoringOption.description]
   }},
   {title: "Stacking safety", graph: "pyramid", neighborSwitches: true,
+    basicOptions: ["feasibility.stacking_safety_mode", "feasibility.stacking_safety_maxima"],
     description: "The tier gap is the number of tiers the stack would stand above its tallest considered neighbor after placement. If there’s no neighbor support, measure from ground level.",
     options: {
     "feasibility.stacking_safety_mode": ["Reject placements above the tier gap limit",
       "Reject a placement if its tier gap exceeds the configured limit. A gap equal to the limit is allowed."],
     "feasibility.stacking_safety_maxima": ["Maximum tier difference",
-      "The curve reaches its endpoint here. With the bound enabled, larger differences are rejected; otherwise the endpoint score continues. Minimum 1."],
+      "Set the tier gap limit, measured above the tallest considered neighbor or from ground level when there is no support. Minimum 1."],
     "pyramid.reduce_score": ["Reduce score as the tier gap grows",
       "Keep the full score through the penalty start. As the gap grows, reduce the score until it reaches the configured multiplier at the tier gap limit."],
     "feasibility.stacking_safety_penalty_start": ["Start reducing score",
@@ -97,12 +98,13 @@ const placementGroups = [
     "When the block’s RTG serves the placement, the ground-access checks are skipped. " +
     "Off skips the rule. Reduce score lowers the placement score when the rule is not met. Reject prevents placements that fail the rule.",
   diagram: equipmentReachDiagram,
-  rowGraphs: ["destination", "occupied", "future"],
   optionRows: [
-    ["feasibility.destination_access_mode", "heuristic.unreachable_destination_multiplier"],
-    ["feasibility.preserve_occupied_access_mode", "heuristic.occupied_access_loss_weight",
-      "feasibility.ignore_stacks_without_legal_next_tier"],
-    ["feasibility.preserve_future_access_mode", "heuristic.future_access_loss_weight"]
+    {graph: "destination", advanced: true,
+      paths: ["feasibility.destination_access_mode", "heuristic.unreachable_destination_multiplier"]},
+    {graph: "occupied", paths: ["feasibility.preserve_occupied_access_mode", "heuristic.occupied_access_loss_weight",
+      "feasibility.ignore_stacks_without_legal_next_tier"]},
+    {graph: "future", advanced: true,
+      paths: ["feasibility.preserve_future_access_mode", "heuristic.future_access_loss_weight"]}
   ],
   options: {
     [reachStackerSideAccessPath]: ["Allow reach stackers to access 20 ft containers from the side",
@@ -130,7 +132,7 @@ const placementGroups = [
     "heuristic.heavier_container_fallback_score": ["Heavier incoming container score",
       "Use this score when the incoming container is heavier than the one beneath it."]
   }},
-  {title: "Equipment distance", graph: "equipment", sideBySide: true, toggle: "heuristic.enable_equipment_distance", options: {
+  {title: "Equipment distance", graph: "equipment", advanced: true, sideBySide: true, toggle: "heuristic.enable_equipment_distance", options: {
     "heuristic.enable_equipment_distance": ["Score equipment distance",
       "Use the distance from the serving equipment to rank placements."],
     "heuristic.w_equipment_distance": ["Maximum distance score",
@@ -313,30 +315,50 @@ function addPlacementOption(rows, path, row, control) {
   return option;
 }
 
+function updateAdvancedSettings() {
+  const visible = $("advanced-settings").checked;
+  for (const item of $("config-toml").querySelectorAll(".placement-advanced")) item.hidden = !visible;
+}
+
 function showPlacementGroups(editor, rows, graphs) {
   const groups = el("div", undefined, "placement-groups");
   const weightAndDistance = el("div", undefined, "placement-weight-distance");
-  for (const {title, description, formulaText, options, optionRows, sideBySide, graph, rowGraphs,
-    sections, neighborSwitches, diagram} of placementGroups) {
+  for (const {title, description, formulaText, options, optionRows, sideBySide, toggle, graph,
+    sections, neighborSwitches, diagram, advanced, basicOptions} of placementGroups) {
     const sectionPaths = new Set(sections?.flatMap(section => section.paths));
     if (neighborSwitches) for (const path of stackingNeighborPaths) sectionPaths.add(path);
-    const entries = Object.keys(options).filter(path => !sectionPaths.has(path)).flatMap(path => rows.get(path) ?? []);
     const group = el("fieldset", undefined, "placement-group");
+    if (advanced) group.classList.add("placement-advanced");
     group.append(el("legend", title));
-    if (description) group.append(el("p", description, "placement-help"));
+    if (description) {
+      const help = el("p", description, "placement-help");
+      if (basicOptions) help.classList.add("placement-advanced");
+      group.append(help);
+    }
     if (formulaText) group.append(el("p", formulaText, "cluster-formula"));
     if (diagram) group.append(diagram(rows));
     if (optionRows) {
-      for (const [index, paths] of optionRows.entries()) {
-        const related = paths.flatMap(path => rows.get(path) ?? []);
+      for (const {paths, graph: rowGraph, advanced} of optionRows) {
         const list = el("div", undefined, "placement-options placement-related-options");
-        list.append(...related, graphs[rowGraphs[index]].element);
+        if (advanced) list.classList.add("placement-advanced");
+        list.append(...paths.flatMap(path => rows.get(path) ?? []), graphs[rowGraph].element);
         group.append(list);
       }
     } else {
       const list = el("div", undefined, "placement-options");
-      list.append(...entries);
-      if (neighborSwitches) list.append(pyramidNeighborSwitches(rows));
+      for (const path of Object.keys(options)) {
+        if (sectionPaths.has(path)) continue;
+        for (const option of rows.get(path) ?? []) {
+          if (basicOptions && !basicOptions.includes(path)) option.classList.add("placement-advanced");
+          if (sideBySide && path === toggle) option.classList.add("placement-option-wide");
+          list.append(option);
+        }
+      }
+      if (neighborSwitches) {
+        const neighbors = pyramidNeighborSwitches(rows);
+        if (basicOptions) neighbors.classList.add("placement-advanced");
+        list.append(neighbors);
+      }
       group.append(list);
     }
     if (sections) {
@@ -361,7 +383,11 @@ function showPlacementGroups(editor, rows, graphs) {
       }
       group.append(terms);
     }
-    if (graph) group.append(graphs[graph].element);
+    if (graph) {
+      const chart = graphs[graph].element;
+      if (basicOptions) chart.classList.add("placement-advanced");
+      group.append(chart);
+    }
     if (sideBySide) {
       if (!weightAndDistance.parentNode) groups.append(weightAndDistance);
       weightAndDistance.append(group);
@@ -370,6 +396,7 @@ function showPlacementGroups(editor, rows, graphs) {
     }
   }
   editor.replaceChildren(groups);
+  updateAdvancedSettings();
 }
 
 function equipmentReachDiagram(rows) {
@@ -1985,6 +2012,7 @@ async function showPreview(result, simulation) {
   previewStatus("Preview generated.");
 }
 
+$("advanced-settings").addEventListener("change", updateAdvancedSettings);
 for (const source of ["folder", "upload"]) {
   $("source-" + source).addEventListener("change", () => {
     showDatasets();

@@ -80,6 +80,13 @@
         <button id="default-config" type="button" class="secondary" disabled hidden>Save settings</button>
         <button id="save-config" type="button" class="secondary toml-save" disabled hidden>Save config.toml</button>
         <button id="choose-config" type="button" class="secondary">Load from TOML</button>
+        <label class="advanced-settings-toggle">
+          Advanced Settings
+          <span class="toml-switch">
+            <input id="advanced-settings" type="checkbox" role="switch" autocomplete="off" aria-controls="config-toml">
+            <span class="toml-switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
       </div>
       <input type="file" id="load-config" accept=".toml" hidden>
       <div id="config-toml"></div>

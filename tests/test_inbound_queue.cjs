@@ -92,9 +92,77 @@ const button = (page, name) => page.getByRole("button", {name, exact: true});
 const cardIds = page => page.locator(".inbound-card strong");
 const feedback = (page, text) => page.getByText(text, {exact: true});
 
+test("Advanced Settings defaults off and toggles visibility without changing placement settings", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  const advanced = page.getByRole("switch", {name: "Advanced Settings", exact: true});
+  const group = name => page.getByRole("group", {name, exact: true});
+  const safety = group("Stacking safety");
+  const access = group("Equipment access");
+  const weight = group("Container weight difference");
+  const capacity = group("Stack capacity");
+  const distance = group("Equipment distance");
+  const futureAccess = access.getByRole("radiogroup", {name: "Loss of access to future receiving locations"});
+  const futureWeight = access.getByRole("textbox", {name: "Future access loss weight"});
+  const advancedItems = [
+    capacity, distance, safety.getByText("Pyramid stacking score", {exact: true}),
+    safety.getByText("Considered neighbors", {exact: true}),
+    safety.getByRole("switch", {name: "Reduce score as the tier gap grows"}),
+    safety.getByRole("spinbutton", {name: "Start reducing score"}),
+    safety.getByRole("spinbutton", {name: "Score at maximum difference"}),
+    access.getByRole("radiogroup", {name: "Unreachable destinations"}),
+    access.getByRole("textbox", {name: "Unreachable destination multiplier"}),
+    access.getByText("Destination access score", {exact: true}),
+    futureAccess, futureWeight,
+    access.getByText("Future receiving access score", {exact: true})
+  ];
+  const basicItems = [
+    safety.getByRole("switch", {name: "Reject placements above the tier gap limit"}),
+    safety.getByRole("spinbutton", {name: "Maximum tier difference"}),
+    access.getByRole("radiogroup", {name: "Loss of access to occupied stacks"}),
+    weight.getByRole("switch", {name: "Score container weight difference"}),
+    weight.getByText("Score model", {exact: true})
+  ];
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const weightColumns = () => weight.locator(".placement-options").evaluate(
+    options => getComputedStyle(options).gridTemplateColumns.split(" ").length
+  );
+  const initial = await config();
+  assert.equal(await advanced.isChecked(), false);
+  for (const item of advancedItems) assert.equal(await item.isVisible(), false);
+  for (const item of basicItems) assert.equal(await item.isVisible(), true);
+  const fullWidth = (await weight.boundingBox()).width;
+  assert.equal(await weightColumns(), 2);
+
+  await advanced.check();
+  for (const item of advancedItems) assert.equal(await item.isVisible(), true);
+  assert.equal(await config(), initial);
+  assert.equal(await page.locator("#preview-status").textContent(), "Preview generated.");
+  assert.ok((await weight.boundingBox()).width < fullWidth);
+  assert.equal(await weightColumns(), 1);
+
+  await futureAccess.getByText("Reduce score", {exact: true}).click();
+  await futureWeight.fill("0.35");
+  const edited = await config();
+  assert.match(edited, /future_access_loss_weight = 0\.35/);
+  await advanced.uncheck();
+  assert.equal(await futureAccess.isVisible(), false);
+  assert.equal(await futureWeight.isVisible(), false);
+  assert.equal(await config(), edited);
+  assert.equal((await weight.boundingBox()).width, fullWidth);
+  await page.setViewportSize({width: 390, height: 840});
+  assert.equal(await weightColumns(), 1);
+  await advanced.check();
+  assert.equal(await futureAccess.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
+  assert.equal(await futureWeight.inputValue(), "0.35");
+  await page.reload();
+  assert.equal(await advanced.isChecked(), false);
+});
+
 test("scan order switch writes the selected mode into the preview TOML", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
+  await page.getByRole("switch", {name: "Advanced Settings", exact: true}).check();
   const switchGroup = page.getByRole("radiogroup", {name: "Scan order"});
   const rowWise = switchGroup.getByRole("radio", {name: "Row-wise"});
   const slotWise = switchGroup.getByRole("radio", {name: "Slot-wise"});
@@ -334,6 +402,7 @@ test("block settings grey inactive preferences and lock the full settings group 
 test("equipment access controls can edit a TOML with legacy loader keys", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
+  await page.getByRole("switch", {name: "Advanced Settings", exact: true}).check();
   const group = page.getByRole("group", {name: "Equipment access", exact: true});
   await group.getByText(/When the block’s RTG serves the placement/).waitFor();
   for (const name of ["Loss of access to occupied stacks", "Loss of access to future receiving locations"]) {
