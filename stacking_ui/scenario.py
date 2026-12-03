@@ -22,6 +22,7 @@ from repository import CSVLoader, InputError, load_yard_inputs
 from repository.repository import Repository
 from repository.block_settings import block_settings, stacking_start_overrides
 from utils import parse_optional_finite_float, strGeneralize
+from utils.container_condition import normalize_container_condition
 
 from .configuration import configuration, draft_files, dump_toml, portable_input
 from .yard_view import yard_view
@@ -42,7 +43,7 @@ def inbound_queue_row(record, position, input_position, *, weight, status="pendi
     return {"position": position, "input_position": input_position,
             "container_id": record["container_id"],
             "size": record["container_size"], "operation": record["operation_type"],
-            "condition": record["container_condition"], "grade": record["container_grade"],
+            "condition": normalize_container_condition(record["container_condition"]), "grade": record["container_grade"],
             "fill": record["container_fill"], "principal": record["principal"],
             "pol": record["pol"], "pot": record["pot"], "pod": record["pod"],
             "vessel": record["vessel"], "voyage": record["voyage"],

@@ -4,6 +4,7 @@ Warning:
     if implementing any sort of coords removal, remember to remove second coords for 40-ft Container
 """
 from datetime import datetime
+from utils.container_condition import normalize_container_condition
 from utils.parse_datetime import parse_datetime
 from utils.parse_optional_finite_float import parse_optional_finite_float
 
@@ -57,7 +58,7 @@ class Container:
 
         self.container_id = container_id
         self.principal = principal
-        self.container_condition = container_condition
+        self.container_condition = normalize_container_condition(container_condition)
         self.container_fill = container_fill
         self.operation_type = operation_type
         self.pot = pot

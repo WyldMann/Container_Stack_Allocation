@@ -68,6 +68,31 @@ class ParameterEvaluationTests(unittest.TestCase):
         self.assertEqual(parameter.evaluate(container), 0)
         self.assertEqual(parameter.evaluate(make_container(container_condition='DM')), 20)
 
+    def test_damage_flag_aliases_and_parameter_controls(self):
+        for expected, actual, canonical, additive, and_result in (
+            ('AV', '0', '0', 5, 10),
+            ('0', ' No ', '0', 5, 10),
+            ('No', 'av', '0', 5, 10),
+            ('DMG', '1', '1', 5, 10),
+            ('1', 'Yes', '1', 5, 10),
+            ('Yes', ' dm ', '1', 5, 10),
+            ('DM', 'DMG', '1', 5, 10),
+            ('DMG', 'No', '0', 0, 0),
+            ('AV', 'Yes', '1', 0, 0),
+            ('AV', '', '', 5, 10),
+            ('DMG', '', '', 0, 0),
+            ('All', 'Yes', '1', 5, 10),
+            ('', 'Yes', '1', 0, 10),
+        ):
+            with self.subTest(expected=expected, actual=actual):
+                parameter = make_parameter(
+                    container_condition=expected, container_condition_score='5', and_score='10',
+                )
+                container = make_container(container_condition=actual)
+                self.assertEqual(container.getContCondition(), canonical)
+                self.assertEqual(parameter.evaluateAdd(container), additive)
+                self.assertEqual(parameter.evaluate(container), and_result)
+
     def test_blank_grade_is_ignored_even_when_container_grade_is_blank(self):
         for grade in ('', 'PG'):
             with self.subTest(grade=grade):

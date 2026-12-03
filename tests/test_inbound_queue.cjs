@@ -565,7 +565,7 @@ test("optional container details match the focused card and survive placement", 
   const textbox = name => form.getByRole("textbox", {name, exact: true});
   const select = name => form.getByRole("combobox", {name, exact: true});
   const optionalFields = {
-    "Condition": "AV", "Grade": "FG", "Operation": "D", "Principal": "MRT",
+    "Grade": "FG", "Operation": "D", "Principal": "MRT",
     "Port of loading": "THLCH", "Port of transshipment": "SGSIN", "Port of discharge": "IDJKT",
     "Vessel": "MPS", "Voyage": "KN286W", "Vessel operator": "MRT"
   };
@@ -584,6 +584,7 @@ test("optional container details match the focused card and survive placement", 
   const labels = await form.locator(".inbound-add-fields label span").allTextContents();
 
   await select("Full / empty").selectOption("F");
+  assert.equal(await select("Condition").inputValue(), "0");
   await form.getByRole("spinbutton", {name: "Weight", exact: true}).fill("12500.12345");
   for (const [label, value] of Object.entries(optionalFields)) await textbox(label).fill(value.toLowerCase());
   await textbox("Move time").fill("sometime");
@@ -598,6 +599,7 @@ test("optional container details match the focused card and survive placement", 
   const details = await containerDetails(page);
   assert.deepEqual(Object.keys(details).slice(2, -1), labels);
   assert.deepEqual(details, {Status: "pending", Size: "40 ft", "Full / empty": "Full", Weight: "12,500.12345",
+    Condition: "0 / AV",
     ...optionalFields, "Move time": "2026-11-23 14:25", Source: "Manual entry"});
   await button(page, "Place container").click();
   await page.getByText(/Simulation complete.*1 placed/).waitFor();

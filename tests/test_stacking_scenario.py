@@ -738,7 +738,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual({name: row[name] for name in (
             "position", "fill", "weight", "condition", "grade", "operation", "principal", "pol", "pot",
             "pod", "vessel", "voyage", "vessel_operator", "move_time",
-        )}, dict(position=1, fill="F", weight=12345.6789, condition="AV", grade="FG", operation="D",
+        )}, dict(position=1, fill="F", weight=12345.6789, condition="0", grade="FG", operation="D",
                  principal="MRT", pol="THLCH", pot="SGSIN", pod="IDJKT", vessel="MPS", voyage="KN286W",
                  vessel_operator="MRT", move_time=move_time))
         step = session.request({"op": "step", **request, "position": 1})
@@ -748,7 +748,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual({key: exported[key] for key in (
             "FULLMT", "WEIGHT", "DMG_FLAG", "CONT_GRADE", "OPERATION_TYPE", "PRINCIPAL", "POL", "POT",
             "POD", "VESSEL", "VOYAGE", "VESSEL_OPERATOR", "MOVE_TIME",
-        )}, dict(FULLMT="F", WEIGHT="12345.6789", DMG_FLAG="AV", CONT_GRADE="FG", OPERATION_TYPE="D",
+        )}, dict(FULLMT="F", WEIGHT="12345.6789", DMG_FLAG="0", CONT_GRADE="FG", OPERATION_TYPE="D",
                  PRINCIPAL="MRT", POL="THLCH", POT="SGSIN", POD="IDJKT", VESSEL="MPS", VOYAGE="KN286W",
                  VESSEL_OPERATOR="MRT", MOVE_TIME=move_time))
 

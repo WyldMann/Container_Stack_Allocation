@@ -1,3 +1,5 @@
+from utils.container_condition import normalize_container_condition
+
 from .container import Container
 
 """
@@ -63,7 +65,7 @@ class Parameter:
         self.parameter_name = parameter_name
         self.principal = principal
         self.principal_score = int(principal_score) if principal_score != '' else 0
-        self.container_condition = container_condition
+        self.container_condition = normalize_container_condition(container_condition)
         self.container_condition_score = int(container_condition_score) if container_condition_score != '' else 0
         self.container_fill = container_fill
         self.container_fill_score = int(container_fill_score) if container_fill_score != '' else 0
@@ -156,7 +158,7 @@ class Parameter:
             ),
             (
                 self.container_condition_score,
-                ((self.container_condition, container.getContCondition() or "AV"),),
+                ((self.container_condition, container.getContCondition() or "0"),),
             ),
             (
                 self.container_fill_score,
