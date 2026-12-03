@@ -103,8 +103,7 @@ const placementGroups = [
       paths: ["feasibility.destination_access_mode", "heuristic.unreachable_destination_multiplier"]},
     {graph: "occupied", paths: ["feasibility.preserve_occupied_access_mode", "heuristic.occupied_access_loss_weight",
       "feasibility.ignore_stacks_without_legal_next_tier"]},
-    {graph: "future", advanced: true,
-      paths: ["feasibility.preserve_future_access_mode", "heuristic.future_access_loss_weight"]}
+    {graph: "future", paths: ["feasibility.preserve_future_access_mode", "heuristic.future_access_loss_weight"]}
   ],
   options: {
     [reachStackerSideAccessPath]: ["Allow reach stackers to access 20 ft containers from the side",

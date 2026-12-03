@@ -114,14 +114,14 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
     safety.getByRole("spinbutton", {name: "Score at maximum difference"}),
     access.getByRole("radiogroup", {name: "Unreachable destinations"}),
     access.getByRole("textbox", {name: "Unreachable destination multiplier"}),
-    access.getByText("Destination access score", {exact: true}),
-    futureAccess, futureWeight,
-    access.getByText("Future receiving access score", {exact: true})
+    access.getByText("Destination access score", {exact: true})
   ];
   const basicItems = [
     safety.getByRole("switch", {name: "Reject placements above the tier gap limit"}),
     safety.getByRole("spinbutton", {name: "Maximum tier difference"}),
     access.getByRole("radiogroup", {name: "Loss of access to occupied stacks"}),
+    futureAccess, futureWeight,
+    access.getByText("Future receiving access score", {exact: true}),
     weight.getByRole("switch", {name: "Score container weight difference"}),
     weight.getByText("Score model", {exact: true})
   ];
@@ -138,20 +138,22 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
 
   await advanced.check();
   for (const item of advancedItems) assert.equal(await item.isVisible(), true);
+  for (const item of basicItems) assert.equal(await item.isVisible(), true);
   assert.equal(await config(), initial);
   assert.equal(await page.locator("#preview-status").textContent(), "Preview generated.");
   assert.ok((await weight.boundingBox()).width < fullWidth);
   assert.equal(await weightColumns(), 1);
 
-  await futureAccess.getByText("Reduce score", {exact: true}).click();
-  await futureWeight.fill("0.35");
+  await capacity.getByText("Reduce score", {exact: true}).click();
   const edited = await config();
-  assert.match(edited, /future_access_loss_weight = 0\.35/);
+  assert.match(edited, /stack_capacity_mode = "heuristic"/);
   await advanced.uncheck();
-  assert.equal(await futureAccess.isVisible(), false);
-  assert.equal(await futureWeight.isVisible(), false);
+  for (const item of basicItems) assert.equal(await item.isVisible(), true);
   assert.equal(await config(), edited);
   assert.equal((await weight.boundingBox()).width, fullWidth);
+  await futureAccess.getByText("Reduce score", {exact: true}).click();
+  await futureWeight.fill("0.35");
+  assert.match(await config(), /future_access_loss_weight = 0\.35/);
   await page.setViewportSize({width: 390, height: 840});
   assert.equal(await weightColumns(), 1);
   await advanced.check();
