@@ -79,6 +79,20 @@
   background: #edf1ef;
   border-color: var(--border);
 }
+.inbound-edit-dialog {
+  box-sizing: border-box;
+  width: min(620px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+}
+.inbound-edit-dialog::backdrop { background: rgb(19 43 59 / 40%); }
+.inbound-edit-dialog h4 { font-size: 18px; margin: 0 0 12px; }
+.inbound-edit-dialog .actions { margin-top: 16px; }
+.inbound-edit-dialog p:empty { display: none; }
 .inbound-track {
   --queue-gap: 14px;
   display: flex;

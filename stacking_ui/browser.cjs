@@ -76,6 +76,7 @@ async function openSetup(python, pageUrl) {
     await page.exposeBinding("stepStackingSimulation", ({frame}, step) => request(frame, {...step, op: "step"}));
     await page.exposeBinding("reorderStackingQueue", ({frame}, edit) => request(frame, {...edit, op: "reorder_queue"}));
     await page.exposeBinding("addStackingQueueRow", ({frame}, edit) => request(frame, {...edit, op: "add_queue_row"}));
+    await page.exposeBinding("editStackingQueueRow", ({frame}, edit) => request(frame, {...edit, op: "edit_queue_row"}));
     await page.exposeBinding("deleteStackingQueueRow", ({frame}, edit) => request(frame, {...edit, op: "delete_queue_row"}));
     await page.exposeBinding("repairStackingTierGaps", ({frame}, repair) => request(frame, {...repair, op: "repair_tier_gaps"}));
     await page.exposeBinding("addStackingDummy", ({frame}, placement) => request(frame, {...placement, op: "add_stack_dummy"}));

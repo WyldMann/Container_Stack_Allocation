@@ -16,7 +16,7 @@ const localPython = process.platform === "win32" ? ".venv/Scripts/python.exe" : 
 const python = process.env.STACKING_TEST_PYTHON ??
   (existsSync(path.join(root, localPython)) ? path.join(root, localPython) : "python");
 
-function scenarioDraft(count, {firstId = "", firstSize = "20", equipmentChoices = ""}) {
+function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = "", equipmentChoices = ""}) {
   return JSON.parse(execFileSync(python, ["-B", "-c", [
     "import json, sys",
     "from tests.test_stacking_scenario import ScenarioTests",
@@ -26,6 +26,7 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", equipmentChoices 
     "    for i in range(1, int(sys.argv[1]) + 1)]",
     "if sys.argv[2]: scenario.rows['inbound_containers'][0]['container_id'] = sys.argv[2]",
     "if scenario.rows['inbound_containers']: scenario.rows['inbound_containers'][0]['container_size'] = sys.argv[4]",
+    "if sys.argv[5]: scenario.rows['inbound_containers'][0]['container_condition'] = sys.argv[5]",
     "if sys.argv[3]:",
     "    scenario.rows['yard_blocks'].append(scenario.rows['yard_blocks'][0] |",
     "        dict(block_id='11', block_code='B', pos_x='10'))",
@@ -42,7 +43,7 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", equipmentChoices 
     "            left='true', right='false')]",
     "scenario.write_files()",
     "print(json.dumps(scenario.payload | {'version': 1, 'file_source': 'upload'}))"
-  ].join("\n"), String(count), firstId, equipmentChoices, firstSize], {cwd: root, encoding: "utf8"}));
+  ].join("\n"), String(count), firstId, equipmentChoices, firstSize, firstCondition], {cwd: root, encoding: "utf8"}));
 }
 
 async function openPreview(t, count, viewport = {width: 1200, height: 900}, fixture = {}) {
@@ -65,6 +66,7 @@ async function openPreview(t, count, viewport = {width: 1200, height: 900}, fixt
     ["getStackingManualEquipment", "manual_equipment"],
     ["stepStackingSimulation", "step"],
     ["addStackingQueueRow", "add_queue_row"],
+    ["editStackingQueueRow", "edit_queue_row"],
     ["reorderStackingQueue", "reorder_queue"],
     ["deleteStackingQueueRow", "delete_queue_row"],
     ["updateStackingBlockAccess", "update_block_access"],
@@ -612,6 +614,50 @@ test("optional container details match the focused card and survive placement", 
   await button(page, "Add to queue").click();
   await feedback(page, "QUICK-20 added to the inbound queue.").waitFor();
   assert.equal((await containerDetails(page)).Weight, "—");
+});
+
+test("editing the focused queue card uses dropdowns and refreshes the next placement", async t => {
+  const page = await openPreview(t, 2, {width: 390, height: 844}, {firstCondition: "DMG"});
+  const cards = page.locator(".inbound-card");
+  const edit = button(page, "Edit container");
+  const dialog = page.getByRole("dialog", {name: "Edit container"});
+  const identifier = dialog.getByRole("textbox", {name: "Container ID"});
+  const select = name => dialog.getByRole("combobox", {name, exact: true});
+
+  await cards.first().focus();
+  assert.equal((await containerDetails(page)).Condition, "1 / DM / DMG");
+  await edit.click();
+  assert.equal(await identifier.inputValue(), "NEW01");
+  assert.equal(await select("Size").inputValue(), "20");
+  assert.equal(await select("Condition").inputValue(), "1");
+  assert.deepEqual(await select("Condition").locator("option").evaluateAll(options =>
+    options.map(option => [option.value, option.textContent])), [["0", "0 / AV"], ["1", "1 / DM / DMG"]]);
+  assert.ok(await dialog.evaluate(element => element.scrollWidth === element.clientWidth));
+  await identifier.fill("CANCELLED");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await cardIds(page).allTextContents(), ["NEW01", "NEW02"]);
+
+  await edit.click();
+  await identifier.fill("NEW02");
+  await button(dialog, "Save changes").click();
+  await dialog.getByRole("status").getByText(/already in the yard or inbound queue/).waitFor();
+  assert.deepEqual(await cardIds(page).allTextContents(), ["NEW01", "NEW02"]);
+
+  await identifier.fill("EDITED");
+  for (const [label, value] of [["Size", "40"], ["Full / empty", "E"], ["Condition", "0"],
+    ["Grade", "FG"], ["Operation", "D"]]) await select(label).selectOption(value);
+  await dialog.getByRole("textbox", {name: "Vessel", exact: true}).fill("MPS");
+  await button(dialog, "Save changes").click();
+  await feedback(page, "EDITED updated in the inbound queue.").waitFor();
+  assert.equal(await cards.first().evaluate(card => card === document.activeElement), true);
+  assert.deepEqual(await cardIds(page).allTextContents(), ["EDITED", "NEW02"]);
+  const details = await containerDetails(page);
+  assert.deepEqual([details.Size, details.Weight, details.Condition, details.Vessel], ["40 ft", "4,000", "0 / AV", "MPS"]);
+
+  await button(page, "Place container").click();
+  await page.getByText(/1 of 2 processed/).waitFor();
+  assert.deepEqual(await containerDetails(page), {...details, Status: "placed"});
+  assert.equal(await edit.isDisabled(), true);
 });
 
 test("the dummy option disables optional details and leaves drafted values for a regular container", async t => {

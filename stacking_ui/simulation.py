@@ -38,6 +38,36 @@ class SimulationError(ValueError):
     """The request cannot be completed with the current simulation state."""
 
 
+def _queue_container_id(value, used_ids):
+    if not isinstance(value, str) or not value.strip():
+        raise SimulationError("Enter a container ID.")
+    container_id = strGeneralize(value.strip())
+    if container_id in used_ids:
+        raise SimulationError("That container ID is already in the yard or inbound queue.")
+    return container_id
+
+
+def _queue_details(details):
+    if details is None:
+        return {}
+    if not isinstance(details, dict) or any(not isinstance(value, str) for value in details.values()):
+        raise SimulationError("Enter container details as text or numbers in the form.")
+    fields = {field: strGeneralize(details[field].strip()) for field in INBOUND_DETAIL_CODES if field in details}
+    fields.update({field: details[field].strip() for field in ("weight", "move_time") if field in details})
+    if fields.get("container_fill", "") not in ("", "F", "E"):
+        raise SimulationError("Choose Full or Empty, or leave that field blank.")
+    if fields.get("weight") and parse_optional_finite_float(fields["weight"]) is None:
+        raise SimulationError("Enter a finite weight.")
+    return fields
+
+
+def _queue_container(record):
+    try:
+        return Container(**record)
+    except (ValueError, OverflowError, OSError) as error:
+        raise SimulationError("Enter a valid move time, such as YYYY-MM-DD HH:MM.") from error
+
+
 def export_yard_csv(branches):
     if not branches:
         raise SimulationError("Generate a preview with a yard before saving containers.csv.")
@@ -274,27 +304,11 @@ class Simulation:
                 number += 1
                 container_id = f"DUMMY-INBOUND-{number}"
         else:
-            if not isinstance(container_id, str) or not container_id.strip():
-                raise SimulationError("Enter a container ID.")
-            container_id = strGeneralize(container_id.strip())
-            if container_id in used_ids:
-                raise SimulationError("That container ID is already in the yard or inbound queue.")
+            container_id = _queue_container_id(container_id, used_ids)
 
-        if details is None:
-            details = {}
-        if not isinstance(details, dict) or any(not isinstance(value, str) for value in details.values()):
-            raise SimulationError("Enter container details as text or numbers in the form.")
-        record = {field: strGeneralize(details.get(field, "").strip()) for field in INBOUND_DETAIL_CODES}
-        record.update(container_id=container_id, container_size=size, weight=details.get("weight", "").strip(),
-                      move_time=details.get("move_time", "").strip())
-        if record["container_fill"] not in ("", "F", "E"):
-            raise SimulationError("Choose Full or Empty, or leave that field blank.")
-        if record["weight"] and parse_optional_finite_float(record["weight"]) is None:
-            raise SimulationError("Enter a finite weight.")
-        try:
-            container = Container(**record)
-        except (ValueError, OverflowError, OSError) as error:
-            raise SimulationError("Enter a valid move time, such as YYYY-MM-DD HH:MM.") from error
+        record = dict.fromkeys((*INBOUND_DETAIL_CODES, "weight", "move_time"), "")
+        record.update(_queue_details(details), container_id=container_id, container_size=size)
+        container = _queue_container(record)
 
         row = inbound_queue_row(record, len(queue) + 1, input_position, weight=container.getWeight())
         row.update(manual=True, dummy=dummy)
@@ -304,6 +318,41 @@ class Simulation:
         summary["inbound_containers"] = len(queue)
         summary["valid_inbound"] = summary.get("valid_inbound", 0) + 1
         return row
+
+    def edit_queue_row(self, simulation_id, branch_code, input_position, container_id, size, details=None):
+        branch = self._active_branch(simulation_id, branch_code)
+        queue = branch["queue"]
+        if type(input_position) is not int:
+            raise SimulationError("Select an inbound row to edit.")
+        row = next((row for row in queue if row["input_position"] == input_position), None)
+        if row is None:
+            raise SimulationError("Select an inbound row to edit.")
+        previous = self.last_steps.get(branch_code)
+        processed = previous["row"]["position"] if previous else 0
+        position = row["position"]
+        if position <= processed:
+            raise SimulationError("Processed containers cannot be edited.")
+        if size not in ("20", "40"):
+            raise SimulationError("Choose a container size of 20 or 40 ft.")
+
+        records = branch["inputs"]["inbound_containers"]
+        record = dict(records[input_position - 1], container_size=size)
+        if not row.get("dummy"):
+            used_ids = branch["yard"].containers.keys()
+            # A valid row can retain its ID even if a later duplicate was rejected at import.
+            if row["status"] != "pending" or row["container_id"] != container_id:
+                used_ids = used_ids | {other["container_id"] for other in queue if other is not row}
+            record.update(_queue_details(details), container_id=_queue_container_id(container_id, used_ids))
+        container = _queue_container(record)
+        updated = row | inbound_queue_row(record, position, input_position,
+                                          weight=container.getWeight(), sources=row["sources"])
+        records[input_position - 1] = record
+        queue[position - 1] = updated
+        branch["yard_conflicts"].discard(input_position)
+        branch["summary"]["valid_inbound"] += row["status"] != "pending"
+        if position == processed + 1:
+            self.invalidate_suggestion(branch_code)
+        return updated
 
     def reorder_queue(self, simulation_id, branch_code, order):
         branch = self._active_branch(simulation_id, branch_code)

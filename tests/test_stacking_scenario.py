@@ -755,6 +755,46 @@ class ScenarioTests(unittest.TestCase):
         dummy = session.request(add | {"size": "40", "dummy": True, "details": {"container_fill": "E"}})
         self.assertEqual(dummy["weight"], 4000)
 
+    def test_edit_queue_row_updates_the_reordered_record_and_refreshes_only_its_suggestion(self):
+        self.rows["inbound_containers"][0].update(
+            container_fill="E", container_grade="SPECIAL", container_condition="DM",
+        )
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        edit = {"op": "edit_queue_row", **request, "input_position": 1, "container_id": "renamed", "size": "40"}
+        suggest = {"op": "suggest", **request}
+        self.assertEqual(preview["preview"]["branches"][0]["queue"][0]["condition"], "1")
+        sources = preview["preview"]["branches"][0]["queue"][0]["sources"]
+        session.request({"op": "reorder_queue", **request, "order": [2, 1]})
+        first = session.request(suggest)
+        edited = session.request(edit)
+        self.assertEqual((edited["position"], edited["input_position"], edited["container_id"]), (2, 1, "RENAMED"))
+        self.assertEqual((edited["entered_weight"], edited["weight"], edited["grade"]), (None, 4000, "SPECIAL"))
+        self.assertEqual(edited["sources"], sources)
+        self.assertEqual(session.request(suggest), first)
+
+        session.request({"op": "reorder_queue", **request, "order": [1, 2]})
+        original = session.request(suggest)
+        with self.assertRaisesRegex(SimulationError, "valid move time"):
+            session.request(edit | {"details": {"move_time": "unknown"}})
+        self.assertEqual(session.request(suggest), original)
+        session.request(edit | {"details": {"container_grade": "pg", "weight": "1234.5"}})
+        updated = session.request(suggest)
+        self.assertNotEqual(updated["suggestion_id"], original["suggestion_id"])
+        step = {"op": "step", **request, "position": 1}
+        with self.assertRaisesRegex(SimulationError, "suggestion has changed"):
+            session.request(step | {"suggestion_id": original["suggestion_id"]})
+        placed = session.request(step | {"suggestion_id": updated["suggestion_id"]})
+        self.assertEqual(placed["placement"]["container_id"], "RENAMED")
+        self.assertEqual(len(placed["placement"]["stacks"]), 2)
+        records = csv.DictReader(io.StringIO(session.request({"op": "yard_csv"})))
+        exported, = (record for record in records if record["CONTNO"] == "RENAMED")
+        self.assertEqual((exported["CONT_GRADE"], exported["WEIGHT"]), ("PG", "1234.5"))
+        with self.assertRaisesRegex(SimulationError, "Processed containers"):
+            session.request(edit)
+
     def test_dummy_can_start_an_empty_queue_and_is_excluded_from_yard_export(self):
         self.payload["files"].pop("inbound_containers")
         session = SimulationSession()

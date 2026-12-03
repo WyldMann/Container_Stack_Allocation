@@ -48,7 +48,8 @@ def inbound_queue_row(record, position, input_position, *, weight, status="pendi
             "pol": record["pol"], "pot": record["pot"], "pod": record["pod"],
             "vessel": record["vessel"], "voyage": record["voyage"],
             "vessel_operator": record["vessel_operator"], "move_time": record["move_time"],
-            "weight": weight, "status": status, "reason": reason, "sources": list(sources)}
+            "weight": weight, "entered_weight": parse_optional_finite_float(record["weight"]),
+            "status": status, "reason": reason, "sources": list(sources)}
 
 
 def prepare_scenario(payload):

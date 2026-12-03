@@ -1721,7 +1721,56 @@ function inboundAddForm(button, onAdd, onAdded) {
   return form;
 }
 
-function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = {}) {
+function editInboundContainer(panel, row, queue, onSave, onSaved) {
+  const dialog = el("dialog", undefined, "inbound-edit-dialog");
+  dialog.setAttribute("aria-label", "Edit container");
+  const title = el("h4", "Edit container");
+  const form = el("form");
+  const identifier = el("input");
+  identifier.value = row.container_id;
+  identifier.required = true;
+  identifier.readOnly = Boolean(row.dummy);
+  const size = inboundSize();
+  size.value = ["20", "40"].includes(row.size) ? row.size : "";
+  const identity = el("div", undefined, "inbound-add-fields");
+  identity.append(inboundField("Container ID", identifier), inboundField("Size", size));
+  form.append(identity);
+  const fields = el("div", undefined, "inbound-add-fields");
+  const detailControls = row.dummy ? [] : inboundDetailControls(fields, row, queue);
+  if (!row.dummy) form.append(fields);
+  const initialValues = detailControls.map(control => control.value);
+  const error = el("p", undefined, "not-ready");
+  error.setAttribute("role", "status");
+  const save = el("button", "Save changes");
+  save.type = "submit";
+  const cancel = el("button", "Cancel", "secondary");
+  cancel.type = "button";
+  const actions = el("div", undefined, "actions");
+  actions.append(save, cancel);
+  form.append(error, actions);
+  dialog.append(title, form);
+
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    error.textContent = "";
+    const details = Object.fromEntries(detailControls.filter((control, index) => control.value !== initialValues[index])
+      .map(control => [control.name, control.value]));
+    return action(async () => {
+      const updated = await onSave({input_position: row.input_position, container_id: identifier.value,
+        size: size.value, details});
+      dialog.close();
+      onSaved(updated);
+    }, message => { error.textContent = message; });
+  });
+  panel.append(dialog);
+  dialog.showModal();
+  (row.dummy ? size : identifier).focus();
+}
+
+function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, onMove} = {}) {
   const panel = el("div", undefined, "inbound-queue");
   const title = el("h3", "Inbound queue");
   title.tabIndex = -1;
@@ -1751,12 +1800,26 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = 
   const content = el("div");
   details.append(content);
   const deleteButton = onDelete ? el("button", "Delete container", "inbound-delete") : null;
+  const editButton = onEdit ? el("button", "Edit container", "secondary") : null;
   const moveToFront = onMove ? el("button", "Move to front", "secondary") : null;
   const moveToEnd = onMove ? el("button", "Move to end", "secondary") : null;
   const actions = el("div", undefined, "inbound-details-actions");
-  for (const button of [moveToFront, moveToEnd, deleteButton].filter(Boolean)) {
+  for (const button of [moveToFront, moveToEnd, editButton, deleteButton].filter(Boolean)) {
     button.type = "button";
     actions.append(button);
+  }
+  if (editButton) {
+    editButton.setAttribute("aria-haspopup", "dialog");
+    editButton.addEventListener("click", () => {
+      if (busy) return;
+      const row = branch.queue[inspectedCard.value - 1];
+      editInboundContainer(panel, row, branch.queue, onEdit, updated => {
+        const card = track.children[updated.position - 1];
+        renderInboundCard(card, updated);
+        focusCard(card);
+        report(updated.container_id + " updated in the inbound queue.");
+      });
+    });
   }
   if (deleteButton) {
     deleteButton.addEventListener("click", () => onDelete(branch.queue[inspectedCard.value - 1]));
@@ -1829,6 +1892,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = 
     for (const [button, enabled] of [
       [moveToFront, pending && row.position > first],
       [moveToEnd, pending && row.position < branch.queue.length],
+      [editButton, pending],
       [deleteButton, pending]
     ]) {
       if (!button) continue;

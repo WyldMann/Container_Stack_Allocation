@@ -270,7 +270,12 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    20 ft or 40 ft. Open **Container details (optional)** to enter the same cargo,
    routing, vessel, and move-time fields shown on a focused card. Check **Dummy
    container** to have the simulator assign the ID and disable the optional
-   details. Placed dummies are excluded from the yard CSV. Use **Delete container**
+   details. Placed dummies are excluded from the yard CSV. Use **Edit container**
+   on a focused, unprocessed card to update its details for this preview.
+   Size, fill, condition, grade, and operation use dropdowns. Condition shows
+   **0 / AV** for undamaged and **1 / DM / DMG** for damaged. A blank condition
+   in the source data uses the undamaged class for placement. For a queued dummy,
+   only the size can be edited. Use **Delete container**
    and confirm to remove an unprocessed row from this preview. Press **Enter** on a
    focused card to reach its actions. Use **Move to front** to make it next in line
    or **Move to end** to put it last. Hold a dragged card near either edge of the
