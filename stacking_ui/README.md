@@ -166,8 +166,9 @@ both cutoffs it turns black.
 `enable_size_cluster_reward` and `enable_size_cluster_penalty` independently
 switch each term on or off. Off contributes a neutral multiplier of 1,
 disables only that panel's numeric controls, and retains its configured values.
-The project configuration enables both scoring terms and the reward cutoff.
-The penalty uses distance decay throughout the block.
+The project configuration enables the same-size reward and its cutoff.
+The different-size penalty starts off and uses distance decay throughout the
+block when enabled.
 
 Older TOMLs can still use `size_cluster_bias`, `size_cluster_prior`,
 `size_cluster_radius`, and `hl_size_cluster_distance` as fallbacks for
