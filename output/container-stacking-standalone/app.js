@@ -1545,14 +1545,22 @@ function previewStatus(text, error = false) {
   status.className = error ? "not-ready" : "";
 }
 
+const containerConditionLabels = {"0": "0 / AV", "1": "1 / DM / DMG"};
+
+function inboundCondition(row) {
+  return row?.condition || (row?.dummy ? "" : "0");
+}
+
 function renderInboundCard(card, row) {
   card.value = row.position;
   card.className = "inbound-card inbound-" + row.status;
+  const condition = inboundCondition(row);
   card.replaceChildren(el("span", "#" + row.position, "inbound-position"),
     el("strong", row.container_id || "Missing container ID"),
     el("span", (row.size ? row.size + " ft · " : "") +
       (row.dummy ? "Dummy" : row.operation || "—") + " · " + row.status, "inbound-meta"),
-    el("span", [row.condition || "—", row.grade || "—", row.weight?.toLocaleString() ?? "—"].join(" · "), "inbound-meta"));
+    el("span", [containerConditionLabels[condition] ?? (condition || "—"), row.grade || "—",
+      row.weight?.toLocaleString() ?? "—"].join(" · "), "inbound-meta"));
   if (row.reason && row.status !== "invalid") card.append(el("span", row.reason, "inbound-reason"));
 }
 
@@ -1560,9 +1568,9 @@ const inboundDetailFields = [
   {name: "container_fill", rowKey: "fill", label: "Full / empty", choices: {F: "Full", E: "Empty"}},
   {name: "weight", label: "Weight", type: "number",
     format: value => value?.toLocaleString(undefined, {maximumSignificantDigits: 21})},
-  {name: "container_condition", rowKey: "condition", label: "Condition"},
-  {name: "container_grade", rowKey: "grade", label: "Grade"},
-  {name: "operation_type", rowKey: "operation", label: "Operation"},
+  {name: "container_condition", label: "Condition", choices: containerConditionLabels},
+  {name: "container_grade", rowKey: "grade", label: "Grade", editCodes: ["FG", "GG", "MK", "PG", "ST"]},
+  {name: "operation_type", rowKey: "operation", label: "Operation", editCodes: ["D", "L"]},
   {name: "principal", label: "Principal"},
   {name: "pol", label: "Port of loading"},
   {name: "pot", label: "Port of transshipment"},
@@ -1572,6 +1580,56 @@ const inboundDetailFields = [
   {name: "vessel_operator", label: "Vessel operator"},
   {name: "move_time", label: "Move time", placeholder: "YYYY-MM-DD HH:MM"}
 ];
+
+function inboundField(label, control) {
+  const field = el("label", undefined, "inbound-add-field");
+  field.append(el("span", label), control);
+  return field;
+}
+
+function inboundSelect(entries) {
+  const select = el("select");
+  for (const [value, label] of entries) {
+    const option = el("option", label);
+    option.value = value;
+    select.append(option);
+  }
+  return select;
+}
+
+function inboundSize() {
+  const control = inboundSelect([["", "Select size"], ["20", "20 ft"], ["40", "40 ft"]]);
+  control.required = true;
+  return control;
+}
+
+function inboundDetailControls(fields, row, queue) {
+  return inboundDetailFields.map(({name, rowKey = name, label, choices, editCodes, type, placeholder}) => {
+    const isCondition = name === "container_condition";
+    const value = isCondition ? inboundCondition(row) :
+      String((name === "weight" ? row?.entered_weight : row?.[rowKey]) ?? "");
+    let entries = Object.entries(choices ?? {});
+    if (row && editCodes) {
+      const codes = new Set([...editCodes, ...queue.map(item => item[rowKey]).filter(Boolean)]);
+      entries = Array.from(codes, code => [code, code]);
+    }
+    let control;
+    if (entries.length) {
+      if (value && !entries.some(([code]) => code === value)) entries.push([value, value]);
+      if (!isCondition) entries.unshift(["", "Unspecified"]);
+      control = inboundSelect(entries);
+    } else {
+      control = el("input");
+      control.type = type ?? "text";
+      if (type === "number") control.step = "any";
+      if (placeholder) control.placeholder = placeholder;
+    }
+    control.name = name;
+    control.value = value;
+    fields.append(inboundField(label, control));
+    return control;
+  });
+}
 
 function inboundAddForm(button, onAdd, onAdded) {
   const form = el("form", undefined, "inbound-add-form");
@@ -1583,45 +1641,17 @@ function inboundAddForm(button, onAdd, onAdded) {
   const identifier = el("input");
   identifier.type = "text";
   identifier.required = true;
-  const idLabel = el("label", undefined, "inbound-add-field");
-  idLabel.append(el("span", "Container ID"), identifier);
   const dummy = el("input");
   dummy.type = "checkbox";
   const dummyLabel = el("label", undefined, "inbound-dummy-choice");
   dummyLabel.append(dummy, el("span", "Dummy container"));
   const identity = el("div", undefined, "inbound-add-identity");
-  identity.append(idLabel, dummyLabel);
+  identity.append(inboundField("Container ID", identifier), dummyLabel);
 
-  const size = el("select");
-  size.required = true;
-  for (const [label, value] of [["Select size", ""], ["20 ft", "20"], ["40 ft", "40"]]) {
-    const option = el("option", label);
-    option.value = value;
-    size.append(option);
-  }
-  const sizeLabel = el("label", undefined, "inbound-add-field");
-  sizeLabel.append(el("span", "Size"), size);
+  const size = inboundSize();
   const options = el("details", undefined, "inbound-add-options");
   const fields = el("div", undefined, "inbound-add-fields");
-  const detailControls = inboundDetailFields.map(({name, label, choices, type, placeholder}) => {
-    const control = el(choices ? "select" : "input");
-    control.name = name;
-    if (choices) {
-      for (const [value, text] of [["", "Unspecified"], ...Object.entries(choices)]) {
-        const option = el("option", text);
-        option.value = value;
-        control.append(option);
-      }
-    } else {
-      control.type = type ?? "text";
-      if (type === "number") control.step = "any";
-      if (placeholder) control.placeholder = placeholder;
-    }
-    const field = el("label", undefined, "inbound-add-field");
-    field.append(el("span", label), control);
-    fields.append(field);
-    return control;
-  });
+  const detailControls = inboundDetailControls(fields);
   const optionsSummary = el("summary", "Container details (optional)");
   optionsSummary.addEventListener("click", event => {
     if (dummy.checked) event.preventDefault();
@@ -1636,7 +1666,7 @@ function inboundAddForm(button, onAdd, onAdded) {
   actions.append(submit, cancel);
   const error = el("p", undefined, "not-ready");
   error.setAttribute("role", "status");
-  form.append(identity, sizeLabel, options, actions, error);
+  form.append(identity, inboundField("Size", size), options, actions, error);
 
   let manualId = "";
   function syncDummyFields() {
@@ -1691,7 +1721,56 @@ function inboundAddForm(button, onAdd, onAdded) {
   return form;
 }
 
-function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = {}) {
+function editInboundContainer(panel, row, queue, onSave, onSaved) {
+  const dialog = el("dialog", undefined, "inbound-edit-dialog");
+  dialog.setAttribute("aria-label", "Edit container");
+  const title = el("h4", "Edit container");
+  const form = el("form");
+  const identifier = el("input");
+  identifier.value = row.container_id;
+  identifier.required = true;
+  identifier.readOnly = Boolean(row.dummy);
+  const size = inboundSize();
+  size.value = ["20", "40"].includes(row.size) ? row.size : "";
+  const identity = el("div", undefined, "inbound-add-fields");
+  identity.append(inboundField("Container ID", identifier), inboundField("Size", size));
+  form.append(identity);
+  const fields = el("div", undefined, "inbound-add-fields");
+  const detailControls = row.dummy ? [] : inboundDetailControls(fields, row, queue);
+  if (!row.dummy) form.append(fields);
+  const initialValues = detailControls.map(control => control.value);
+  const error = el("p", undefined, "not-ready");
+  error.setAttribute("role", "status");
+  const save = el("button", "Save changes");
+  save.type = "submit";
+  const cancel = el("button", "Cancel", "secondary");
+  cancel.type = "button";
+  const actions = el("div", undefined, "actions");
+  actions.append(save, cancel);
+  form.append(error, actions);
+  dialog.append(title, form);
+
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    error.textContent = "";
+    const details = Object.fromEntries(detailControls.filter((control, index) => control.value !== initialValues[index])
+      .map(control => [control.name, control.value]));
+    return action(async () => {
+      const updated = await onSave({input_position: row.input_position, container_id: identifier.value,
+        size: size.value, details});
+      dialog.close();
+      onSaved(updated);
+    }, message => { error.textContent = message; });
+  });
+  panel.append(dialog);
+  dialog.showModal();
+  (row.dummy ? size : identifier).focus();
+}
+
+function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, onMove} = {}) {
   const panel = el("div", undefined, "inbound-queue");
   const title = el("h3", "Inbound queue");
   title.tabIndex = -1;
@@ -1721,12 +1800,26 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = 
   const content = el("div");
   details.append(content);
   const deleteButton = onDelete ? el("button", "Delete container", "inbound-delete") : null;
+  const editButton = onEdit ? el("button", "Edit container", "secondary") : null;
   const moveToFront = onMove ? el("button", "Move to front", "secondary") : null;
   const moveToEnd = onMove ? el("button", "Move to end", "secondary") : null;
   const actions = el("div", undefined, "inbound-details-actions");
-  for (const button of [moveToFront, moveToEnd, deleteButton].filter(Boolean)) {
+  for (const button of [moveToFront, moveToEnd, editButton, deleteButton].filter(Boolean)) {
     button.type = "button";
     actions.append(button);
+  }
+  if (editButton) {
+    editButton.setAttribute("aria-haspopup", "dialog");
+    editButton.addEventListener("click", () => {
+      if (busy) return;
+      const row = branch.queue[inspectedCard.value - 1];
+      editInboundContainer(panel, row, branch.queue, onEdit, updated => {
+        const card = track.children[updated.position - 1];
+        renderInboundCard(card, updated);
+        focusCard(card);
+        report(updated.container_id + " updated in the inbound queue.");
+      });
+    });
   }
   if (deleteButton) {
     deleteButton.addEventListener("click", () => onDelete(branch.queue[inspectedCard.value - 1]));
@@ -1781,7 +1874,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = 
       ["Status", row.status],
       ["Size", row.size && row.size + " ft"],
       ...inboundDetailFields.map(({name, rowKey, label, choices, format}) => {
-        const value = row[rowKey ?? name];
+        const value = name === "container_condition" ? inboundCondition(row) : row[rowKey ?? name];
         return [label, format ? format(value) : choices?.[value] ?? value];
       }),
       ["Source", row.dummy ? "Dummy container" : row.manual ? "Manual entry" :
@@ -1799,6 +1892,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onMove} = 
     for (const [button, enabled] of [
       [moveToFront, pending && row.position > first],
       [moveToEnd, pending && row.position < branch.queue.length],
+      [editButton, pending],
       [deleteButton, pending]
     ]) {
       if (!button) continue;

@@ -407,7 +407,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     firstPendingPosition: () => run.processed + 1,
     onMove: canReorder ? (from, to) => reorder.move(from, to) : null,
     onDelete: typeof globalThis.deleteStackingQueueRow === "function" ? deleteContainer : null,
-    onAdd: typeof globalThis.addStackingQueueRow === "function" ? addContainer : null
+    onAdd: typeof globalThis.addStackingQueueRow === "function" ? addContainer : null,
+    onEdit: typeof globalThis.editStackingQueueRow === "function" ? editContainer : null
   });
   const {panel: queuePanel, track, refreshDetails} = queue;
   const placedTracePositions = new Map();
@@ -700,6 +701,14 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     queue.appendCard(row);
     clearComparison();
     await update();
+    return row;
+  }
+
+  async function editContainer(fields) {
+    if (map.blockSettingsBusy()) throw new Error("Wait for the block settings change to finish.");
+    const row = await globalThis.editStackingQueueRow({id, branch: branch.branch_code, ...fields});
+    branch.queue[row.position - 1] = row;
+    if (row.position === run.processed + 1) await loadSuggestion();
     return row;
   }
 

@@ -140,6 +140,7 @@
   globalThis.getStackingManualEquipment = input => request({...input, op: "manual_equipment"});
   globalThis.reorderStackingQueue = edit => request({...edit, op: "reorder_queue"});
   globalThis.addStackingQueueRow = edit => request({...edit, op: "add_queue_row"});
+  globalThis.editStackingQueueRow = edit => request({...edit, op: "edit_queue_row"});
   globalThis.deleteStackingQueueRow = edit => request({...edit, op: "delete_queue_row"});
   globalThis.repairStackingTierGaps = repair => request({...repair, op: "repair_tier_gaps"});
   globalThis.addStackingDummy = placement => request({...placement, op: "add_stack_dummy"});
