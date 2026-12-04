@@ -490,6 +490,7 @@
   gap: 10px 20px;
 }
 .equipment-reach {
+  --reach-diagram-scale: 0.75;
   margin: 0 0 16px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
@@ -500,9 +501,8 @@
   font-weight: 650;
 }
 .equipment-reach-grid {
-  --reach-diagram-scale: 0.75;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 8px;
 }
@@ -515,7 +515,7 @@
   background: white;
   text-align: center;
 }
-.equipment-reach-panel h4 {
+.equipment-reach-panel :is(h4, h5) {
   margin: 0;
   font-size: 13px;
   font-weight: 650;
@@ -570,8 +570,66 @@
 .reach-crane-lane { fill: none; stroke: #8a9b94; stroke-dasharray: 5 3; }
 .reach-crane { fill: #72998e; stroke: #274a40; stroke-width: 1.5; }
 .reach-crane-wheel { fill: #274a40; }
+.reach-stacker-section {
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f1f6f3;
+}
+.reach-stacker-section > h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.reach-stacker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 10px;
+}
+.equipment-reach-rs-panel, .reach-height-panel {
+  grid-template-rows: none;
+  gap: 8px;
+}
+.reach-stacker-side-setting { text-align: left; }
+.reach-height-settings,
+.reach-height-examples {
+  width: 100%;
+  max-width: 660px;
+  margin-inline: auto;
+}
+.reach-height-settings { text-align: left; }
+.reach-height-settings input { width: 84px; }
+.reach-height-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.reach-height-example {
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #f8faf9;
+}
+.reach-height-example h6 { margin: 0; font-size: 13px; font-weight: 650; }
+.reach-height-example svg { width: 100%; max-width: 308px; }
+.reach-height-label { fill: #344c45; font-size: 11px; }
+.reach-height-limit { fill: currentColor; font-weight: 750; }
+.reach-height-ground { fill: none; stroke: #8a9b94; }
+.reach-height-tier { fill: #e7eeeb; stroke: #81968d; }
+.reach-height-target { fill: #c5e0d3; stroke: currentColor; }
+.reach-height-ribs { fill: none; stroke-opacity: .45; }
+.reach-height-boom { fill: none; stroke: #274a40; stroke-width: 4; stroke-linecap: round; }
+.reach-height-window { fill: #e7f1eb; }
+.reach-height-motion { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.reach-height-dimension { fill: none; stroke: currentColor; }
+@media (max-width: 900px) {
+  .reach-stacker-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 680px) {
-  .equipment-reach-grid { grid-template-columns: 1fr; }
+  .equipment-reach-grid, .reach-height-settings, .reach-height-examples { grid-template-columns: 1fr; }
   .equipment-reach-rtg-panel svg,
   .equipment-reach-sl-panel svg { width: calc(100% * 258 / 310 * var(--reach-diagram-scale) * var(--reach-diagram-width-ratio)); }
 }

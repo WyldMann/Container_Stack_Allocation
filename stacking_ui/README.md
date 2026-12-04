@@ -40,12 +40,12 @@ In TOML, set `reach_stacker_20ft_side_access = true` under `[feasibility]` to en
 The setting applies to destination reachability, access preservation, and manual
 equipment selection.
 
-**Ignore stacks that can’t receive another container** exempts occupied stacks
-with no legal next tier for their container size before placement. The check
-uses the hard placement rules, including enforced tier capacity, pyramid
-support, and 40-foot pairing. Future receiving access also uses these rules to
-determine which receiving locations have room. The toggle uses the existing
-`ignore_stacks_without_legal_next_tier` setting in TOML.
+**Ignore stacks that can’t receive another container** protects the next legal
+tier on other occupied stacks when equipment can reach it for placement. This uses
+the placement reach limits and the hard placement rules, including enforced
+tier capacity, pyramid support, and 40-foot pairing. Turning the switch off
+protects pickup access to occupied stacks. The switch uses
+`ignore_stacks_without_legal_next_tier` in TOML.
 
 Each block has **Above**, **Below**, **Left**, and **Right** border access switches
 around its grid. Set them before starting that branch's simulation. Open borders

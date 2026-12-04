@@ -575,10 +575,7 @@ class Yard:
         return bool(self.master_loaders) or any(block.getRTG() is not None for block in self.blocks_by_id.values())
 
     def hasReachStacker(self) -> bool:
-        return any(loader.twenty_foot_side_access for loader in self.master_loaders)
-
-    def _hasTwentyFootSideAccess(self) -> bool:
-        return self.feasibility.settings.reach_stacker_20ft_side_access and self.hasReachStacker()
+        return any(loader.is_reach_stacker for loader in self.master_loaders)
 
     def findCoordsCandidates(
         self, container: Container, *, rejection_counts: dict[str, int] | None = None,
@@ -628,17 +625,17 @@ class Yard:
 
         # Contexts belong to this read-only search and are prepared only as needed.
         access_contexts = {}
-        side_access = self._hasTwentyFootSideAccess()
+        reach_stacker_available = self.hasReachStacker()
         for group_score in sorted(score_groups, reverse=True):
             for block, row_index, slot_index, current_score in score_groups[group_score]:
                 block_id = block.getId()
                 border_policy = self.border_access_policies.get(block_id)
                 if block_id not in access_contexts:
                     access_contexts[block_id] = self.feasibility.prepare_access_context(
-                        block, border_policy, twenty_foot_side_access=side_access,
+                        block, border_policy, twenty_foot_side_access=reach_stacker_available,
                     )
                 equipment = None
-                if side_access and block.getRTG() is None:
+                if reach_stacker_available and block.getRTG() is None:
                     equipment, _ = self.nearestEquipmentDistance(
                         block_id, row_index, slot_index, container_size=container_size,
                         access_context=access_contexts[block_id],
@@ -647,7 +644,7 @@ class Yard:
                     container, block, row_index, slot_index,
                     border_policy=border_policy,
                     access_context=access_contexts[block_id],
-                    twenty_foot_side_access=side_access,
+                    twenty_foot_side_access=reach_stacker_available,
                     loader=equipment,
                 )
                 current_coords = result.coordinates
@@ -707,19 +704,8 @@ class Yard:
         if not self.master_loaders:
             return equipment
 
-        policy = self.border_access_policies.get(proposal.block_id, BlockBorderAccessPolicy())
-        rule = self.feasibility.equipment_access
-        reachable = rule._reachable_ground(block, policy)
         location = ReceivingLocation(proposal.row_index, proposal.slot_index, proposal.container_size)
-        side_access_enabled = self.feasibility.settings.reach_stacker_20ft_side_access
-        access = {
-            side_access: rule._can_serve(block, location, reachable, policy, twenty_foot_side_access=side_access)
-            for side_access in {side_access_enabled and loader.twenty_foot_side_access for loader in self.master_loaders}
-        }
-        loaders = sorted(
-            (loader for loader in self.master_loaders if access[side_access_enabled and loader.twenty_foot_side_access]),
-            key=Equipment.getCode,
-        )
+        loaders = sorted(self._loadersServingPlacement(block, location), key=Equipment.getCode)
         if preferred_first and rtg is None and loaders:
             preferred, _ = self._nearestLoaderDistance(loaders, *proposal.coordinates[:3])
             loaders.remove(preferred)
@@ -841,6 +827,24 @@ class Yard:
             )
         return min(loaders, key=lambda loader: self.distanceBetweenBlock(block_id, loader.getCoords()[0])), float("inf")
 
+    def _loadersServingPlacement(
+        self, block: Block, location: ReceivingLocation, context: EquipmentAccessContext | None = None,
+    ) -> list[Loader]:
+        policy = self.border_access_policies.get(block.getId(), BlockBorderAccessPolicy())
+        rule = self.feasibility.equipment_access
+        settings = self.feasibility.settings
+        reachable = context.reachable_ground if context is not None else rule._reachable_ground(block, policy)
+        access = {
+            is_reach_stacker: rule._can_serve(
+                block, location, reachable, policy,
+                twenty_foot_side_access=is_reach_stacker and settings.reach_stacker_20ft_side_access,
+                reach_stacker_jump_limits=settings.reach_stacker_jump_limits if is_reach_stacker else None,
+                receiving=True,
+            )
+            for is_reach_stacker in {loader.is_reach_stacker for loader in self.master_loaders}
+        }
+        return [loader for loader in self.master_loaders if access[loader.is_reach_stacker]]
+
     # nearest equipment and its distance for a stack coord (without tier)
     def nearestEquipmentDistance(
         self, block_id: str, row_index: int, slot_index: int, *,
@@ -850,22 +854,12 @@ class Yard:
         # if no RTG is present use loaders
         if block.rtg is None:
             loaders = block.getLoaders()
-            if (container_size == "20" and self._hasTwentyFootSideAccess()
-                    and self.feasibility.settings.effective_destination_access_mode != "off"):
-                # A local SL must not hide an RS in another block when only the
-                # RS can serve the destination. Prefer reachable equipment even
-                # when destination access is scored rather than enforced.
-                policy = self.border_access_policies.get(block_id, BlockBorderAccessPolicy())
-                reachable = (access_context.reachable_ground if access_context is not None
-                             else self.feasibility.equipment_access._reachable_ground(block, policy))
+            if (container_size in ("20", "40")
+                    and self.feasibility.settings.effective_destination_access_mode != "off"
+                    and self.hasReachStacker()):
+                # Prefer equipment that can reach the destination, including a reach stacker in another block.
                 location = ReceivingLocation(row_index, slot_index, container_size)
-                reachable_loaders = [
-                    loader for loader in self.master_loaders
-                    if self.feasibility.equipment_access._can_serve(
-                        block, location, reachable, policy,
-                        twenty_foot_side_access=loader.twenty_foot_side_access,
-                    )
-                ]
+                reachable_loaders = self._loadersServingPlacement(block, location, access_context)
                 if reachable_loaders:
                     return self._nearestLoaderDistance(reachable_loaders, block_id, row_index, slot_index)
             # if loader is present in block
@@ -929,12 +923,12 @@ class Yard:
         prioritize_current_access = settings.prioritize_current_access
         candidates = []
         access_contexts = {}
-        side_access = self._hasTwentyFootSideAccess()
+        reach_stacker_available = self.hasReachStacker()
         for coordinate in candidate_coordinates:
             block_id, row, slot, tier = coordinate
             block = self.getBlockByID(block_id)
             context = None
-            if side_access and block.getRTG() is None:
+            if reach_stacker_available and block.getRTG() is None:
                 if block_id not in access_contexts:
                     access_contexts[block_id] = self.feasibility.prepare_access_context(
                         block, self.border_access_policies.get(block_id), twenty_foot_side_access=True,
@@ -951,7 +945,7 @@ class Yard:
                 access = self.feasibility.evaluate(
                     container, block, row, slot,
                     border_policy=self.border_access_policies.get(block_id),
-                    access_context=context, twenty_foot_side_access=side_access,
+                    access_context=context, twenty_foot_side_access=reach_stacker_available,
                     loader=equipment if isinstance(equipment, Loader) else None,
                 ).equipment_access
             else:

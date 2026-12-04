@@ -165,13 +165,24 @@ class EquipmentAccessContextTests(unittest.TestCase):
         self.assert_generated_layouts_match_reference(twenty_foot_side_access=False)
 
     def test_generated_rs_layouts_match_standalone_algorithm_and_local_receiving_changes(self):
-        self.assert_generated_layouts_match_reference(twenty_foot_side_access=True)
+        for occupied_access_for_placement in (False, True):
+            with self.subTest(occupied_access_for_placement=occupied_access_for_placement):
+                self.assert_generated_layouts_match_reference(
+                    twenty_foot_side_access=True, reach_stacker_jump_limits=(3, 1),
+                    occupied_access_for_placement=occupied_access_for_placement,
+                )
 
-    def assert_generated_layouts_match_reference(self, *, twenty_foot_side_access):
+    def assert_generated_layouts_match_reference(
+        self, *, twenty_foot_side_access, reach_stacker_jump_limits=None, occupied_access_for_placement=False,
+    ):
         rng = random.Random(90210)
         reference = ReferenceAccessRule()
         comparisons = 0
-        capabilities = {"twenty_foot_side_access": twenty_foot_side_access}
+        capabilities = {
+            "twenty_foot_side_access": twenty_foot_side_access,
+            "reach_stacker_jump_limits": reach_stacker_jump_limits,
+            "occupied_access_for_placement": occupied_access_for_placement,
+        }
         for row_count, slot_count in ((1, 1), (1, 2), (2, 3), (3, 4), (4, 5)):
             for layout in range(5):
                 block = Block(**block_input(row_count, slot_count, tiers=1 + layout % 3))

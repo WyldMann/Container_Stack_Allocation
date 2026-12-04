@@ -66,11 +66,12 @@ class PlacementFeasibility:
             return None
         if border_policy is None:
             border_policy = BlockBorderAccessPolicy()
-        twenty_foot_side_access = self.settings.reach_stacker_20ft_side_access and (
-            twenty_foot_side_access or any(loader.twenty_foot_side_access for loader in block.getLoaders())
-        )
+        reach_stacker_available = twenty_foot_side_access or any(loader.is_reach_stacker for loader in block.getLoaders())
         return self.equipment_access.prepare_context(
-            block, border_policy, twenty_foot_side_access=twenty_foot_side_access,
+            block, border_policy,
+            twenty_foot_side_access=self.settings.reach_stacker_20ft_side_access and reach_stacker_available,
+            reach_stacker_jump_limits=self.settings.reach_stacker_jump_limits if reach_stacker_available else None,
+            occupied_access_for_placement=self.settings.ignore_stacks_without_legal_next_tier,
         )
 
     def evaluate(
@@ -99,15 +100,17 @@ class PlacementFeasibility:
             mode in active_modes for mode in (destination_mode, occupied_mode, future_mode)
         ):
             side_access_enabled = self.settings.reach_stacker_20ft_side_access
-            loader_side_access = loader is not None and loader.twenty_foot_side_access
+            selected_reach_stacker = loader is not None and loader.is_reach_stacker
+            reach_stacker_available = twenty_foot_side_access or selected_reach_stacker or any(
+                item.is_reach_stacker for item in block.getLoaders()
+            )
             access = self._evaluate_equipment_access(
                 block, proposal, border_policy, access_context,
                 check_future=future_mode in active_modes,
-                twenty_foot_side_access=side_access_enabled and (
-                    twenty_foot_side_access or loader_side_access
-                    or any(item.twenty_foot_side_access for item in block.getLoaders())
-                ),
-                destination_side_access=None if loader is None else side_access_enabled and loader_side_access,
+                twenty_foot_side_access=side_access_enabled and reach_stacker_available,
+                destination_side_access=None if loader is None else side_access_enabled and selected_reach_stacker,
+                reach_stacker_jump_limits=self.settings.reach_stacker_jump_limits if reach_stacker_available else None,
+                destination_can_jump=loader is None or selected_reach_stacker,
             )
         if access is not None:
             reason = self._access_rejection(access, destination_mode, occupied_mode, future_mode)
@@ -160,18 +163,23 @@ class PlacementFeasibility:
         check_future: bool,
         twenty_foot_side_access: bool = False,
         destination_side_access: bool | None = None,
+        reach_stacker_jump_limits: tuple[int, int] | None = None,
+        destination_can_jump: bool = True,
     ) -> EquipmentAccessResult:
         if policy is None:
             policy = BlockBorderAccessPolicy()
+        occupied_access_for_placement = self.settings.ignore_stacks_without_legal_next_tier
         access = self.equipment_access.evaluate(
             block, proposal, policy, context=context,
             preserve_future_access=check_future,
             twenty_foot_side_access=twenty_foot_side_access,
             destination_side_access=destination_side_access,
+            reach_stacker_jump_limits=reach_stacker_jump_limits,
+            destination_can_jump=destination_can_jump,
+            occupied_access_for_placement=occupied_access_for_placement,
         )
-        ignore_infeasible = self.settings.ignore_stacks_without_legal_next_tier
         locations_to_check = set(access.isolated_locations)
-        if ignore_infeasible:
+        if occupied_access_for_placement:
             locations_to_check.update(access.isolated_occupied_locations)
         if not locations_to_check:
             return access
@@ -182,23 +190,21 @@ class PlacementFeasibility:
                 block, location.row_index, location.slot_index, location.container_size,
             ), RejectionReason)
         }
-        future_infeasible = infeasible
         destination = ReceivingLocation(proposal.row_index, proposal.slot_index, proposal.container_size)
         if destination in access.isolated_locations:
-            # The access rule has checked the remaining room in the footprint.
-            # Neighbor support stays the same when the footprint itself grows.
+            # Recheck pyramid support for the higher receiving tier at the destination.
             following = replace(proposal, tier_index=proposal.resulting_height)
             if not self._passes_pyramid_limit(block, following):
-                future_infeasible = infeasible | {destination}
+                infeasible.add(destination)
 
         return replace(
             access,
             isolated_locations=tuple(
-                location for location in access.isolated_locations if location not in future_infeasible
+                location for location in access.isolated_locations if location not in infeasible
             ),
             isolated_occupied_locations=tuple(
                 location for location in access.isolated_occupied_locations
-                if not ignore_infeasible or location not in infeasible
+                if not occupied_access_for_placement or location not in infeasible
             ),
         )
 

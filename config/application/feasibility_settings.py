@@ -24,10 +24,16 @@ class FeasibilitySettings:
     stacking_safety_neighbor_right: bool = False
     stacking_safety_penalty_start: int | None = None
     reach_stacker_20ft_side_access: bool = False
+    reach_stacker_jump_max_target_height: int = 4
+    reach_stacker_jump_max_height_difference: int = 1
 
     def __post_init__(self) -> None:
         if type(self.stacking_safety_maxima) is not int or self.stacking_safety_maxima < 1:
             raise ValueError("stacking_safety_maxima must be a positive integer.")
+        if type(self.reach_stacker_jump_max_target_height) is not int or self.reach_stacker_jump_max_target_height < 0:
+            raise ValueError("reach_stacker_jump_max_target_height must be a non-negative integer.")
+        if type(self.reach_stacker_jump_max_height_difference) is not int or self.reach_stacker_jump_max_height_difference < 0:
+            raise ValueError("reach_stacker_jump_max_height_difference must be a non-negative integer.")
         if self.stacking_safety_penalty_start is None:
             object.__setattr__(self, "stacking_safety_penalty_start", 0)
         if type(self.stacking_safety_penalty_start) is not int or not 0 <= self.stacking_safety_penalty_start < self.stacking_safety_maxima:
@@ -60,6 +66,10 @@ class FeasibilitySettings:
                 f'preserve_future_access_mode = "{future}" exceeds '
                 f'equipment_access_mode = "{current}". Future access must use the same or a weaker mode.'
             )
+
+    @property
+    def reach_stacker_jump_limits(self) -> tuple[int, int]:
+        return self.reach_stacker_jump_max_target_height, self.reach_stacker_jump_max_height_difference
 
     @property
     def stacking_safety_neighbors(self) -> tuple[str, ...]:

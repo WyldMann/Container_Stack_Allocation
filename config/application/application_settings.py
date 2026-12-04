@@ -42,6 +42,8 @@ class ApplicationSettings:
                 "preserve_future_access_mode": settings.effective_future_access_mode,
                 "ignore_stacks_without_legal_next_tier": settings.ignore_stacks_without_legal_next_tier,
                 "reach_stacker_20ft_side_access": settings.reach_stacker_20ft_side_access,
+                "reach_stacker_jump_max_target_height": settings.reach_stacker_jump_max_target_height,
+                "reach_stacker_jump_max_height_difference": settings.reach_stacker_jump_max_height_difference,
             },
             "heuristic": {name: value for name, value in asdict(self.heuristic).items() if value is not None},
             **({"stacking_start_by_block": self.stacking_start_document()} if self.stacking_start_by_block else {}),

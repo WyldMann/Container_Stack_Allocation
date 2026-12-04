@@ -462,8 +462,9 @@ test("reach stacker side access defaults to off and updates the TOML and equipme
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
   const group = page.getByRole("group", {name: "Equipment access", exact: true});
-  const toggle = group.getByRole("switch", {name: "Allow reach stackers to access 20 ft containers from the side"});
-  const rs = group.locator("[data-reach-stacker-20ft]");
+  const reachStacker = group.getByRole("region", {name: "Reach stacker (RS)"});
+  const toggle = reachStacker.getByRole("switch", {name: "Allow reach stackers to access 20 ft containers from the side"});
+  const rs = reachStacker.locator("[data-reach-stacker-20ft]");
   const sideApproaches = rs.locator("[data-side-approach]:visible");
   const sideExample = rs.locator(":scope > g").filter({has: page.locator('[data-destination-access="sides"]')});
   const leftArrow = sideExample.locator('.reach-arrow[data-side-approach="left"]');
@@ -508,6 +509,88 @@ test("reach stacker side access defaults to off and updates the TOML and equipme
     await toggle.uncheck();
     assert.equal(await previewToml(), source);
   }
+});
+
+test("reach stacker height limits resize the dimensions and update the illustrated tiers and TOML", async t => {
+  const page = await openPreview(t, 1, {width: 390, height: 844});
+  const access = page.getByRole("group", {name: "Equipment access", exact: true});
+  const reach = access.getByRole("region", {name: "Reach stacker (RS)"});
+  const x = reach.getByRole("spinbutton", {name: "Maximum tiers below target", exact: true});
+  const y = reach.getByRole("spinbutton", {name: "Maximum extra tiers for placement", exact: true});
+  const placement = reach.locator('[data-reach-height="placement"]');
+  const pickup = reach.locator('[data-reach-height="pickup"]');
+  const targetTiers = diagram => diagram.locator('[data-reach-stack="target"] use').count();
+  const interveningTiers = diagram => diagram.locator('[data-reach-stack="intervening"] use').count();
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const supportDimension = placement.locator('[data-reach-dimension="support"]');
+  const extraDimension = placement.locator('[data-reach-dimension="extra"]');
+
+  assert.equal(await x.inputValue(), "4");
+  assert.equal(await y.inputValue(), "1");
+  assert.equal(await targetTiers(placement), 5);
+  assert.equal(await interveningTiers(placement), 5);
+  assert.equal(await targetTiers(pickup), 5);
+  assert.equal(await interveningTiers(pickup), 4);
+  assert.match(await placement.locator("title").textContent(), /Target container on tier 5/);
+  const originalSupport = await supportDimension.getAttribute("d");
+  const originalExtra = await extraDimension.getAttribute("d");
+  assert.deepEqual(await placement.locator("[data-reach-limit]").allTextContents(), ["4 tiers", "1 tier"]);
+  const diagramStrokes = await reach.locator("[data-reach-height] :is(path, rect)").evaluateAll(
+    shapes => shapes.map(shape => getComputedStyle(shape).strokeDasharray)
+  );
+  assert.ok(diagramStrokes.every(stroke => stroke === "none"));
+  await x.fill("5");
+  await y.fill("2");
+  assert.notEqual(await supportDimension.getAttribute("d"), originalSupport);
+  assert.notEqual(await extraDimension.getAttribute("d"), originalExtra);
+  assert.equal(await targetTiers(placement), 6);
+  assert.equal(await interveningTiers(placement), 7);
+  assert.equal(await targetTiers(pickup), 6);
+  assert.equal(await interveningTiers(pickup), 5);
+  assert.equal(await pickup.locator('[data-reach-limit="extra"]').textContent(), "0 tiers");
+  assert.match(await config(), /^reach_stacker_jump_max_target_height = 5$/m);
+  assert.match(await config(), /^reach_stacker_jump_max_height_difference = 2$/m);
+
+  await y.fill("0");
+  assert.equal(await interveningTiers(placement), 5);
+  assert.equal(await extraDimension.getAttribute("d"),
+    await pickup.locator('[data-reach-dimension="extra"]').getAttribute("d"));
+  await x.fill("0");
+  assert.equal(await x.getAttribute("aria-invalid"), "false");
+  assert.equal(await targetTiers(placement), 1);
+  assert.equal(await interveningTiers(placement), 0);
+  assert.equal(await interveningTiers(pickup), 0);
+  assert.match(await config(), /^reach_stacker_jump_max_target_height = 0$/m);
+  await x.fill("-1");
+  assert.equal(await x.getAttribute("aria-invalid"), "true");
+  assert.equal(await targetTiers(placement), 1);
+  assert.match(await config(), /^reach_stacker_jump_max_target_height = 0$/m);
+
+  async function loadConfig(text) {
+    await page.locator("#load-config").setInputFiles({
+      name: "reach-limits.toml", mimeType: "application/toml", buffer: Buffer.from(text)
+    });
+    await feedback(page, "Loaded reach-limits.toml.").waitFor();
+  }
+  const imported = "feasibility = { reach_stacker_jump_max_target_height = 0x5 }\n";
+  await loadConfig(imported);
+  assert.equal(await x.inputValue(), "5");
+  assert.equal(await y.inputValue(), "1");
+  assert.equal(await config(), imported);
+  await y.fill("3");
+  assert.equal(await interveningTiers(placement), 8);
+  assert.equal(await config(),
+    "feasibility = { reach_stacker_jump_max_height_difference = 3, reach_stacker_jump_max_target_height = 0x5 }\n");
+  await loadConfig("feasibility = {}\n");
+  assert.equal(await x.inputValue(), "4");
+  await x.fill("12");
+  await y.fill("2");
+  await reach.getByRole("switch", {name: "Allow reach stackers to access 20 ft containers from the side"}).check();
+  assert.equal(await config(), "feasibility = {reach_stacker_20ft_side_access = true, " +
+    "reach_stacker_jump_max_target_height = 12, reach_stacker_jump_max_height_difference = 2}\n");
+  assert.equal(await reach.locator("[data-reach-height-abbreviated]").isVisible(), true);
+  assert.equal(await targetTiers(placement), 11);
+  assert.equal(await placement.locator('[data-reach-limit="support"]').textContent(), "12 tiers");
 });
 
 test("block access switches show locks once the first inbound row is processed", async t => {

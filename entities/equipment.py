@@ -28,8 +28,12 @@ class Loader(Equipment):
         self.equipment_type = equipment_type.strip().upper()
 
     @property
-    def twenty_foot_side_access(self) -> bool:
+    def is_reach_stacker(self) -> bool:
         return self.equipment_type == "RS"
+
+    @property
+    def twenty_foot_side_access(self) -> bool:
+        return self.is_reach_stacker
 
     def outBlockMove (self, block_id:str, row_index:int, slot_index:int):
         self.coordinates = (block_id,row_index,slot_index)

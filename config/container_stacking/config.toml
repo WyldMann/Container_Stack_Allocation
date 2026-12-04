@@ -22,12 +22,18 @@ stacking_safety_neighbor_right = false
 # Loaders and reach stackers use ground access. RTG service bypasses these checks.
 # Allow reach stackers to serve 20 ft containers from the left or right.
 reach_stacker_20ft_side_access = false
+# Maximum number of tiers below the target container when reaching over one occupied stack.
+reach_stacker_jump_max_target_height = 4
+# Extra tiers the intervening stack may extend above the bottom of the target container.
+# This extra height applies to placement. Pickup allows no extra tiers.
+reach_stacker_jump_max_height_difference = 1
 # The shared mode supplies the destination and occupied-stack modes when omitted.
 # Future access inherits the occupied-stack mode when omitted.
 # If the occupied-stack mode is inherited, future access cannot use a stronger mode.
 equipment_access_mode = "heuristic"
 preserve_future_access_mode = "heuristic"
-# Exclude occupied stacks with no legal next tier from access protection.
+# Protect access for the next legal placement on other occupied stacks when enabled.
+# When disabled, protect pickup access.
 ignore_stacks_without_legal_next_tier = true
 
 

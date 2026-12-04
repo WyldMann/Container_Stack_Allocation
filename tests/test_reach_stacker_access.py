@@ -43,7 +43,7 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
         stack.containers = [None] * stack.getMaxTier()
         stack.setMode('0')
         for tier in range(count):
-            stack.addContainer(SimpleNamespace(getContSize=lambda: '20'), tier)
+            stack.addContainer(SimpleNamespace(getContSize=lambda: '20', getWeight=lambda: None), tier)
 
     def register(self, code, equipment_type, block_id='A', row=0, slot=3):
         self.yard.inputEquipment(
@@ -151,10 +151,12 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
     def test_rs_fleet_protects_sole_lateral_approach_during_sl_placement(self):
         sl = self.register('SL1', 'SL')
         self.register('RS1', 'RS', block_id='B')
+        self.yard.border_access_policies['A'] = BlockBorderAccessPolicy(left=False)
         self.block.getStack(0, 1).makeVoid()
         self.set_stack(self.block, 1, 2, 1)
         result = self.yard.feasibility.evaluate(
             self.incoming, self.block, 1, 1, loader=sl, twenty_foot_side_access=True,
+            border_policy=self.yard.border_access_policies['A'],
         )
         self.assertTrue(result.equipment_access.destination_accessible)
         self.assertEqual(result.rejection_reason, RejectionReason.OCCUPIED_ACCESS_BLOCKED)
@@ -164,6 +166,7 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
 
     def test_rs_access_heuristics_count_lateral_losses(self):
         self.register('RS1', 'RS')
+        self.yard.border_access_policies['A'] = BlockBorderAccessPolicy(left=False)
         self.block.getStack(0, 1).makeVoid()
         self.set_stack(self.block, 1, 2, 1)
         self.yard.feasibility.settings = replace(
@@ -183,6 +186,105 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
         self.assertTrue(candidate.equipment_access.destination_accessible)
         self.assertEqual(candidate.occupied_access_multiplier, 1.0)
         self.assertEqual(candidate.future_access_multiplier, 1.0)
+
+    def test_placement_jump_respects_target_tier_and_intervening_height(self):
+        sl = self.register('SL1', 'SL')
+        rs = self.register('RS1', 'RS', block_id='B')
+        self.yard.border_access_policies['A'] = BlockBorderAccessPolicy(below=False, left=False, right=False)
+        self.yard.feasibility.settings = replace(
+            self.yard.feasibility.settings, reach_stacker_20ft_side_access=False, stacking_safety=False,
+        )
+        self.block.getStack(1, 1).max_tier = 6
+        self.block.getStack(0, 1).max_tier = 6
+
+        for target_tier, intervening, can_reach in (
+            (1, 1, True), (1, 2, False), (3, 3, True), (3, 4, False),
+            (4, 4, True), (4, 5, False), (5, 5, True), (5, 6, False), (6, 5, False),
+        ):
+            with self.subTest(target_tier=target_tier, intervening=intervening):
+                self.set_stack(self.block, 1, 1, target_tier - 1)
+                self.set_stack(self.block, 0, 1, intervening)
+                proposal = PlacementProposal('A', 1, 1, target_tier - 1, '20')
+                self.assertEqual(self.yard.manualPlacementEquipment(proposal), [rs] if can_reach else [])
+                for loader, expected in ((sl, False), (rs, can_reach)):
+                    result = self.yard.feasibility.evaluate(
+                        self.incoming, self.block, 1, 1, loader=loader,
+                        border_policy=self.yard.border_access_policies['A'],
+                    )
+                    self.assertEqual(result.equipment_access.destination_accessible, expected)
+        original_settings = self.yard.feasibility.settings
+        self.yard.feasibility.settings = replace(original_settings, reach_stacker_jump_max_target_height=0)
+        self.set_stack(self.block, 0, 1, 1)
+        self.set_stack(self.block, 1, 1, 0)
+        self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 0, '20')), [rs])
+        self.set_stack(self.block, 1, 1, 1)
+        self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 1, '20')), [])
+        self.yard.feasibility.settings = original_settings
+
+        self.set_stack(self.block, 1, 1, 4)
+        self.block.getStack(0, 1).max_tier = 5
+        self.set_stack(self.block, 0, 1, 5)
+        result = self.yard.assignContainer(self.incoming)
+        self.assertEqual(result.getBestCoordinate(), ('A', 1, 1, 4))
+        self.assertIs(result.getBestEquipment(), rs)
+        self.yard.feasibility.settings = replace(original_settings, reach_stacker_jump_max_height_difference=0)
+        self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 4, '20')), [])
+        self.yard.feasibility.settings = original_settings
+        self.yard.placeContainerWithAssignResult(result)
+        self.assertIs(self.block.getStack(1, 1).getContainer(4), self.incoming)
+
+    def test_pickup_jump_loses_clearance_when_intervening_stack_becomes_taller(self):
+        rs = self.register('RS1', 'RS')
+        self.yard.border_access_policies['A'] = BlockBorderAccessPolicy(below=False, left=False, right=False)
+        self.yard.feasibility.settings = replace(
+            self.yard.feasibility.settings, stacking_safety=False, reach_stacker_20ft_side_access=False,
+            ignore_stacks_without_legal_next_tier=False,
+        )
+        self.block.getStack(0, 1).max_tier = 5
+        self.block.getStack(1, 1).max_tier = 5
+        self.set_stack(self.block, 1, 1, 4)
+        for intervening, expected_loss in ((2, False), (3, True), (4, False)):
+            with self.subTest(intervening=intervening):
+                self.set_stack(self.block, 0, 1, intervening)
+                result = self.yard.feasibility.evaluate(
+                    self.incoming, self.block, 0, 1, loader=rs,
+                    border_policy=self.yard.border_access_policies['A'],
+                )
+                self.assertTrue(result.equipment_access.destination_accessible)
+                self.assertEqual(
+                    ReceivingLocation(1, 1, '20') in result.equipment_access.isolated_occupied_locations,
+                    expected_loss,
+                )
+                self.assertEqual(result.rejection_reason, RejectionReason.OCCUPIED_ACCESS_BLOCKED if expected_loss else None)
+
+    def test_ignoring_full_stacks_protects_placement_access_instead_of_pickup(self):
+        rs = self.register('RS1', 'RS')
+        policy = BlockBorderAccessPolicy(below=False, left=False, right=False)
+        self.yard.border_access_policies['A'] = policy
+        self.block.getStack(0, 1).max_tier = 5
+        self.block.getStack(1, 1).max_tier = 5
+        base = replace(
+            self.yard.feasibility.settings, stacking_safety=False, reach_stacker_20ft_side_access=False,
+            reach_stacker_jump_max_target_height=3,
+        )
+        target = ReceivingLocation(1, 1, '20')
+        for target_height, intervening_height, ignore_full, blocked in (
+            (4, 3, False, True),   # Filling the intervening stack cuts off pickup of tier 4.
+            (4, 3, True, False),   # Placement at tier 5 was already beyond the reach limit.
+            (3, 4, False, False),  # Pickup of tier 3 was already beyond the allowance.
+            (3, 4, True, True),    # Placement at tier 4 loses its approach over the intervening stack.
+        ):
+            with self.subTest(target_height=target_height, intervening_height=intervening_height, ignore_full=ignore_full):
+                self.set_stack(self.block, 0, 1, intervening_height)
+                self.set_stack(self.block, 1, 1, target_height)
+                self.yard.feasibility.settings = replace(base, ignore_stacks_without_legal_next_tier=ignore_full)
+                context = self.yard.feasibility.prepare_access_context(self.block, policy)
+                result = self.yard.feasibility.evaluate(
+                    self.incoming, self.block, 0, 1, loader=rs, border_policy=policy, access_context=context,
+                )
+                self.assertTrue(result.equipment_access.destination_accessible)
+                self.assertEqual(target in result.equipment_access.isolated_occupied_locations, blocked)
+                self.assertEqual(result.rejection_reason, RejectionReason.OCCUPIED_ACCESS_BLOCKED if blocked else None)
 
     def test_mixed_fleet_search_matches_independent_reference_and_reuses_contexts(self):
         self.register('SL1', 'SL')

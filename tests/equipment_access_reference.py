@@ -66,6 +66,9 @@ class EquipmentAccessRule:
             preserve_future_access: bool = True,
             twenty_foot_side_access: bool = False,
             destination_side_access: bool | None = None,
+            reach_stacker_jump_limits: tuple[int, int] | None = None,
+            destination_can_jump: bool = True,
+            occupied_access_for_placement: bool = False,
     ) -> EquipmentAccessResult:
 
         self._validate_proposal(block, proposal)
@@ -75,15 +78,17 @@ class EquipmentAccessRule:
             block, destination, reachable_before, policy,
             twenty_foot_side_access=(twenty_foot_side_access if destination_side_access is None
                                     else destination_side_access),
+            reach_stacker_jump_limits=reach_stacker_jump_limits if destination_can_jump else None,
+            receiving=True,
         )
         reachable_after = self._reachable_ground(block, policy, proposal)
         isolated = []
 
+        retained_receiving = set()
+        if preserve_future_access or occupied_access_for_placement:
+            retained_receiving = self._receiving_locations(block) & self._receiving_locations(block, proposal)
         if preserve_future_access:
-            receiving_before = self._receiving_locations(block)
-            receiving_after = self._receiving_locations(block, proposal)
-            # Only protect destinations that retain capacity afterward.
-            for location in receiving_before & receiving_after:
+            for location in retained_receiving:
                 accessible_before = self._can_serve(
                     block, location, reachable_before, policy, twenty_foot_side_access=twenty_foot_side_access,
                 )
@@ -94,6 +99,9 @@ class EquipmentAccessRule:
                     isolated.append(location)
 
         isolated_occupied = []
+        occupied_limits = reach_stacker_jump_limits
+        if occupied_limits is not None and not occupied_access_for_placement:
+            occupied_limits = (occupied_limits[0], 0)
         for row_index, row in enumerate(block.getSlots()):
             for slot_index, stack in enumerate(row):
                 if stack.occupancy() == 0 or stack.getMode() == "X":
@@ -106,10 +114,15 @@ class EquipmentAccessRule:
                 if size == "40" and slot_index % 2 == 0:
                     continue
                 location = ReceivingLocation(row_index, slot_index, size)
+                if occupied_access_for_placement and (location == destination or location not in retained_receiving):
+                    continue
                 if (self._can_serve(block, location, reachable_before, policy,
-                                   twenty_foot_side_access=twenty_foot_side_access)
+                                   twenty_foot_side_access=twenty_foot_side_access,
+                                   reach_stacker_jump_limits=occupied_limits, receiving=occupied_access_for_placement)
                         and not self._can_serve(block, location, reachable_after, policy,
-                                                twenty_foot_side_access=twenty_foot_side_access)):
+                                                twenty_foot_side_access=twenty_foot_side_access,
+                                                reach_stacker_jump_limits=occupied_limits, proposal=proposal,
+                                                receiving=occupied_access_for_placement)):
                     isolated_occupied.append(location)
 
         return EquipmentAccessResult(
@@ -251,6 +264,9 @@ class EquipmentAccessRule:
             reachable: set[Position],
             policy: BlockBorderAccessPolicy,
             *, twenty_foot_side_access: bool = False,
+            reach_stacker_jump_limits: tuple[int, int] | None = None,
+            proposal: PlacementProposal | None = None,
+            receiving: bool = False,
     ) -> bool:
         row_count = len(block.getSlots())
         working_slots = (
@@ -279,6 +295,37 @@ class EquipmentAccessRule:
                         return True
                 elif exterior_open:
                     return True
+        if reach_stacker_jump_limits is None:
+            return False
+
+        def height(position):
+            row_index, slot_index = position
+            if proposal is not None and proposal.occupies((block.getId(), row_index, slot_index)):
+                return proposal.resulting_height
+            return block.getStack(row_index, slot_index).occupiedHeight()
+
+        row, slot = location.row_index, location.slot_index
+        target = [(row, working_slot) for working_slot in working_slots]
+        lift_tier = max(map(height, target)) + receiving
+        maximum_support, extra_height = reach_stacker_jump_limits
+        if not 1 <= lift_tier <= maximum_support + 1:
+            return False
+
+        def inside(row_index, slot_index):
+            return 0 <= row_index < row_count and 0 <= slot_index < len(block.getSlots()[row_index])
+
+        directions = [(-1, 0, policy.above), (1, 0, policy.below)]
+        if location.container_size == "20" and twenty_foot_side_access:
+            directions += [(0, -1, policy.left), (0, 1, policy.right)]
+        for dr, ds, border_open in directions:
+            middle = [(r + dr, s + ds) for r, s in target]
+            if not all(inside(*position) for position in middle):
+                continue
+            if not 0 < max(map(height, middle)) < lift_tier + extra_height:
+                continue
+            working = [(r + dr, s + ds) for r, s in middle]
+            if all(position in reachable or (border_open and not inside(*position)) for position in working):
+                return True
         return False
 
 
@@ -295,6 +342,7 @@ class ReferencePlacementFeasibility(PlacementFeasibility):
     def _evaluate_equipment_access(
         self, block, proposal, policy, context=None, *, check_future,
         twenty_foot_side_access=False, destination_side_access=None,
+        reach_stacker_jump_limits=None, destination_can_jump=True,
     ):
         if policy is None:
             policy = BlockBorderAccessPolicy()
@@ -303,4 +351,7 @@ class ReferencePlacementFeasibility(PlacementFeasibility):
             preserve_future_access=check_future,
             twenty_foot_side_access=twenty_foot_side_access,
             destination_side_access=destination_side_access,
+            reach_stacker_jump_limits=reach_stacker_jump_limits,
+            destination_can_jump=destination_can_jump,
+            occupied_access_for_placement=self.settings.ignore_stacks_without_legal_next_tier,
         )
