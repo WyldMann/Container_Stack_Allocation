@@ -1313,6 +1313,29 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("max_tier", problem["message"])
         self.assertEqual(problem["sources"][0]["line"], 2)
 
+    def test_master_branch_assigns_equipment_even_without_a_starting_block(self):
+        self.payload["branch_codes"] = ["JKT74", "JKT64"]
+        self.rows["terminal_branches"].append(dict(
+            branch_id="3", terminal_id="1", branch_code="JKT64", branch_name="Second yard",
+        ))
+        self.rows["yard_blocks"].append(self.rows["yard_blocks"][0] | {
+            "block_id": "11", "branch_id": "3",
+        })
+        self.rows["master_equipment"][0]["branch_id"] = "JKT74"
+        self.rows["master_equipment"].append(dict(equipment_code="SPARE", equipment_type="SL", branch_id="JKT74"))
+        self.rows["equipment_history"].append(self.rows["equipment_history"][0] | {
+            "equipment_code": "SPARE", "branch_id": "JKT64",
+        })
+
+        assigned, other = self.preview()["branches"]
+        self.assertEqual(assigned["counts"]["master_equipment"], 2)
+        self.assertEqual(assigned["yard_map"]["equipment_codes"], ["RTG1", "SPARE"])
+        self.assertEqual(assigned["yard_map"]["blocks"][0]["equipment_codes"], ["RTG1"])
+        self.assertEqual(assigned["yard_map"]["ground_equipment_codes"], [])
+        self.assertEqual(other["counts"]["master_equipment"], 0)
+        self.assertEqual(other["yard_map"]["equipment_codes"], [])
+        self.assertEqual(other["yard_map"]["blocks"][0]["equipment_codes"], [])
+
     def test_shared_master_equipment_does_not_warn_for_other_branches(self):
         self.payload["branch_codes"] = ["JKT74", "JKT64", "SD179"]
         for branch_id, code, block_id, block_code, equipment, equipment_type in (

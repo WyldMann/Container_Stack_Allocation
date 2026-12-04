@@ -18,7 +18,7 @@ from .repository import (
 )
 
 
-def _read_datasets(make_loader, profiles, *, datasets=None, on_row_error=None):
+def _read_datasets(make_loader, profiles, *, datasets=None, on_row_error=None, equipment_branch_id=None):
     readers = {
         "terminal_branches": (BranchRepository, "read_records"),
         "yard_blocks": (Repository, "read_records"),
@@ -39,13 +39,17 @@ def _read_datasets(make_loader, profiles, *, datasets=None, on_row_error=None):
     missing = set(readers) - set(profiles)
     if missing:
         raise ConfigurationError(f"Missing mapping profiles: {sorted(missing)}")
-    return {
-        name: getattr(repository(
+    result = {}
+    for name, (repository, method) in readers.items():
+        reader = repository(
             make_loader(name), profiles[name],
             on_row_error=partial(on_row_error, name) if on_row_error is not None else None,
-        ), method)()
-        for name, (repository, method) in readers.items()
-    }
+        )
+        if name == "equipment_history":
+            result[name] = reader.read_yard_locations(branch_id=equipment_branch_id)
+        else:
+            result[name] = getattr(reader, method)()
+    return result
 
 
 def _sql_loader(connection, name, definition, *, membership_filters=()):
@@ -168,9 +172,13 @@ def load_yard_inputs(settings, *, include_shifting=True, connection=None, on_row
                 inputs.update(_read_datasets(make_loader, profiles, datasets=("yard_blocks",)))
             # None disables scoping; an empty selection must still restrict SQL.
             selected_block_ids = tuple(sorted({row["block_id"] for row in inputs.get("yard_blocks", [])}))
+        history_profile = profiles.get("equipment_history")
+        equipment_branch_id = None
+        if branch_code and history_profile is not None and history_profile.branch_kind == "id":
+            equipment_branch_id = directory.records[0]["branch_id"]
         inputs.update(_read_datasets(
             make_loader, profiles, datasets=tuple(name for name in sources if name not in inputs),
-            on_row_error=on_row_error,
+            on_row_error=on_row_error, equipment_branch_id=equipment_branch_id,
         ))
         for name in ("existing_containers", "inbound_containers"):
             if name in inputs and profiles[name].branch_kind == "code":
@@ -181,6 +189,11 @@ def load_yard_inputs(settings, *, include_shifting=True, connection=None, on_row
                 row for row in inputs["inbound_containers"]
                 if strGeneralize(row["branch_id"].strip()) in ("", branch_id)
             ]
+        if "master_equipment" in inputs:
+            inputs["master_equipment"] = directory.normalize_master_equipment(
+                inputs["master_equipment"], branch_kind=profiles["master_equipment"].branch_kind,
+                scoped=bool(branch_code),
+            )
         if "equipment_history" in inputs:
             locations = inputs["equipment_history"]
             if profiles["equipment_history"].branch_kind == "code":

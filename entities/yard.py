@@ -85,7 +85,8 @@ class Yard:
             if stack is not None:
                 stack.makeVoid()
 
-        # assigns equipments
+        # Yard membership can be known before equipment has a block location.
+        self.equipment_roster: dict[tuple[str, str], str] = {}
         self.master_loaders = []
         self.inputEquipment(equipment_input, equipment_locations_input)
 
@@ -131,6 +132,10 @@ class Yard:
         for equipment in equipment_input:
 
             equipment_code = equipment["equipment_code"]
+            equipment_type = equipment["equipment_type"]
+            assigned_branch = equipment.get("branch_id", "")
+            if assigned_branch:
+                self.equipment_roster.setdefault((assigned_branch, equipment_code), equipment_type)
 
             if equipment_code in registered_codes:
                 warnings.warn(
@@ -141,28 +146,31 @@ class Yard:
                 )
                 continue
 
-            try:
-                location_by_code = equipment_locations_input[equipment_code]
-                block = self.getBlockByCode(location_by_code[0], location_by_code[1])
-                coordinates = (self.getBlockIDbyCode(location_by_code[0], location_by_code[1]),
-                          location_by_code[2],
-                          location_by_code[3])
-            except KeyError:
+            location = equipment_locations_input.get(equipment_code)
+            if location is None:
                 continue
+            branch_id, block_code, row_index, slot_index = location
+            if assigned_branch and assigned_branch != branch_id:
+                continue
+            block = self.blocks_by_code.get((branch_id, block_code))
+            if block is None:
+                continue
+            coordinates = (block.getId(), row_index, slot_index)
 
             # if equipment is RTG
             # assumes there's only one RTG
-            if equipment["equipment_type"] == "RTG":
+            if equipment_type == "RTG":
                 block.rtg = RTG(equipment_code, coordinates)
 
             # if equipment is loader
             # can be more than one loader in one block
             else:
-                loader = Loader(equipment_code, coordinates, equipment_type=equipment["equipment_type"])
+                loader = Loader(equipment_code, coordinates, equipment_type=equipment_type)
                 block.addLoader(loader)
                 self.master_loaders.append(loader)
 
             registered_codes.add(equipment_code)
+            self.equipment_roster[(branch_id, equipment_code)] = equipment_type
 
     def loadersByBlockID(self,block_id: str) -> list[Loader]:
         return [loader for loader in self.master_loaders if loader.getCoords()[0] == block_id]

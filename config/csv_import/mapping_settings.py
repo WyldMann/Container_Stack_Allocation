@@ -78,6 +78,7 @@ SCHEMAS = {
     "inbound_containers": CONTAINER_SCHEMA,
     "master_equipment": CSVSchema(
         required=("equipment_code", "equipment_type"),
+        optional=("branch_id",),
     ),
     "equipment_history": CSVSchema(
         required=(

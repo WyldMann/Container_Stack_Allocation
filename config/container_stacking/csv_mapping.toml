@@ -7,7 +7,7 @@
 # The input files configure branch_code. Terminal/branch IDs come from terminal_branches.
 # branch_kind = "code" resolves a container or equipment BRANCH through terminal_branches.
 # Container/slot/equipment files without scope IDs inherit the selected yard blocks.
-# Container and equipment-history BRANCH contain BRANCH_CODE.
+# Container and equipment BRANCH contain BRANCH_CODE.
 
 [csv.terminal_branches]
 filter_columns = { branch_code = "BRANCH_CODE" }
@@ -158,9 +158,13 @@ pot = "POT"
 vessel_operator = "VESSEL_OPERATOR"
 
 
+[csv.master_equipment]
+branch_kind = "code"
+
 [csv.master_equipment.columns]
 equipment_code = "EQUIPMENT_CODE"
 equipment_type = "EQUIPMENT_TYPE"
+branch_id = "BRANCH" # Legacy files can omit this column.
 
 
 [csv.equipment_history]

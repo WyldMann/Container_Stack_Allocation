@@ -113,10 +113,10 @@ def prepare_scenario(payload):
         known_ids = {strGeneralize(row["branch_id"].strip()) for _, row, _ in source_records["terminal_branches"]}
         # Existing containers are validated in the selected branches. Rows in
         # a shared yard snapshot with other branch values are outside that scope.
-        for name in ("inbound_containers", "equipment_history"):
+        for name in ("inbound_containers", "master_equipment", "equipment_history"):
             for origin, row, _ in source_records[name]:
                 identity = row["branch_id"].strip().upper()
-                if name == "inbound_containers" and not identity:
+                if name in ("inbound_containers", "master_equipment") and not identity:
                     continue
                 known = known_codes if profiles[name].branch_kind == "code" else known_ids
                 if profiles[name].branch_kind == "id":
@@ -187,7 +187,7 @@ def _build_branch(branch, inputs, settings, profiles, source_records):
             if profiles[name].branch_kind == "code" and row.get("branch_id", "").strip().upper() == code:
                 row["branch_id"] = branch_id
             # A blank inbound branch intentionally belongs to each selected run.
-            if name in ("existing_containers", "inbound_containers", "equipment_history"):
+            if name in ("existing_containers", "inbound_containers", "master_equipment", "equipment_history"):
                 expected_id = branch_id if profiles[name].branch_kind == "code" else strGeneralize(branch_id)
                 if row.get("branch_id", "").strip() not in ("", expected_id):
                     continue

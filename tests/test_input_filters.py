@@ -238,6 +238,40 @@ class InputFilterTests(unittest.TestCase):
                 self.assertEqual(yard.getBlockByCode("2", "C").getRTG().getCode(), "RTG01")
                 self.assertIsNone(yard.getBlockByCode("2", "B").getRTG())
 
+    def test_master_equipment_is_scoped_before_matching_history_locations(self):
+        self.set_filters('branch_code = "JKT74"')
+        self.write_records("master_equipment", [
+            dict(equipment_code="E", equipment_type="RS", branch_id=" jkt74 "),
+            dict(equipment_code="E", equipment_type="RTG", branch_id="JKT75"),
+            dict(equipment_code="OTHER", equipment_type="SL", branch_id="JKT75"),
+        ])
+        settings = self.settings()
+        mapping = settings["mapping_files"]["csv"].read_text(encoding="utf-8")
+        for branch_kind, selected, other in (("code", "JKT74", "JKT75"), ("id", "002", "3")):
+            with self.subTest(branch_kind=branch_kind):
+                path = self.root / "equipment_mapping.toml"
+                path.write_text(mapping.replace(
+                    '[csv.equipment_history]\nbranch_kind = "code"',
+                    f'[csv.equipment_history]\nbranch_kind = "{branch_kind}"',
+                ), encoding="utf-8")
+                settings["mapping_files"]["csv"] = path
+                base = self.data["equipment_history"][0]
+                self.write_records("equipment_history", [
+                    base | dict(equipment_code="E", branch_id=selected, block_code="C"),
+                    base | dict(equipment_code="E", branch_id=other, move_time="2026-10-02 00:00:00"),
+                    base | dict(equipment_code="OTHER", branch_id=selected),
+                ])
+
+                inputs = load_yard_inputs(settings, include_shifting=False)
+                self.assertEqual(inputs["master_equipment"], [
+                    dict(equipment_code="E", equipment_type="RS", branch_id="2"),
+                ])
+                yard = Yard(inputs["yard_blocks"], equipment_input=inputs["master_equipment"],
+                            equipment_locations_input=inputs["equipment_history"])
+                loader, = yard.master_loaders
+                self.assertEqual(loader.equipment_type, "RS")
+                self.assertEqual(loader.getCoords(), ("11", 0, 0))
+
     def test_csv_parameters_and_planning_use_resolved_branch_ids(self):
         self.write_records("parameters", [
             dict(parameter_id=parameter, terminal_id=terminal, branch_id=branch)

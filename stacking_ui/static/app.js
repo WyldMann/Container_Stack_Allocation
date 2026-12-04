@@ -10,7 +10,7 @@ const descriptions = {
   removed_slots: ["Removed slots", "Locations unavailable for stacking."],
   parameters: ["Parameters", "Matching criteria and their scores."],
   yard_planning: ["Yard planning", "Parameters assigned to yard locations."],
-  master_equipment: ["Master equipment", "Equipment codes and types."],
+  master_equipment: ["Master equipment", "Equipment codes, types, and yard assignments from BRANCH."],
   equipment_history: ["Equipment locations", "Movement history used to select latest locations."]
 };
 const tomlEditors = {

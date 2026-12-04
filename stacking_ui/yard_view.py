@@ -124,4 +124,5 @@ def yard_view(yard):
             "stacks": stacks,
         })
     return {"blocks": blocks, "parameters": parameters,
+            "equipment_codes": sorted({code for _, code in yard.equipment_roster}),
             "ground_equipment_codes": sorted(loader.getCode() for loader in yard.master_loaders)}

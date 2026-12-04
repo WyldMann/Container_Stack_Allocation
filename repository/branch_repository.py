@@ -72,3 +72,21 @@ class BranchDirectory:
                 raise InputError(f"Equipment {equipment}: unknown BRANCH code {code!r}.")
             result[equipment] = (branch["branch_id"], *coordinates[1:])
         return result
+
+    def normalize_master_equipment(self, records, *, branch_kind, scoped=False):
+        branches = self.by_code if branch_kind == "code" else self.by_id
+        result = []
+        for row in records:
+            identity = row["branch_id"].strip().upper()
+            if not identity:
+                result.append(row)
+                continue
+            if branch_kind == "id":
+                identity = strGeneralize(identity)
+            branch = branches.get(identity)
+            if branch is None:
+                if scoped:
+                    continue
+                raise InputError(f"Equipment {row['equipment_code']}: unknown BRANCH {identity!r}.")
+            result.append(row | {"branch_id": branch["branch_id"]})
+        return result

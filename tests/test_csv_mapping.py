@@ -51,7 +51,7 @@ class CSVMappingLoaderTests(unittest.TestCase):
         csv_path.write_text("Code,EQUIPMENT_TYPE\nrtg01,rtg\n", encoding="utf-8")
         self.assertEqual(
             Repository(CSVLoader(csv_path), profiles["master_equipment"]).read_records(),
-            [{"equipment_code": "RTG01", "equipment_type": "RTG"}],
+            [{"equipment_code": "RTG01", "equipment_type": "RTG", "branch_id": ""}],
         )
 
     def test_invalid_definitions_are_rejected(self):
@@ -163,7 +163,7 @@ class CSVReaderMappingTests(unittest.TestCase):
                 "master_equipment",
                 {"equipment_code": "Equipment Code", "equipment_type": "Type"},
             ),
-            [{"equipment_code": "RTG01", "equipment_type": "RTG"}],
+            [{"equipment_code": "RTG01", "equipment_type": "RTG", "branch_id": ""}],
         )
 
     def test_missing_optional_headers_still_construct_a_container(self):
@@ -187,7 +187,7 @@ class CSVReaderMappingTests(unittest.TestCase):
                 Repository, "Code,EQUIPMENT_TYPE\n,RTG\n",
                 "master_equipment", {"equipment_code": "Code"},
             ),
-            [{"equipment_code": "", "equipment_type": "RTG"}],
+            [{"equipment_code": "", "equipment_type": "RTG", "branch_id": ""}],
         )
 
     def test_parameter_operation_type_columns_are_optional_and_mapped(self):

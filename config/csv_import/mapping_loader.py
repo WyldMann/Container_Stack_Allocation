@@ -66,6 +66,17 @@ def parse_mapping(document: dict, *, source: str = "csv") -> dict[str, CSVMappin
         if name == "block_settings":
             columns = {BLOCK_PRIORITY_MULTIPLIER_COLUMN: BLOCK_PRIORITY_MULTIPLIER_COLUMN.upper(), **columns}
 
+        branch_kind = definition.get("branch_kind", "code" if name == "master_equipment" else "id")
+        if branch_kind not in ("id", "code"):
+            raise ConfigurationError(f"{source}.{name}.branch_kind must be 'id' or 'code'.")
+        if branch_kind == "code":
+            if name not in {"existing_containers", "inbound_containers", "master_equipment", "equipment_history"}:
+                raise ConfigurationError(f"{source}.{name}: branch codes are supported for containers and equipment.")
+            if name != "master_equipment" and definition.get("filter_columns"):
+                raise ConfigurationError(f"{source}.{name}: branch codes are scoped through terminal_branches.")
+            if name == "master_equipment":
+                columns = {"branch_id": "BRANCH", **columns}
+
         schema = SCHEMAS[name]
         unknown_fields = set(columns) - set(schema.fields)
         if unknown_fields:
@@ -90,13 +101,6 @@ def parse_mapping(document: dict, *, source: str = "csv") -> dict[str, CSVMappin
                 )
             sources[normalized] = field
 
-        branch_kind = definition.get("branch_kind", "id")
-        if branch_kind not in ("id", "code"):
-            raise ConfigurationError(f"{source}.{name}.branch_kind must be 'id' or 'code'.")
-        if branch_kind == "code" and name not in {"existing_containers", "inbound_containers", "equipment_history"}:
-            raise ConfigurationError(f"{source}.{name}: branch codes are supported for containers and equipment history only.")
-        if branch_kind == "code" and definition.get("filter_columns"):
-            raise ConfigurationError(f"{source}.{name}: branch codes are scoped through terminal_branches.")
         profiles[name] = CSVMappingProfile(
             name=name,
             branch_kind=branch_kind,

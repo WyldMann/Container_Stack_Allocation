@@ -186,18 +186,21 @@ class YardPlanningRepository(Repository):
 class EquipmentMoveRepository(Repository):
     required_fields = ("equipment_code", "branch_id", "block_code", "row_no", "slot_no", "move_time")
 
-    def read_yard_locations(self) -> dict[str, tuple[str, str, int, int]]:
+    def read_yard_locations(self, *, branch_id: str | None = None) -> dict[str, tuple[str, str, int, int]]:
         """Match master equipment IDs and yard block codes before yard scoping."""
-        locations = self.read_locations(normalize_equipment_code=True)
+        locations = self.read_locations(normalize_equipment_code=True, branch_id=branch_id)
         return {
             equipment: (branch, strGeneralize(block), row, slot)
             for equipment, (branch, block, row, slot) in locations.items()
         }
 
-    def read_locations(self, *, normalize_equipment_code: bool = False) -> dict[str, tuple[str, str, int, int]]:
+    def read_locations(self, *, normalize_equipment_code: bool = False,
+                       branch_id: str | None = None) -> dict[str, tuple[str, str, int, int]]:
         result = {}
         timestamp_kinds = set()
         for location, record in self._iter_rows():
+            if branch_id is not None and strGeneralize(record["branch_id"].strip()) != branch_id:
+                continue
             try:
                 dt = parse_datetime(record["move_time"])
             except (ValueError, OverflowError, OSError) as error:
