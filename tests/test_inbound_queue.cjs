@@ -104,6 +104,7 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   const weight = group("Container weight difference");
   const capacity = group("Stack capacity");
   const distance = group("Equipment distance");
+  const ignorePickup = access.getByRole("switch", {name: "Ignore Pickup Accessibility", exact: true});
   const futureAccess = access.getByRole("radiogroup", {name: "Loss of access to future receiving locations"});
   const futureWeight = access.getByRole("textbox", {name: "Future access loss weight"});
   const advancedItems = [
@@ -120,7 +121,7 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
     safety.getByRole("switch", {name: "Reject placements above the tier gap limit"}),
     safety.getByRole("spinbutton", {name: "Maximum tier difference"}),
     access.getByRole("radiogroup", {name: "Loss of access to occupied stacks"}),
-    futureAccess, futureWeight,
+    ignorePickup, futureAccess, futureWeight,
     access.getByText("Future receiving access score", {exact: true}),
     weight.getByRole("switch", {name: "Score container weight difference"}),
     weight.getByText("Score model", {exact: true})
@@ -159,6 +160,8 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   await advanced.check();
   assert.equal(await futureAccess.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
   assert.equal(await futureWeight.inputValue(), "0.35");
+  await ignorePickup.uncheck();
+  assert.match(await config(), /ignore_stacks_without_legal_next_tier = false/);
   await page.reload();
   assert.equal(await advanced.isChecked(), false);
 });

@@ -121,7 +121,7 @@ const placementGroups = [
       "Check whether the placement would cut off pickup access or access to the next tier of an occupied stack."],
     "feasibility.preserve_future_access_mode": ["Loss of access to future receiving locations",
       "Check whether the placement would cut off access to locations that can receive another container."],
-    "feasibility.ignore_stacks_without_legal_next_tier": ["Ignore stacks that can’t receive another container",
+    "feasibility.ignore_stacks_without_legal_next_tier": ["Ignore Pickup Accessibility",
       "Protect access to the next legal placement on other occupied stacks. Turn off to protect pickup access."],
     ...Object.fromEntries(accessScoringOptions.map(({key, label, description}) =>
       ["heuristic." + key, [label, description]]))

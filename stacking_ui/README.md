@@ -40,7 +40,7 @@ In TOML, set `reach_stacker_20ft_side_access = true` under `[feasibility]` to en
 The setting applies to destination reachability, access preservation, and manual
 equipment selection.
 
-**Ignore stacks that can’t receive another container** protects the next legal
+**Ignore Pickup Accessibility** protects the next legal
 tier on other occupied stacks when equipment can reach it for placement. This uses
 the placement reach limits and the hard placement rules, including enforced
 tier capacity, pyramid support, and 40-foot pairing. Turning the switch off
