@@ -201,19 +201,31 @@
   align-self: center;
 }
 .simulation-actions > button,
-.simulation-actions > button[hidden] {
+.simulation-actions > button[hidden],
+.simulation-run-controls > button {
   display: inline-grid;
   place-items: center;
   max-width: 100%;
 }
 .simulation-actions > button[hidden] { visibility: hidden; }
 /* Size changing labels by their widest text while keeping the current label centered. */
-.simulation-actions > button > span,
-.simulation-actions > button[data-widest-label]::after { grid-area: 1 / 1; }
-.simulation-actions > button[data-widest-label]::after {
+.simulation-actions button > span,
+.simulation-actions button[data-widest-label]::after { grid-area: 1 / 1; }
+.simulation-actions button[data-widest-label]::after {
   content: attr(data-widest-label);
   visibility: hidden;
 }
+.simulation-run-controls { flex-wrap: nowrap; }
+.simulation-run-controls[hidden] { display: flex; visibility: hidden; }
+.simulation-delay {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.simulation-delay input { width: 4.5rem; }
+.simulation-delay:has(input:disabled) { color: #6c7974; }
+.simulation-delay input:disabled { color: #6c7974; background: #edf1ef; }
 @media (max-width: 520px) {
   .simulation-controls > strong { min-height: 2lh; }
 }

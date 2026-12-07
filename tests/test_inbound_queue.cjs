@@ -16,7 +16,7 @@ const localPython = process.platform === "win32" ? ".venv/Scripts/python.exe" : 
 const python = process.env.STACKING_TEST_PYTHON ??
   (existsSync(path.join(root, localPython)) ? path.join(root, localPython) : "python");
 
-function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = "", equipmentChoices = ""}) {
+function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = "", equipmentChoices = "", invalidPosition = 0}) {
   return JSON.parse(execFileSync(python, ["-B", "-c", [
     "import json, sys",
     "from tests.test_stacking_scenario import ScenarioTests",
@@ -27,6 +27,7 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = 
     "if sys.argv[2]: scenario.rows['inbound_containers'][0]['container_id'] = sys.argv[2]",
     "if scenario.rows['inbound_containers']: scenario.rows['inbound_containers'][0]['container_size'] = sys.argv[4]",
     "if sys.argv[5]: scenario.rows['inbound_containers'][0]['container_condition'] = sys.argv[5]",
+    "if int(sys.argv[6]): scenario.rows['inbound_containers'][int(sys.argv[6]) - 1]['container_id'] = 'OLD'",
     "if sys.argv[3]:",
     "    scenario.rows['yard_blocks'].append(scenario.rows['yard_blocks'][0] |",
     "        dict(block_id='11', block_code='B', pos_x='10'))",
@@ -43,7 +44,7 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = 
     "            left='true', right='false')]",
     "scenario.write_files()",
     "print(json.dumps(scenario.payload | {'version': 1, 'file_source': 'upload'}))"
-  ].join("\n"), String(count), firstId, equipmentChoices, firstSize, firstCondition], {cwd: root, encoding: "utf8"}));
+  ].join("\n"), String(count), firstId, equipmentChoices, firstSize, firstCondition, String(invalidPosition)], {cwd: root, encoding: "utf8"}));
 }
 
 async function openPreview(t, count, viewport = {width: 1200, height: 900}, fixture = {}) {
@@ -829,10 +830,10 @@ test("simulation action buttons keep their positions when labels and visibility 
     const layouts = [];
     for (const width of [320, 390, 1200]) {
       await page.setViewportSize({width, height: 900});
-      layouts.push(await page.locator(".simulation-actions > button").evaluateAll(buttons => {
-        const toolbar = buttons[0].closest(".simulation-controls").getBoundingClientRect();
-        return buttons.map(button => {
-          const bounds = button.getBoundingClientRect();
+      layouts.push(await page.locator(".simulation-actions > button, .simulation-run-controls > *").evaluateAll(controls => {
+        const toolbar = controls[0].closest(".simulation-controls").getBoundingClientRect();
+        return controls.map(control => {
+          const bounds = control.getBoundingClientRect();
           return [bounds.x - toolbar.x, bounds.y - toolbar.y, bounds.width, bounds.height];
         });
       }));
@@ -865,9 +866,71 @@ test("simulation action buttons keep their positions when labels and visibility 
   assert.deepEqual(await actionBounds(), initial);
 
   await assignments.selectOption("current");
+  const delay = page.getByRole("spinbutton", {name: "Delay (s)", exact: true});
+  await delay.fill("60");
+  await button(page, "Run").click();
+  await feedback(page, "2 of 3 processed · 2 placed").waitFor();
+  assert.equal(await delay.isDisabled(), true);
+  assert.deepEqual(await actionBounds(), initial);
+  await button(page, "Pause").click();
+  await page.locator(".simulation-delay input:enabled").waitFor();
+  assert.deepEqual(await actionBounds(), initial);
+
   await button(page, "Run to end").click();
   await page.getByText(/Simulation complete/).waitFor();
   assert.deepEqual(await actionBounds(), initial);
+});
+
+test("timed run focuses the next placement during the configured delay", async t => {
+  const page = await openPreview(t, 5, undefined, {firstSize: "40", invalidPosition: 2});
+  const run = button(page, "Run");
+  const pause = button(page, "Pause");
+  const delay = page.getByRole("spinbutton", {name: "Delay (s)", exact: true});
+  const selectedSuggestion = page.locator('.yard-tile.yard-trace-winner[aria-pressed="true"]');
+  async function expectNextPlacement(position) {
+    await page.locator(".simulation-outcome [role=status]").filter({hasText: "#" + position + " NEW0" + position}).waitFor();
+    assert.match(await selectedSuggestion.getAttribute("aria-description"), /Suggested placement/);
+  }
+  await run.waitFor();
+  assert.match(await selectedSuggestion.getAttribute("class"), /yard-trace-pair/);
+  assert.equal(await delay.inputValue(), "1");
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.evaluate(() => {
+    const step = globalThis.stepStackingSimulation;
+    globalThis.requestedSteps = [];
+    globalThis.stepStackingSimulation = request => {
+      requestedSteps.push(request.position);
+      return step(request);
+    };
+  });
+  const requestedSteps = () => page.evaluate(() => globalThis.requestedSteps);
+
+  await run.evaluate(button => button.click());
+  await expectNextPlacement(3);
+  assert.doesNotMatch(await selectedSuggestion.getAttribute("class"), /yard-trace-pair/);
+  assert.equal(await pause.isEnabled(), true);
+  assert.equal(await delay.isDisabled(), true);
+  await page.clock.runFor(999);
+  assert.deepEqual(await requestedSteps(), [1, 2]);
+  await page.clock.runFor(1);
+  await expectNextPlacement(4);
+
+  await pause.evaluate(button => button.click());
+  await page.locator(".simulation-delay input:enabled").waitFor();
+  await page.clock.runFor(5000);
+  assert.deepEqual(await requestedSteps(), [1, 2, 3]);
+
+  await delay.fill("0.25");
+  await run.evaluate(button => button.click());
+  await expectNextPlacement(5);
+  await page.clock.runFor(249);
+  assert.deepEqual(await requestedSteps(), [1, 2, 3, 4]);
+  await page.clock.runFor(1);
+  await feedback(page, "5 of 5 processed · 4 placed").waitFor();
+  await page.clock.runFor(250);
+  await feedback(page, "Simulation complete · 4 placed · 0 unplaced · 1 invalid").waitFor();
+  assert.deepEqual(await requestedSteps(), [1, 2, 3, 4, 5]);
 });
 
 test("using the selected 40 ft pair matches selecting its coordinate from the dropdowns", async t => {

@@ -308,8 +308,11 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    returns to the engine's location, which **Place container** commits.
    **View trace** shows the engine recommendation and committed alternate, and
    **Save yard CSV** exports the actual placement. When a row is invalid or has no
-   qualifying location, **Skip container** advances the queue. **Run to end**
-   starts with the displayed assignment and processes later rows automatically. Each placement marks
+   qualifying location, **Skip container** advances the queue. **Run** starts with
+   the displayed assignment, then focuses the yard map on the next destination
+   during the delay. The delay defaults to 1 second. Select **Pause** to stop
+   before the next placement and change **Delay (s)**.
+   **Run to end** processes the queue without a delay. Each placement marks
    the destination on the map with its tier. A 40 ft stack spans both slots
    as one tile. Use **View assignment** to revisit completed rows or return to
    the current suggestion. The current container's map view focuses on its

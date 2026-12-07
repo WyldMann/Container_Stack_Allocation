@@ -467,6 +467,21 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   const {button: runToEnd, text: runToEndText} = simulationAction(runToEndLabel, runToEndLabel, "run-to-end");
   const viewTrace = el("button", "View trace", "secondary");
   viewTrace.type = "button";
+  const {button: runButton, text: runText} = simulationAction("Run", "Pause");
+  const delay = el("input");
+  delay.type = "number";
+  delay.required = true;
+  delay.min = "0";
+  delay.max = String(2147483647 / 1000); // Browser timers use a signed 32-bit millisecond delay.
+  delay.step = "any";
+  delay.value = run.delaySeconds ?? 1;
+  delay.addEventListener("change", () => {
+    if (delay.validity.valid) run.delaySeconds = delay.valueAsNumber;
+  });
+  const delayLabel = el("label", "Delay (s)", "simulation-delay");
+  delayLabel.append(delay);
+  const runControls = el("div", undefined, "simulation-run-controls actions");
+  runControls.append(runButton, delayLabel);
   const compare = el("button", "Compare yard", "secondary");
   compare.type = "button";
   const snapshotPicker = el("input");
@@ -474,7 +489,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   snapshotPicker.accept = ".csv";
   snapshotPicker.hidden = true;
   const buttons = el("div", undefined, "simulation-actions actions");
-  buttons.append(next, chooseAlternate, viewTrace, runToEnd, compare);
+  buttons.append(next, chooseAlternate, viewTrace, runControls, runToEnd, compare);
   controls.append(progress, buttons);
   const outcome = el("div", undefined, "simulation-outcome");
   const traceLabel = el("label", undefined, "simulation-trace-picker");
@@ -535,6 +550,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   let suggestionError = "";
   let choosingAlternate = false;
   let manualDestination = null;
+  let pauseRun = null;
   async function loadSuggestion({yardEdited = false} = {}) {
     const keepManual = yardEdited && choosingAlternate;
     run.suggestion = null;
@@ -542,7 +558,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     choosingAlternate = false;
     suggestionError = "";
     tracePicker.value = "current";
-    showTrace(yardEdited);
+    if (!pauseRun) showTrace(yardEdited);
     try {
       run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code});
     } catch (error) {
@@ -586,10 +602,14 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     showTrace();
   });
 
+  function suggestedLocation(suggestion) {
+    return suggestion?.calculation?.candidates.find(candidate => candidate.selected);
+  }
+
   function showTrace(preserveSelection = false) {
     const current = tracePicker.value === "current";
     const trace = current ? run.suggestion : run.traces[Number(tracePicker.value)];
-    const winner = current ? trace?.calculation?.candidates.find(candidate => candidate.selected) : null;
+    const winner = current ? suggestedLocation(trace) : null;
     const manual = current ? manualDestination : trace?.manual_destination;
     const alternate = manual ?? trace?.calculation?.candidates.find(candidate => candidate.candidate_rank === trace.alternate_rank);
     const canChoose = current && Boolean(trace?.calculation);
@@ -603,11 +623,11 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     next.hidden = !current || (!trace && !suggestionError);
     next.classList.toggle("secondary", Boolean(manualMode || winner));
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
-    for (const button of [next, runToEnd]) {
+    for (const button of [next, runButton, runToEnd]) {
       if (manualIncomplete || button.dataset.accessLocked === "true") button.disabled = manualIncomplete;
       button.dataset.accessLocked = String(manualIncomplete);
     }
-    runToEnd.hidden = !current || !trace;
+    runControls.hidden = runToEnd.hidden = !pauseRun && (!current || !trace);
     if (!trace) {
       nextText.textContent = "Retry suggestion";
       status.classList.toggle("not-ready", Boolean(suggestionError));
@@ -651,19 +671,13 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
 
   function updateProgress() {
     const unplaced = run.processed - run.placed - run.invalid;
-    progress.textContent = !branch.queue.length ? "No containers to process." : finished() ?
+    progress.textContent = !branch.queue.length ? "No containers to process." : finished() && !pauseRun ?
       "Simulation complete · " + run.placed + " placed · " + unplaced + " unplaced · " + run.invalid + " invalid" :
       run.processed + " of " + branch.queue.length + " processed · " + run.placed + " placed";
   }
 
-  async function update() {
-    reorder?.refresh();
-    refreshDetails();
-    map.setBlockSettingsEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
+  function revealQueuePosition() {
     const done = finished();
-    updateProgress();
-    compare.hidden = !done || !run.last || typeof globalThis.compareStackingYard !== "function";
-    map.element.querySelector("h3").textContent = done && run.last ? "Final yard map" : "Yard map";
     const card = track.children[done ? run.processed - 1 : run.processed];
     if (card) {
       if (!done) card.setAttribute("aria-current", "step");
@@ -674,10 +688,21 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       if (track.isConnected) revealCurrent();
       else requestAnimationFrame(revealCurrent);
     }
+  }
+
+  async function update() {
+    reorder?.refresh();
+    refreshDetails();
+    map.setBlockSettingsEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
+    const done = finished();
+    updateProgress();
+    compare.hidden = !done || !run.last || typeof globalThis.compareStackingYard !== "function";
+    map.element.querySelector("h3").textContent = done && run.last ? "Final yard map" : "Yard map";
+    revealQueuePosition();
     viewTrace.hidden = traceLabel.hidden = !run.last;
     outcome.hidden = done && !run.last;
     if (outcome.hidden) {
-      next.hidden = chooseAlternate.hidden = runToEnd.hidden = true;
+      next.hidden = chooseAlternate.hidden = runControls.hidden = runToEnd.hidden = true;
       map.showTrace(null);
       return;
     }
@@ -768,36 +793,80 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
   }
 
-  function advance(toEnd) {
+  function advance(mode) {
     if (busy || map.blockSettingsBusy()) return;
+    const timed = mode === "timed";
+    const toEnd = mode === "toEnd";
+    if (timed && !delay.reportValidity()) return;
+    const delayMs = delay.valueAsNumber * 1000;
     const displaced = displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
     return action(async () => {
+      let paused = false;
+      let endDelay = null;
+      let delayPending = false;
       track.inert = true;
-      if (toEnd) {
-        runToEndText.textContent = "Running…";
-        map.showTrace(null);
+      if (timed) {
+        pauseRun = () => {
+          paused = true;
+          runButton.disabled = true;
+          endDelay?.();
+        };
+        runText.textContent = "Pause";
       }
+      if (toEnd) runToEndText.textContent = "Running…";
       try {
-        while (!finished()) {
+        if (toEnd) map.showTrace(null);
+        while (!paused && !finished()) {
           await stepForward();
-          if (!toEnd) break;
+          if (mode === "single") break;
           updateProgress();
+          if (!timed) continue;
+
+          revealQueuePosition();
+          viewTrace.hidden = traceLabel.hidden = false;
+          const done = finished();
+          if (done) {
+            tracePicker.value = String(run.processed - 1);
+            showTrace();
+          } else {
+            await loadSuggestion();
+            if (!run.suggestion) throw new Error(suggestionError || "The next assignment is unavailable.");
+          }
+
+          delayPending ||= Boolean(run.last.placement);
+          // Rows with no destination can advance while finding the next placement to display.
+          if (paused || !delayPending || (!done && !suggestedLocation(run.suggestion))) continue;
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, delayMs);
+            endDelay = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          endDelay = null;
+          delayPending = false;
         }
       } finally {
         track.inert = false;
         runToEndText.textContent = runToEndLabel;
+        if (timed) {
+          pauseRun = null;
+          runButton.disabled = true;
+          runText.textContent = "Run";
+        }
         await update();
       }
     }, (text, error) => {
       outcome.hidden = false;
       status.textContent = text;
       status.classList.toggle("not-ready", error);
-    });
+    }, {keepEnabled: timed ? runButton : null});
   }
 
-  next.addEventListener("click", () => run.suggestion ? advance(false) : action(loadSuggestion));
-  runToEnd.addEventListener("click", () => advance(true));
+  next.addEventListener("click", () => run.suggestion ? advance("single") : action(loadSuggestion));
+  runButton.addEventListener("click", () => pauseRun ? pauseRun() : advance("timed"));
+  runToEnd.addEventListener("click", () => advance("toEnd"));
   await update();
   return root;
 }
