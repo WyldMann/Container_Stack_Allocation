@@ -134,6 +134,7 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   );
   const initial = await config();
   assert.equal(await advanced.isChecked(), false);
+  assert.equal(await ignorePickup.isChecked(), true);
   for (const item of advancedItems) assert.equal(await item.isVisible(), false);
   for (const item of basicItems) assert.equal(await item.isVisible(), true);
   const fullWidth = (await weight.boundingBox()).width;
