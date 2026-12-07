@@ -79,7 +79,7 @@
   background: #edf1ef;
   border-color: var(--border);
 }
-.inbound-edit-dialog {
+.inbound-edit-dialog, .simulation-run-dialog {
   box-sizing: border-box;
   width: min(620px, calc(100% - 24px));
   max-height: calc(100% - 24px);
@@ -89,10 +89,13 @@
   border-radius: 12px;
   color: inherit;
 }
-.inbound-edit-dialog::backdrop { background: rgb(19 43 59 / 40%); }
-.inbound-edit-dialog h4 { font-size: 18px; margin: 0 0 12px; }
-.inbound-edit-dialog .actions { margin-top: 16px; }
+.inbound-edit-dialog::backdrop, .simulation-run-dialog::backdrop { background: rgb(19 43 59 / 40%); }
+:is(.inbound-edit-dialog, .simulation-run-dialog) h4 { font-size: 18px; margin: 0 0 12px; }
+:is(.inbound-edit-dialog, .simulation-run-dialog) .actions { margin-top: 16px; }
 .inbound-edit-dialog p:empty { display: none; }
+.simulation-run-dialog { width: min(400px, calc(100% - 24px)); }
+.simulation-run-dialog label { display: grid; gap: 4px; font-size: 13px; }
+.simulation-run-dialog p { margin: 12px 0 0; font-size: 13px; }
 .inbound-track {
   --queue-gap: 14px;
   display: flex;

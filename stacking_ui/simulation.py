@@ -18,6 +18,8 @@ from utils import parse_optional_finite_float, strGeneralize
 from .scenario import inbound_queue_row
 from .yard_view import block_equipment_codes, stack_view, stacking_start_view
 
+USE_CURRENT_SUGGESTION = object()
+
 
 CONTAINER_EXPORT_COLUMNS = {
     "container_id": "CONTNO", "branch_id": "BRANCH", "block_code": "BLOK",
@@ -457,15 +459,21 @@ class Simulation:
         equipment = yard.manualPlacementEquipment(proposal, preferred_first=preferred_first)
         return [item.getCode() for item in equipment]
 
-    def step(self, simulation_id, branch_code, position, suggestion_id=None, alternate_rank=None, manual_destination=None):
+    def step(
+        self, simulation_id, branch_code, position, suggestion_id=None, alternate_rank=None, manual_destination=None,
+        *, forced_equipment_code=USE_CURRENT_SUGGESTION,
+    ):
         branch = self._active_branch(simulation_id, branch_code)
         manual = manual_destination is not None
+        choose_equipment = forced_equipment_code is not USE_CURRENT_SUGGESTION
         if type(position) is not int:
             raise SimulationError("An inbound queue position is required.")
         if alternate_rank is not None and (type(alternate_rank) is not int or alternate_rank < 2 or not suggestion_id):
             raise SimulationError("Choose an alternate location from the current assignment.")
         if manual and (not suggestion_id or alternate_rank is not None):
             raise SimulationError("Choose one manual location for the current container.")
+        if choose_equipment and suggestion_id is not None:
+            raise SimulationError("Choose equipment before confirming the assignment.")
 
         previous = self.last_steps.get(branch_code)
         if previous and position == previous["row"]["position"]:
@@ -475,12 +483,17 @@ class Simulation:
                 raise SimulationError("This container has already been processed at a different location.")
             if manual and manual_destination != previous.get("manual_destination"):
                 raise SimulationError("This container has already been processed at a different location.")
+            if choose_equipment and forced_equipment_code != previous["forced_equipment_code"]:
+                raise SimulationError("This container has already been processed with a different equipment choice.")
             return previous
         next_position = previous["row"]["position"] + 1 if previous else 1
         if position != next_position or position > len(branch["queue"]):
             raise SimulationError("That row is outside the next step of this simulation.")
 
-        suggestion = self._current_suggestion(simulation_id, branch_code)
+        if choose_equipment:
+            suggestion = self.suggest(simulation_id, branch_code, forced_equipment_code=forced_equipment_code)
+        else:
+            suggestion = self._current_suggestion(simulation_id, branch_code)
         if suggestion_id is not None and suggestion_id != suggestion["suggestion_id"]:
             raise SimulationError("The current suggestion has changed.")
         row = dict(suggestion["row"])

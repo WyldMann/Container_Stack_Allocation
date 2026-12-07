@@ -557,7 +557,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   let choosingAlternate = false;
   let manualDestination = null;
   let pauseRun = null;
-  async function loadSuggestion({yardEdited = false} = {}) {
+  async function loadSuggestion({yardEdited = false, batchEquipmentCode} = {}) {
     const keepManual = yardEdited && choosingAlternate;
     if (run.equipmentChoice?.inputPosition !== branch.queue[run.processed]?.input_position) {
       run.equipmentChoice = null;
@@ -569,8 +569,9 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     tracePicker.value = "current";
     if (!pauseRun) showTrace(yardEdited);
     try {
+      const equipmentCode = batchEquipmentCode === undefined ? run.equipmentChoice?.code ?? null : batchEquipmentCode;
       run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code,
-        forced_equipment_code: run.equipmentChoice?.code ?? null});
+        forced_equipment_code: equipmentCode});
     } catch (error) {
       suggestionError = error.message;
     }
@@ -787,15 +788,17 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }, queue.report);
   }
 
-  async function stepForward() {
+  async function stepForward(batchEquipmentCode) {
+    const chooseEquipment = batchEquipmentCode !== undefined && !manualDestination &&
+      run.suggestion?.forced_equipment_code !== batchEquipmentCode;
+    const request = {id, branch: branch.branch_code, position: run.processed + 1, manual_destination: manualDestination};
+    if (chooseEquipment) request.forced_equipment_code = batchEquipmentCode;
+    else request.suggestion_id = run.suggestion?.suggestion_id;
     let step;
     try {
-      step = await globalThis.stepStackingSimulation({
-        id, branch: branch.branch_code, position: run.processed + 1, suggestion_id: run.suggestion?.suggestion_id,
-        manual_destination: manualDestination
-      });
+      step = await globalThis.stepStackingSimulation(request);
     } catch (error) {
-      if (manualDestination !== null) run.suggestion = null;
+      if (chooseEquipment || manualDestination !== null) run.suggestion = null;
       throw error;
     }
     const card = track.children[run.processed];
@@ -829,11 +832,52 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
   }
 
-  function advance(mode) {
+  function promptRun(mode) {
+    if (busy || map.blockSettingsBusy() || finished()) return;
+    if (mode === "timed" && !delay.reportValidity()) return;
+    const title = "Equipment for this run";
+    const dialog = el("dialog", undefined, "simulation-run-dialog");
+    dialog.setAttribute("aria-label", title);
+    const form = el("form");
+    const select = el("select");
+    const automatic = el("option", "Use engine-recommended equipment");
+    automatic.value = "";
+    select.append(automatic);
+    if (equipmentCodes.length) {
+      const forced = el("optgroup");
+      forced.label = "Force one machine for the run";
+      forced.append(...equipmentCodes.map(code => el("option", code)));
+      select.append(forced);
+    }
+    const equipmentLabel = el("label", "Equipment");
+    equipmentLabel.append(select);
+    form.append(equipmentLabel);
+    if (manualDestination) form.append(el("p", "The current manual placement will use its selected equipment."));
+    const start = el("button", "Start run");
+    start.type = "submit";
+    const cancel = el("button", "Cancel", "secondary");
+    cancel.type = "button";
+    const actions = el("div", undefined, "actions");
+    actions.append(start, cancel);
+    form.append(actions);
+    dialog.append(el("h4", title), form);
+
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      dialog.close();
+      advance(mode, select.value || null);
+    });
+    root.append(dialog);
+    dialog.showModal();
+    select.focus();
+  }
+
+  function advance(mode, batchEquipmentCode) {
     if (busy || map.blockSettingsBusy()) return;
     const timed = mode === "timed";
     const toEnd = mode === "toEnd";
-    if (timed && !delay.reportValidity()) return;
     const delayMs = delay.valueAsNumber * 1000;
     const displaced = displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
@@ -854,7 +898,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       try {
         if (toEnd) map.showTrace(null);
         while (!paused && !finished()) {
-          await stepForward();
+          await stepForward(batchEquipmentCode);
           if (mode === "single") break;
           updateProgress();
           if (!timed) continue;
@@ -866,7 +910,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
             tracePicker.value = String(run.processed - 1);
             showTrace();
           } else {
-            await loadSuggestion();
+            await loadSuggestion({batchEquipmentCode});
             if (!run.suggestion) throw new Error(suggestionError || "The next assignment is unavailable.");
           }
 
@@ -890,6 +934,9 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
           pauseRun = null;
           runButton.disabled = true;
           runText.textContent = "Run";
+          if (run.suggestion && run.suggestion.forced_equipment_code !== (run.equipmentChoice?.code ?? null)) {
+            run.suggestion = null;
+          }
         }
         await update();
       }
@@ -901,8 +948,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   next.addEventListener("click", () => run.suggestion ? advance("single") : action(loadSuggestion));
-  runButton.addEventListener("click", () => pauseRun ? pauseRun() : advance("timed"));
-  runToEnd.addEventListener("click", () => advance("toEnd"));
+  runButton.addEventListener("click", () => pauseRun ? pauseRun() : promptRun("timed"));
+  runToEnd.addEventListener("click", () => promptRun("toEnd"));
   await update();
   return root;
 }

@@ -94,6 +94,7 @@ async function openPreview(t, count, viewport = {width: 1200, height: 900}, fixt
 const button = (page, name) => page.getByRole("button", {name, exact: true});
 const cardIds = page => page.locator(".inbound-card strong");
 const feedback = (page, text) => page.getByText(text, {exact: true});
+const runEquipmentDialog = page => page.getByRole("dialog", {name: "Equipment for this run"});
 
 test("Advanced Settings defaults off and toggles visibility without changing placement settings", async t => {
   const page = await openPreview(t, 1);
@@ -869,6 +870,7 @@ test("simulation action buttons keep their positions when labels and visibility 
   const delay = page.getByRole("spinbutton", {name: "Delay (s)", exact: true});
   await delay.fill("60");
   await button(page, "Run").click();
+  await button(runEquipmentDialog(page), "Start run").click();
   await feedback(page, "2 of 3 processed · 2 placed").waitFor();
   assert.equal(await delay.isDisabled(), true);
   assert.deepEqual(await actionBounds(), initial);
@@ -877,6 +879,7 @@ test("simulation action buttons keep their positions when labels and visibility 
   assert.deepEqual(await actionBounds(), initial);
 
   await button(page, "Run to end").click();
+  await button(runEquipmentDialog(page), "Start run").click();
   await page.getByText(/Simulation complete/).waitFor();
   assert.deepEqual(await actionBounds(), initial);
 });
@@ -907,6 +910,7 @@ test("timed run focuses the next placement during the configured delay", async t
   const requestedSteps = () => page.evaluate(() => globalThis.requestedSteps);
 
   await run.evaluate(button => button.click());
+  await button(runEquipmentDialog(page), "Start run").evaluate(button => button.click());
   await expectNextPlacement(3);
   assert.doesNotMatch(await selectedSuggestion.getAttribute("class"), /yard-trace-pair/);
   assert.equal(await pause.isEnabled(), true);
@@ -923,6 +927,7 @@ test("timed run focuses the next placement during the configured delay", async t
 
   await delay.fill("0.25");
   await run.evaluate(button => button.click());
+  await button(runEquipmentDialog(page), "Start run").evaluate(button => button.click());
   await expectNextPlacement(5);
   await page.clock.runFor(249);
   assert.deepEqual(await requestedSteps(), [1, 2, 3, 4]);
@@ -932,6 +937,49 @@ test("timed run focuses the next placement during the configured delay", async t
   await feedback(page, "Simulation complete · 4 placed · 0 unplaced · 1 invalid").waitFor();
   assert.deepEqual(await requestedSteps(), [1, 2, 3, 4, 5]);
 });
+
+for (const mode of ["Run", "Run to end"]) {
+  test(mode + " prompts before using one machine for every assignment", async t => {
+    const page = await openPreview(t, 3, undefined, {equipmentChoices: "open"});
+    const run = button(page, mode);
+    const dialog = runEquipmentDialog(page);
+    const equipment = dialog.getByRole("combobox", {name: "Equipment", exact: true});
+    await run.click();
+    assert.equal(await equipment.locator("option:checked").textContent(), "Use engine-recommended equipment");
+    await equipment.selectOption("RTG2");
+    await button(dialog, "Cancel").click();
+    await dialog.waitFor({state: "hidden"});
+    await feedback(page, "0 of 3 processed · 0 placed").waitFor();
+
+    await page.evaluate(() => {
+      const step = globalThis.stepStackingSimulation;
+      globalThis.batchPlacements = [];
+      globalThis.stepStackingSimulation = async request => {
+        const outcome = await step(request);
+        batchPlacements.push([outcome.forced_equipment_code, outcome.placement?.equipment, outcome.placement?.block]);
+        return outcome;
+      };
+    });
+    const delay = page.getByRole("spinbutton", {name: "Delay (s)", exact: true});
+    if (mode === "Run") await delay.fill("60");
+    await run.click();
+    await equipment.selectOption("RTG2");
+    await button(dialog, "Start run").click();
+    if (mode === "Run") {
+      const suggestedEquipment = page.getByRole("combobox", {name: "Suggested assignment equipment", exact: true});
+      await suggestedEquipment.locator("option:checked").filter({hasText: /^RTG2$/}).waitFor({state: "attached"});
+      await button(page, "Pause").click();
+      await suggestedEquipment.locator('option:checked[value=""]').waitFor({state: "attached"});
+      await delay.fill("0");
+      await run.click();
+      await equipment.selectOption("RTG2");
+      await button(dialog, "Start run").click();
+    }
+    await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
+    assert.deepEqual(await page.evaluate(() => globalThis.batchPlacements),
+      Array.from({length: 3}, () => ["RTG2", "RTG2", "B"]));
+  });
+}
 
 test("using the selected 40 ft pair matches selecting its coordinate from the dropdowns", async t => {
   const page = await openPreview(t, 0);

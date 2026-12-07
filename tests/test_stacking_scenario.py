@@ -438,6 +438,30 @@ class ScenarioTests(unittest.TestCase):
         result = session.request(step | {"suggestion_id": restored["suggestion_id"]})
         self.assertEqual(result["placement"]["equipment"], "RTG1")
 
+    def test_run_step_can_choose_equipment_independently_of_the_displayed_suggestion(self):
+        self.rows["master_equipment"].append(dict(equipment_code="SL1", equipment_type="SL"))
+        self.rows["equipment_history"].append(self.rows["equipment_history"][0] | {"equipment_code": "SL1"})
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        first = session.request({"op": "suggest", **request})
+        self.assertEqual(first["recommended_equipment"], "RTG1")
+
+        step = {"op": "step", "position": 1, "forced_equipment_code": "SL1", **request}
+        placed = session.request(step)
+        self.assertNotEqual(placed["suggestion_id"], first["suggestion_id"])
+        self.assertEqual(placed["placement"]["equipment"], "SL1")
+        self.assertEqual(session.request(step), placed)
+        with self.assertRaisesRegex(SimulationError, "processed with a different equipment choice"):
+            session.request(step | {"forced_equipment_code": None})
+
+        forced = session.request({"op": "suggest", "forced_equipment_code": "SL1", **request})
+        automatic = session.request(step | {"position": 2, "forced_equipment_code": None})
+        self.assertNotEqual(automatic["suggestion_id"], forced["suggestion_id"])
+        self.assertIsNone(automatic["forced_equipment_code"])
+        self.assertEqual(automatic["placement"]["equipment"], "RTG1")
+
     def test_alternate_placement_uses_the_current_candidate_and_exports_its_coordinate(self):
         session = SimulationSession()
         preview = session.request({"op": "preview", "draft": self.payload})
