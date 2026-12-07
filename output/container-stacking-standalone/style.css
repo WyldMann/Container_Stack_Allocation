@@ -79,7 +79,7 @@
   background: #edf1ef;
   border-color: var(--border);
 }
-.inbound-edit-dialog {
+.inbound-edit-dialog, .simulation-run-dialog {
   box-sizing: border-box;
   width: min(620px, calc(100% - 24px));
   max-height: calc(100% - 24px);
@@ -89,10 +89,13 @@
   border-radius: 12px;
   color: inherit;
 }
-.inbound-edit-dialog::backdrop { background: rgb(19 43 59 / 40%); }
-.inbound-edit-dialog h4 { font-size: 18px; margin: 0 0 12px; }
-.inbound-edit-dialog .actions { margin-top: 16px; }
+.inbound-edit-dialog::backdrop, .simulation-run-dialog::backdrop { background: rgb(19 43 59 / 40%); }
+:is(.inbound-edit-dialog, .simulation-run-dialog) h4 { font-size: 18px; margin: 0 0 12px; }
+:is(.inbound-edit-dialog, .simulation-run-dialog) .actions { margin-top: 16px; }
 .inbound-edit-dialog p:empty { display: none; }
+.simulation-run-dialog { width: min(400px, calc(100% - 24px)); }
+.simulation-run-dialog label { display: grid; gap: 4px; font-size: 13px; }
+.simulation-run-dialog p { margin: 12px 0 0; font-size: 13px; }
 .inbound-track {
   --queue-gap: 14px;
   display: flex;
@@ -201,19 +204,31 @@
   align-self: center;
 }
 .simulation-actions > button,
-.simulation-actions > button[hidden] {
+.simulation-actions > button[hidden],
+.simulation-run-controls > button {
   display: inline-grid;
   place-items: center;
   max-width: 100%;
 }
 .simulation-actions > button[hidden] { visibility: hidden; }
 /* Size changing labels by their widest text while keeping the current label centered. */
-.simulation-actions > button > span,
-.simulation-actions > button[data-widest-label]::after { grid-area: 1 / 1; }
-.simulation-actions > button[data-widest-label]::after {
+.simulation-actions button > span,
+.simulation-actions button[data-widest-label]::after { grid-area: 1 / 1; }
+.simulation-actions button[data-widest-label]::after {
   content: attr(data-widest-label);
   visibility: hidden;
 }
+.simulation-run-controls { flex-wrap: nowrap; }
+.simulation-run-controls[hidden] { display: flex; visibility: hidden; }
+.simulation-delay {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.simulation-delay input { width: 4.5rem; }
+.simulation-delay:has(input:disabled) { color: #6c7974; }
+.simulation-delay input:disabled { color: #6c7974; background: #edf1ef; }
 @media (max-width: 520px) {
   .simulation-controls > strong { min-height: 2lh; }
 }
@@ -231,6 +246,15 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.simulation-assignment-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 16px 0 8px;
+}
+.simulation-assignment-heading h3 { margin: 0; }
+.simulation-assignment-heading select { min-width: 0; padding: 4px 8px; font-size: 13px; }
 .yard-comparison {
   margin: 8px 0 14px;
   padding: 12px 16px;

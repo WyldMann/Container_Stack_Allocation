@@ -226,11 +226,13 @@ function changed() {
   $("results").replaceChildren(el("div", "Inputs changed. Generate a new preview to review them.", "empty"));
 }
 
-async function action(task, report = message) {
+async function action(task, report = message, {keepEnabled} = {}) {
   if (busy) return;
   busy = true;
   const controls = document.querySelectorAll("button:enabled,input:enabled,textarea:enabled,select:enabled");
-  controls.forEach(node => node.disabled = true);
+  controls.forEach(node => {
+    if (node !== keepEnabled) node.disabled = true;
+  });
   try {
     await task();
   } catch (error) {

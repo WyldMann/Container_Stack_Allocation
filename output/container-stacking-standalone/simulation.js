@@ -467,6 +467,21 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   const {button: runToEnd, text: runToEndText} = simulationAction(runToEndLabel, runToEndLabel, "run-to-end");
   const viewTrace = el("button", "View trace", "secondary");
   viewTrace.type = "button";
+  const {button: runButton, text: runText} = simulationAction("Run", "Pause");
+  const delay = el("input");
+  delay.type = "number";
+  delay.required = true;
+  delay.min = "0";
+  delay.max = String(2147483647 / 1000); // Browser timers use a signed 32-bit millisecond delay.
+  delay.step = "any";
+  delay.value = run.delaySeconds ?? 1;
+  delay.addEventListener("change", () => {
+    if (delay.validity.valid) run.delaySeconds = delay.valueAsNumber;
+  });
+  const delayLabel = el("label", "Delay (s)", "simulation-delay");
+  delayLabel.append(delay);
+  const runControls = el("div", undefined, "simulation-run-controls actions");
+  runControls.append(runButton, delayLabel);
   const compare = el("button", "Compare yard", "secondary");
   compare.type = "button";
   const snapshotPicker = el("input");
@@ -474,7 +489,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   snapshotPicker.accept = ".csv";
   snapshotPicker.hidden = true;
   const buttons = el("div", undefined, "simulation-actions actions");
-  buttons.append(next, chooseAlternate, viewTrace, runToEnd, compare);
+  buttons.append(next, chooseAlternate, viewTrace, runControls, runToEnd, compare);
   controls.append(progress, buttons);
   const outcome = el("div", undefined, "simulation-outcome");
   const traceLabel = el("label", undefined, "simulation-trace-picker");
@@ -483,11 +498,17 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   currentOption.value = "current";
   tracePicker.append(currentOption);
   traceLabel.append(el("strong", "View assignment"), tracePicker);
+  const assignmentHeading = el("div", undefined, "simulation-assignment-heading");
   const heading = el("h3");
+  const equipmentPicker = el("select");
+  equipmentPicker.setAttribute("aria-label", "Suggested assignment equipment");
+  equipmentPicker.hidden = true;
+  const equipmentCodes = [...new Set(branch.yard_map.blocks.flatMap(block => block.equipment_codes ?? []))].sort();
+  assignmentHeading.append(heading, equipmentPicker);
   const status = el("p");
   status.setAttribute("role", "status");
   const details = el("div");
-  outcome.append(heading, traceLabel, picker.element, status, details);
+  outcome.append(assignmentHeading, traceLabel, picker.element, status, details);
   const comparison = el("div", undefined, "yard-comparison");
   const comparisonStatus = el("p");
   comparisonStatus.setAttribute("role", "status");
@@ -535,16 +556,22 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   let suggestionError = "";
   let choosingAlternate = false;
   let manualDestination = null;
-  async function loadSuggestion({yardEdited = false} = {}) {
+  let pauseRun = null;
+  async function loadSuggestion({yardEdited = false, batchEquipmentCode} = {}) {
     const keepManual = yardEdited && choosingAlternate;
+    if (run.equipmentChoice?.inputPosition !== branch.queue[run.processed]?.input_position) {
+      run.equipmentChoice = null;
+    }
     run.suggestion = null;
     manualDestination = null;
     choosingAlternate = false;
     suggestionError = "";
     tracePicker.value = "current";
-    showTrace(yardEdited);
+    if (!pauseRun) showTrace(yardEdited);
     try {
-      run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code});
+      const equipmentCode = batchEquipmentCode === undefined ? run.equipmentChoice?.code ?? null : batchEquipmentCode;
+      run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code,
+        forced_equipment_code: equipmentCode});
     } catch (error) {
       suggestionError = error.message;
     }
@@ -563,6 +590,18 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
     showTrace(yardEdited);
   }
+
+  equipmentPicker.addEventListener("change", async () => {
+    if (busy || map.blockSettingsBusy() || !run.suggestion?.calculation) {
+      equipmentPicker.value = run.suggestion?.forced_equipment_code ?? "";
+      return;
+    }
+    const code = equipmentPicker.value;
+    run.equipmentChoice = code ? {inputPosition: run.suggestion.row.input_position, code} : null;
+    const restoreFocus = document.activeElement === equipmentPicker;
+    await action(loadSuggestion);
+    if (restoreFocus && !equipmentPicker.hidden) equipmentPicker.focus({preventScroll: true});
+  });
 
   function selectAlternate(destination) {
     manualDestination = destination;
@@ -586,10 +625,14 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     showTrace();
   });
 
+  function suggestedLocation(suggestion) {
+    return suggestion?.calculation?.candidates.find(candidate => candidate.selected);
+  }
+
   function showTrace(preserveSelection = false) {
     const current = tracePicker.value === "current";
     const trace = current ? run.suggestion : run.traces[Number(tracePicker.value)];
-    const winner = current ? trace?.calculation?.candidates.find(candidate => candidate.selected) : null;
+    const winner = current ? suggestedLocation(trace) : null;
     const manual = current ? manualDestination : trace?.manual_destination;
     const alternate = manual ?? trace?.calculation?.candidates.find(candidate => candidate.candidate_rank === trace.alternate_rank);
     const canChoose = current && Boolean(trace?.calculation);
@@ -600,14 +643,26 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     picker.element.hidden = !manualMode;
     picker.warn(displacedContainers());
     heading.textContent = manualMode ? "Manual assignment" : current ? "Suggested assignment" : "Assignment trace";
+    const showEquipmentPicker = canChoose && !manualMode;
+    equipmentPicker.hidden = !showEquipmentPicker;
+    if (showEquipmentPicker) {
+      const recommendation = trace.recommended_equipment;
+      const recommendedOption = el("option", (recommendation ?? (equipmentCodes.length ? "Automatic" : "No equipment")) +
+        " (Recommended)");
+      recommendedOption.value = "";
+      equipmentPicker.replaceChildren(recommendedOption, ...equipmentCodes
+        .filter(code => code !== recommendation || code === trace.forced_equipment_code)
+        .map(code => el("option", code)));
+      equipmentPicker.value = trace.forced_equipment_code ?? "";
+    }
     next.hidden = !current || (!trace && !suggestionError);
     next.classList.toggle("secondary", Boolean(manualMode || winner));
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
-    for (const button of [next, runToEnd]) {
+    for (const button of [next, runButton, runToEnd]) {
       if (manualIncomplete || button.dataset.accessLocked === "true") button.disabled = manualIncomplete;
       button.dataset.accessLocked = String(manualIncomplete);
     }
-    runToEnd.hidden = !current || !trace;
+    runControls.hidden = runToEnd.hidden = !pauseRun && (!current || !trace);
     if (!trace) {
       nextText.textContent = "Retry suggestion";
       status.classList.toggle("not-ready", Boolean(suggestionError));
@@ -628,7 +683,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       status.textContent = location ? label + (alternate ? " placed at alternate · " : " placed · ") + location :
         label + (row.status === "invalid" ? " skipped · " : " unplaced · ") + row.reason;
     }
-    details.replaceChildren(...(calculation ? [placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced)] : []));
+    details.replaceChildren(...(calculation ?
+      [placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker)] : []));
     const historical = !current && row.position !== run.processed;
     map.showTrace(current ? {...trace, manual_destination: manualDestination} : trace, {
       historical,
@@ -651,19 +707,13 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
 
   function updateProgress() {
     const unplaced = run.processed - run.placed - run.invalid;
-    progress.textContent = !branch.queue.length ? "No containers to process." : finished() ?
+    progress.textContent = !branch.queue.length ? "No containers to process." : finished() && !pauseRun ?
       "Simulation complete · " + run.placed + " placed · " + unplaced + " unplaced · " + run.invalid + " invalid" :
       run.processed + " of " + branch.queue.length + " processed · " + run.placed + " placed";
   }
 
-  async function update() {
-    reorder?.refresh();
-    refreshDetails();
-    map.setBlockSettingsEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
+  function revealQueuePosition() {
     const done = finished();
-    updateProgress();
-    compare.hidden = !done || !run.last || typeof globalThis.compareStackingYard !== "function";
-    map.element.querySelector("h3").textContent = done && run.last ? "Final yard map" : "Yard map";
     const card = track.children[done ? run.processed - 1 : run.processed];
     if (card) {
       if (!done) card.setAttribute("aria-current", "step");
@@ -674,10 +724,21 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       if (track.isConnected) revealCurrent();
       else requestAnimationFrame(revealCurrent);
     }
+  }
+
+  async function update() {
+    reorder?.refresh();
+    refreshDetails();
+    map.setBlockSettingsEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
+    const done = finished();
+    updateProgress();
+    compare.hidden = !done || !run.last || typeof globalThis.compareStackingYard !== "function";
+    map.element.querySelector("h3").textContent = done && run.last ? "Final yard map" : "Yard map";
+    revealQueuePosition();
     viewTrace.hidden = traceLabel.hidden = !run.last;
     outcome.hidden = done && !run.last;
     if (outcome.hidden) {
-      next.hidden = chooseAlternate.hidden = runToEnd.hidden = true;
+      next.hidden = chooseAlternate.hidden = runControls.hidden = runToEnd.hidden = true;
       map.showTrace(null);
       return;
     }
@@ -727,15 +788,17 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }, queue.report);
   }
 
-  async function stepForward() {
+  async function stepForward(batchEquipmentCode) {
+    const chooseEquipment = batchEquipmentCode !== undefined && !manualDestination &&
+      run.suggestion?.forced_equipment_code !== batchEquipmentCode;
+    const request = {id, branch: branch.branch_code, position: run.processed + 1, manual_destination: manualDestination};
+    if (chooseEquipment) request.forced_equipment_code = batchEquipmentCode;
+    else request.suggestion_id = run.suggestion?.suggestion_id;
     let step;
     try {
-      step = await globalThis.stepStackingSimulation({
-        id, branch: branch.branch_code, position: run.processed + 1, suggestion_id: run.suggestion?.suggestion_id,
-        manual_destination: manualDestination
-      });
+      step = await globalThis.stepStackingSimulation(request);
     } catch (error) {
-      if (manualDestination !== null) run.suggestion = null;
+      if (chooseEquipment || manualDestination !== null) run.suggestion = null;
       throw error;
     }
     const card = track.children[run.processed];
@@ -743,6 +806,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     renderInboundCard(card, step.row);
     branch.queue[run.processed] = step.row;
     run.suggestion = null;
+    run.equipmentChoice = null;
     choosingAlternate = false;
     manualDestination = null;
     run.processed++;
@@ -768,36 +832,124 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
   }
 
-  function advance(toEnd) {
+  function promptRun(mode) {
+    if (busy || map.blockSettingsBusy() || finished()) return;
+    if (mode === "timed" && !delay.reportValidity()) return;
+    const title = "Equipment for this run";
+    const dialog = el("dialog", undefined, "simulation-run-dialog");
+    dialog.setAttribute("aria-label", title);
+    const form = el("form");
+    const select = el("select");
+    const automatic = el("option", "Use engine-recommended equipment");
+    automatic.value = "";
+    select.append(automatic);
+    if (equipmentCodes.length) {
+      const forced = el("optgroup");
+      forced.label = "Force one machine for the run";
+      forced.append(...equipmentCodes.map(code => el("option", code)));
+      select.append(forced);
+    }
+    const equipmentLabel = el("label", "Equipment");
+    equipmentLabel.append(select);
+    form.append(equipmentLabel);
+    if (manualDestination) form.append(el("p", "The current manual placement will use its selected equipment."));
+    const start = el("button", "Start run");
+    start.type = "submit";
+    const cancel = el("button", "Cancel", "secondary");
+    cancel.type = "button";
+    const actions = el("div", undefined, "actions");
+    actions.append(start, cancel);
+    form.append(actions);
+    dialog.append(el("h4", title), form);
+
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      dialog.close();
+      advance(mode, select.value || null);
+    });
+    root.append(dialog);
+    dialog.showModal();
+    select.focus();
+  }
+
+  function advance(mode, batchEquipmentCode) {
     if (busy || map.blockSettingsBusy()) return;
+    const timed = mode === "timed";
+    const toEnd = mode === "toEnd";
+    const delayMs = delay.valueAsNumber * 1000;
     const displaced = displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
     return action(async () => {
+      let paused = false;
+      let endDelay = null;
+      let delayPending = false;
       track.inert = true;
-      if (toEnd) {
-        runToEndText.textContent = "Running…";
-        map.showTrace(null);
+      if (timed) {
+        pauseRun = () => {
+          paused = true;
+          runButton.disabled = true;
+          endDelay?.();
+        };
+        runText.textContent = "Pause";
       }
+      if (toEnd) runToEndText.textContent = "Running…";
       try {
-        while (!finished()) {
-          await stepForward();
-          if (!toEnd) break;
+        if (toEnd) map.showTrace(null);
+        while (!paused && !finished()) {
+          await stepForward(batchEquipmentCode);
+          if (mode === "single") break;
           updateProgress();
+          if (!timed) continue;
+
+          revealQueuePosition();
+          viewTrace.hidden = traceLabel.hidden = false;
+          const done = finished();
+          if (done) {
+            tracePicker.value = String(run.processed - 1);
+            showTrace();
+          } else {
+            await loadSuggestion({batchEquipmentCode});
+            if (!run.suggestion) throw new Error(suggestionError || "The next assignment is unavailable.");
+          }
+
+          delayPending ||= Boolean(run.last.placement);
+          // Rows with no destination can advance while finding the next placement to display.
+          if (paused || !delayPending || (!done && !suggestedLocation(run.suggestion))) continue;
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, delayMs);
+            endDelay = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          endDelay = null;
+          delayPending = false;
         }
       } finally {
         track.inert = false;
         runToEndText.textContent = runToEndLabel;
+        if (timed) {
+          pauseRun = null;
+          runButton.disabled = true;
+          runText.textContent = "Run";
+          if (run.suggestion && run.suggestion.forced_equipment_code !== (run.equipmentChoice?.code ?? null)) {
+            run.suggestion = null;
+          }
+        }
         await update();
       }
     }, (text, error) => {
       outcome.hidden = false;
       status.textContent = text;
       status.classList.toggle("not-ready", error);
-    });
+    }, {keepEnabled: timed ? runButton : null});
   }
 
-  next.addEventListener("click", () => run.suggestion ? advance(false) : action(loadSuggestion));
-  runToEnd.addEventListener("click", () => advance(true));
+  next.addEventListener("click", () => run.suggestion ? advance("single") : action(loadSuggestion));
+  runButton.addEventListener("click", () => pauseRun ? pauseRun() : promptRun("timed"));
+  runToEnd.addEventListener("click", () => promptRun("toEnd"));
   await update();
   return root;
 }
@@ -1010,7 +1162,7 @@ function heuristicTable(rows) {
   return breakdown;
 }
 
-function placementTrace(calculation, status, size, alternate, manual, displaced = []) {
+function placementTrace(calculation, status, size, alternate, manual, displaced = [], showEquipment = true) {
   const number = traceNumber;
   const multipliers = calculation.enabled_multipliers ?? Object.keys(multiplierLabels);
   const reasons = {
@@ -1045,7 +1197,8 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
   }
   if (winning) {
     const label = alternate ? "Engine recommendation" : status === "placed" ? "Selected location" : "Proposed location";
-    const decision = el("li", label + " · " + placementLocation(winning, size) + " · " + (winning.equipment ?? "No equipment"));
+    const equipment = showEquipment ? " · " + (winning.equipment ?? "No equipment") : "";
+    const decision = el("li", label + " · " + placementLocation(winning, size) + equipment);
     decision.append(heuristicTable(heuristicRows(winning, multipliers)));
     stages.append(decision);
     if (calculation.winning_score_ties > 1) {
