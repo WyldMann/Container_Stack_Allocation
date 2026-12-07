@@ -59,10 +59,11 @@ class PlacementFeasibility:
         self,
         block: Block,
         border_policy: BlockBorderAccessPolicy | None = None,
-        *, twenty_foot_side_access: bool = False,
+        *, twenty_foot_side_access: bool = False, loader_selected: bool = False,
     ) -> EquipmentAccessContext | None:
         """Prepare one block's access data for a read-only candidate search."""
-        if all(mode == "off" for mode in self.settings.equipment_access_modes) or block.getRTG() is not None:
+        if (all(mode == "off" for mode in self.settings.equipment_access_modes)
+                or (block.getRTG() is not None and not loader_selected)):
             return None
         if border_policy is None:
             border_policy = BlockBorderAccessPolicy()

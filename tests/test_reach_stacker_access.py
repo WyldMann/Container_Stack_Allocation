@@ -136,6 +136,25 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
             self.yard.placeContainer(self.incoming, ('A', 1, 1, 0), sl)
         self.yard.placeContainer(self.incoming, ('A', 1, 1, 0), rs)
 
+    def test_forced_loader_controls_destination_access_and_placement_in_rtg_block(self):
+        sl = self.register('SL1', 'SL')
+        rs = self.register('RS1', 'RS', block_id='B')
+        self.block.setRTG(RTG('RTG1', ('A', 0, 0)))
+
+        trace = {}
+        self.assertIsNone(self.yard.assignContainer(self.incoming, forced_equipment_code='SL1', trace=trace))
+        self.assertEqual(trace['rejections']['destination_inaccessible'], 1)
+        self.assertNotIn('NEW', self.yard.containers)
+
+        result = self.yard.assign_and_place(self.incoming, forced_equipment_code='RS1')
+        self.assertEqual(result.getBestCoordinate(), ('A', 1, 1, 0))
+        self.assertIs(result.getBestEquipment(), rs)
+        self.assertTrue(result.getBestCandidate().equipment_access.destination_accessible)
+        self.assertEqual(result.getBestCandidate().distance, float('inf'))
+        self.assertIs(self.block.getStack(1, 1).getContainer(0), self.incoming)
+        self.assertEqual(sl.getCoords(), ('A', 0, 3))
+        self.assertEqual(rs.getCoords(), ('A', 1, 1))
+
     def test_removing_rs_refreshes_access_and_invalidates_assignment(self):
         self.register('SL1', 'SL')
         rs = self.register('RS1', 'RS', block_id='B')

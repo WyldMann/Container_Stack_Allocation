@@ -336,7 +336,7 @@ class ReferencePlacementFeasibility(PlacementFeasibility):
         super().__init__(settings)
         self.equipment_access = EquipmentAccessRule()
 
-    def prepare_access_context(self, block, border_policy=None, *, twenty_foot_side_access=False):
+    def prepare_access_context(self, block, border_policy=None, *, twenty_foot_side_access=False, loader_selected=False):
         return None
 
     def _evaluate_equipment_access(

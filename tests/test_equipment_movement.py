@@ -1,8 +1,9 @@
 import unittest
 
 from entities import Container, Yard
+from entities.bad_yard_data import PlacementRejected
 from entities.equipment import Equipment, Loader, RTG
-from tests.test_parameter_evaluation import make_container
+from tests.test_parameter_evaluation import make_container, make_parameter
 
 
 class EquipmentMovementTests(unittest.TestCase):
@@ -134,6 +135,33 @@ class EquipmentMovementTests(unittest.TestCase):
         self.assertEqual(result.getBestCoordinate(), ("A", 0, 0, 0))
         self.assertEqual(result.getBestEquipment().getCode(), "NEAR")
         self.assertEqual(result.getBestEquipment().getCoords(), ("A", 0, 0))
+
+    def test_forced_rtg_limits_search_before_selecting_the_best_parameter_score(self):
+        parameter = make_parameter(and_score="2")
+        self.yard.parameters[parameter.getId()] = parameter
+        self.destination.getStack(0, 0).addParameter(parameter)
+        container = make_container(container_size="20")
+        self.assertEqual(self.yard.assignContainer(container).getBestCoordinate(), ("B", 0, 0, 0))
+
+        for trace in (None, {}):
+            with self.subTest(traced=trace is not None):
+                result = self.yard.assignContainer(container, forced_equipment_code=" r ", trace=trace)
+                self.assertEqual(result.max_parameter_score, 0)
+                self.assertEqual({coord[0] for coord in result.getCoords()}, {"A"})
+                self.assertEqual(set(result.getEquipments()), {self.rtg})
+                for (_, row, slot, _), distance in zip(result.getCoords(), result.getDistances()):
+                    self.assertEqual(distance, self.rtg.inBlockDistance(row, slot))
+                if trace is not None:
+                    self.assertEqual(trace["rejections"]["no_available_equipment"], 6)
+
+    def test_unknown_or_unlocated_forced_equipment_rejects_assignment(self):
+        self.yard.inputEquipment([dict(equipment_code="UNLOCATED", equipment_type="SL", branch_id="BR")], {})
+        for code in ("UNKNOWN", "UNLOCATED"):
+            with self.subTest(code=code):
+                with self.assertRaisesRegex(PlacementRejected, "not registered in this yard"):
+                    self.yard.assign_and_place(make_container(container_size="20"), forced_equipment_code=code)
+                self.assertEqual(self.yard.containers, {})
+                self.assertEqual(self.loader.getCoords(), ("A", 0, 0))
 
 
 if __name__ == "__main__":
