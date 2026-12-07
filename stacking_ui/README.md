@@ -8,7 +8,8 @@ snapshot of the stacking CSVs and TOMLs. It runs without a server or a separate
 Python or Node.js installation.
 
 Under **Use bundled CSVs**, choose a yard branch from the dropdown. It lists
-the branches that have yard blocks in the package. **Download bundled CSVs (ZIP)**
+the branches that have yard blocks in the package. JKT74 is selected by default.
+**Save as default** remembers your selection in this browser. **Download bundled CSVs (ZIP)**
 saves the nine required input CSVs and `block_settings.csv` for all branches. It
 works offline without generating a preview and remains available when replacing
 files. Extract the archive to inspect or edit the CSVs, then use **Select CSV

@@ -89,7 +89,7 @@ def project_snapshot(*, branch_code=None, data_dir=None):
     return documents, buffer.getvalue()
 
 
-def bundled_yard_branches(documents, *, preferred_code=None):
+def bundled_yard_branches(documents):
     """List branches with yard blocks in the packaged CSVs."""
     inputs = read_toml(documents["input_toml"], "Stacking inputs")
     settings = parse_input_config(inputs, base_dir=DEFAULT_STACKING_INPUT_CONFIG_FILE.parent)
@@ -109,7 +109,7 @@ def bundled_yard_branches(documents, *, preferred_code=None):
     if isinstance(configured, str):
         configured = [configured]
     available = {branch["code"] for branch in choices}
-    default_code = next((code for code in (preferred_code, *configured) if code in available), None)
+    default_code = next((code for code in configured if code in available), None)
     return {"branches": choices, "default_code": default_code}
 
 
@@ -157,7 +157,7 @@ def build(runtime, destination, *, branch_code=None, data_dir=None, previous_bun
     }
     licenses = {name: (runtime / name).read_bytes() for name in ("LICENSE", "LICENSE-Python")}
     documents, snapshot = project_snapshot(branch_code=branch_code, data_dir=data_dir)
-    yard_branches = bundled_yard_branches(documents, preferred_code="JKT64" if branch_code is None else None)
+    yard_branches = bundled_yard_branches(documents)
     assets["project.zip"] = ["application/zip", base64.b64encode(snapshot).decode("ascii")]
     input_document = read_toml(documents["input_toml"], "Bundled inputs")
     block_settings_file = input_document["csv"]["files"].get("block_settings")
