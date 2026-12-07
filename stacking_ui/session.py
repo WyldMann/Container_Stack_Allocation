@@ -94,7 +94,9 @@ class SimulationSession:
                 "id": self.simulation.id, "branches": list(self.simulation.branches),
             }}
         if operation == "suggest" and self.simulation is not None:
-            return self.simulation.suggest(request.get("id"), request.get("branch"))
+            return self.simulation.suggest(
+                request.get("id"), request.get("branch"), forced_equipment_code=request.get("forced_equipment_code"),
+            )
         if operation == "manual_equipment" and self.simulation is not None:
             return self.simulation.manual_equipment(
                 request.get("id"), request.get("branch"), request.get("suggestion_id"), request.get("destination"),

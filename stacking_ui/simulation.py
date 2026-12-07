@@ -162,11 +162,12 @@ def _manual_equipment(yard, proposal, code):
     raise SimulationError("Choose equipment available for the selected stack.")
 
 
-def _placement_view(yard, container, proposal):
+def _placement_view(yard, container, proposal, equipment):
     block = yard.getBlockByID(proposal.block_id)
     return {
         **_location(yard, proposal.coordinates),
         "container_id": container.getId(),
+        "equipment": equipment.getCode() if equipment is not None else None,
         "parameter_compliance": block.parameterCompliance(),
         "stacks": [
             stack_view(yard.getStack(block_id, row, slot), row + 1, slot + 1)
@@ -393,10 +394,12 @@ class Simulation:
     def invalidate_suggestion(self, branch_code):
         self._suggestions.pop(branch_code, None)
 
-    def suggest(self, simulation_id, branch_code):
+    def suggest(self, simulation_id, branch_code, *, forced_equipment_code=None):
         branch = self._active_branch(simulation_id, branch_code)
-        if branch_code in self._suggestions:
-            return self._suggestions[branch_code][0]
+        cached = self._suggestions.get(branch_code)
+        previous_suggestion = cached[0] if cached is not None else None
+        if previous_suggestion is not None and previous_suggestion["forced_equipment_code"] == forced_equipment_code:
+            return previous_suggestion
         previous = self.last_steps.get(branch_code)
         index = previous["row"]["position"] if previous else 0
         if index == len(branch["queue"]):
@@ -406,27 +409,46 @@ class Simulation:
         if (row["input_position"] in branch.get("yard_conflicts", ())
                 and row["container_id"] not in yard.containers):
             row.update(status="pending", reason=None)
-        suggestion = {"suggestion_id": uuid4().hex, "row": row, "calculation": None}
+        suggestion = {
+            "suggestion_id": uuid4().hex, "row": row, "calculation": None,
+            "forced_equipment_code": forced_equipment_code, "recommended_equipment": None,
+        }
         result = None
         if row["status"] == "pending":
             container = _inbound_container(branch, row)
             search = {}
             try:
-                result = yard.assignContainer(container, trace=search)
+                result = yard.assignContainer(container, trace=search, forced_equipment_code=forced_equipment_code)
             except PlacementRejected as error:
+                if forced_equipment_code is not None:
+                    raise SimulationError(str(error)) from error
                 row.update(status="unplaced", reason=str(error))
             else:
+                if forced_equipment_code is not None and previous_suggestion is not None:
+                    suggestion["recommended_equipment"] = previous_suggestion["recommended_equipment"]
+                else:
+                    recommendation = result if forced_equipment_code is None else yard.assignContainer(container)
+                    equipment = recommendation.getBestEquipment() if recommendation is not None else None
+                    if equipment is not None:
+                        suggestion["recommended_equipment"] = equipment.getCode()
                 suggestion["calculation"] = _calculation(yard, search, result)
                 if result is None:
-                    row.update(status="unplaced", reason="No stack qualified under the current placement rules.")
+                    reason = (f"No stack qualified for {forced_equipment_code} under the current placement rules."
+                              if forced_equipment_code is not None else
+                              "No stack qualified under the current placement rules.")
+                    row.update(status="unplaced", reason=reason)
                 else:
                     row["status"] = "suggested"
         self._suggestions[branch_code] = (suggestion, result)
         return suggestion
 
+    def _current_suggestion(self, simulation_id, branch_code):
+        cached = self._suggestions.get(branch_code)
+        return cached[0] if cached is not None else self.suggest(simulation_id, branch_code)
+
     def manual_equipment(self, simulation_id, branch_code, suggestion_id, destination, *, preferred_first=False):
         yard = self._active_branch(simulation_id, branch_code)["yard"]
-        suggestion = self.suggest(simulation_id, branch_code)
+        suggestion = self._current_suggestion(simulation_id, branch_code)
         if suggestion is None or suggestion_id != suggestion["suggestion_id"]:
             raise SimulationError("The current suggestion has changed.")
         if suggestion["calculation"] is None:
@@ -458,7 +480,7 @@ class Simulation:
         if position != next_position or position > len(branch["queue"]):
             raise SimulationError("That row is outside the next step of this simulation.")
 
-        suggestion = self.suggest(simulation_id, branch_code)
+        suggestion = self._current_suggestion(simulation_id, branch_code)
         if suggestion_id is not None and suggestion_id != suggestion["suggestion_id"]:
             raise SimulationError("The current suggestion has changed.")
         row = dict(suggestion["row"])
@@ -482,8 +504,7 @@ class Simulation:
                 raise SimulationError(str(error)) from error
             outcome["manual_destination"] = dict(manual_destination)
             outcome["placement"] = {
-                **_placement_view(yard, container, proposal),
-                "equipment": manual_destination.get("equipment"),
+                **_placement_view(yard, container, proposal, equipment),
                 "updated_stacks": [stack_view(stack, stack.getCoords()[1] + 1, stack.getCoords()[2] + 1) for stack in updates],
                 "displaced": displaced,
                 "manual": True,
@@ -506,7 +527,7 @@ class Simulation:
                 if alternate_rank is not None:
                     outcome["alternate_rank"] = alternate_rank
                 proposal = PlacementProposal(*coordinates, result.container.getContSize())
-                outcome["placement"] = _placement_view(yard, result.container, proposal)
+                outcome["placement"] = _placement_view(yard, result.container, proposal, equipment)
         if source_id is not None and outcome["placement"] is not None and source_id != proposal.block_id:
             outcome["placement"]["equipment_updates"] = {
                 block_id: block_equipment_codes(yard.getBlockByID(block_id))

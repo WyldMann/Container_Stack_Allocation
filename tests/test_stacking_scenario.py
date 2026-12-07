@@ -399,6 +399,45 @@ class ScenarioTests(unittest.TestCase):
         session.request(confirm | {"position": 3})
         self.assertIsNone(session.request(suggest))
 
+    def test_forced_suggestion_reports_no_slot_and_rejects_the_previous_confirmation(self):
+        self.rows["yard_blocks"].append(self.rows["yard_blocks"][0] | {
+            "block_id": "11", "block_code": "B", "pos_x": "10",
+        })
+        self.rows["master_equipment"].append(dict(equipment_code="RTG2", equipment_type="RTG"))
+        self.rows["equipment_history"].append(self.rows["equipment_history"][0] | {
+            "equipment_code": "RTG2", "block_code": "B",
+        })
+        self.rows["removed_slots"] = [
+            dict(block_id="11", row_no=str(row), slot_no=str(slot))
+            for row in range(1, 3) for slot in range(1, 5)
+        ]
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        suggest = {"op": "suggest", **request}
+        automatic = session.request(suggest)
+        self.assertEqual(automatic["recommended_equipment"], "RTG1")
+
+        force_rtg = suggest | {"forced_equipment_code": "RTG2"}
+        forced = session.request(force_rtg)
+        self.assertEqual(forced["recommended_equipment"], "RTG1")
+        self.assertEqual(forced["forced_equipment_code"], "RTG2")
+        self.assertEqual(forced["row"]["status"], "unplaced")
+        self.assertIn("No stack qualified for RTG2", forced["row"]["reason"])
+        self.assertEqual(forced["calculation"]["candidates"], [])
+        self.assertEqual(session.request(force_rtg), forced)
+        step = {"op": "step", "position": 1, **request}
+        with self.assertRaisesRegex(SimulationError, "suggestion has changed"):
+            session.request(step | {"suggestion_id": automatic["suggestion_id"]})
+
+        restored = session.request(suggest)
+        self.assertIsNone(restored["forced_equipment_code"])
+        self.assertEqual(restored["row"]["status"], "suggested")
+        self.assertNotEqual(restored["suggestion_id"], automatic["suggestion_id"])
+        result = session.request(step | {"suggestion_id": restored["suggestion_id"]})
+        self.assertEqual(result["placement"]["equipment"], "RTG1")
+
     def test_alternate_placement_uses_the_current_candidate_and_exports_its_coordinate(self):
         session = SimulationSession()
         preview = session.request({"op": "preview", "draft": self.payload})

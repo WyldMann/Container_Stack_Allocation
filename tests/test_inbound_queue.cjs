@@ -1082,6 +1082,41 @@ test("manual placement warns about a mismatched size anywhere in the footprint",
   assert.match(await mismatch.textContent(), /replace NEW01/);
 });
 
+test("suggested assignment equipment replans the current container and resets for the next", async t => {
+  const page = await openPreview(t, 2, undefined, {equipmentChoices: "open"});
+  const heading = page.getByRole("heading", {name: "Suggested assignment", exact: true});
+  const equipment = page.getByRole("combobox", {name: "Suggested assignment equipment", exact: true});
+  const status = page.locator(".simulation-outcome [role=status]");
+  await equipment.waitFor();
+  assert.equal(await equipment.evaluate(node => node.previousElementSibling.tagName), "H3");
+  await heading.waitFor();
+  const recommendation = await equipment.locator("option:checked").textContent();
+  assert.match(recommendation, /^RTG[12] \(Recommended\)$/);
+  const automaticBlock = recommendation.startsWith("RTG1") ? "A" : "B";
+  const otherRtg = automaticBlock === "A" ? "RTG2" : "RTG1";
+  const otherBlock = automaticBlock === "A" ? "B" : "A";
+  const proposed = page.getByText(/^Proposed location · Block /);
+  assert.doesNotMatch(await proposed.textContent(), /RTG[12]/);
+
+  await equipment.selectOption(otherRtg);
+  await status.filter({hasText: "Block " + otherBlock}).waitFor();
+  assert.equal(await equipment.inputValue(), otherRtg);
+  assert.equal(await equipment.locator('option[value=""]').textContent(), recommendation);
+  await equipment.selectOption("");
+  await status.filter({hasText: "Block " + automaticBlock}).waitFor();
+
+  await equipment.selectOption(otherRtg);
+  await status.filter({hasText: "Block " + otherBlock}).waitFor();
+  await button(page, "Place container").click();
+  await status.filter({hasText: "#2 NEW02"}).waitFor();
+  assert.match(await equipment.locator("option:checked").textContent(), /\(Recommended\)$/);
+  await page.getByRole("combobox", {name: "View assignment"}).selectOption("0");
+  await status.filter({hasText: "#1 NEW01 placed · Block " + otherBlock}).waitFor();
+  assert.equal(await equipment.isVisible(), false);
+  const selected = page.getByText(new RegExp("^Selected location · Block " + otherBlock));
+  assert.match(await selected.evaluate(node => node.firstChild.textContent), new RegExp(" · " + otherRtg + "$"));
+});
+
 test("manual equipment options follow the selected stack and the chosen loader moves", async t => {
   const page = await openPreview(t, 1, undefined, {equipmentChoices: "open"});
   await button(page, "Use manual input").click();

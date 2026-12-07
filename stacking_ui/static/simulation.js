@@ -498,11 +498,17 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   currentOption.value = "current";
   tracePicker.append(currentOption);
   traceLabel.append(el("strong", "View assignment"), tracePicker);
+  const assignmentHeading = el("div", undefined, "simulation-assignment-heading");
   const heading = el("h3");
+  const equipmentPicker = el("select");
+  equipmentPicker.setAttribute("aria-label", "Suggested assignment equipment");
+  equipmentPicker.hidden = true;
+  const equipmentCodes = [...new Set(branch.yard_map.blocks.flatMap(block => block.equipment_codes ?? []))].sort();
+  assignmentHeading.append(heading, equipmentPicker);
   const status = el("p");
   status.setAttribute("role", "status");
   const details = el("div");
-  outcome.append(heading, traceLabel, picker.element, status, details);
+  outcome.append(assignmentHeading, traceLabel, picker.element, status, details);
   const comparison = el("div", undefined, "yard-comparison");
   const comparisonStatus = el("p");
   comparisonStatus.setAttribute("role", "status");
@@ -553,6 +559,9 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   let pauseRun = null;
   async function loadSuggestion({yardEdited = false} = {}) {
     const keepManual = yardEdited && choosingAlternate;
+    if (run.equipmentChoice?.inputPosition !== branch.queue[run.processed]?.input_position) {
+      run.equipmentChoice = null;
+    }
     run.suggestion = null;
     manualDestination = null;
     choosingAlternate = false;
@@ -560,7 +569,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     tracePicker.value = "current";
     if (!pauseRun) showTrace(yardEdited);
     try {
-      run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code});
+      run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code,
+        forced_equipment_code: run.equipmentChoice?.code ?? null});
     } catch (error) {
       suggestionError = error.message;
     }
@@ -579,6 +589,18 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
     showTrace(yardEdited);
   }
+
+  equipmentPicker.addEventListener("change", async () => {
+    if (busy || map.blockSettingsBusy() || !run.suggestion?.calculation) {
+      equipmentPicker.value = run.suggestion?.forced_equipment_code ?? "";
+      return;
+    }
+    const code = equipmentPicker.value;
+    run.equipmentChoice = code ? {inputPosition: run.suggestion.row.input_position, code} : null;
+    const restoreFocus = document.activeElement === equipmentPicker;
+    await action(loadSuggestion);
+    if (restoreFocus && !equipmentPicker.hidden) equipmentPicker.focus({preventScroll: true});
+  });
 
   function selectAlternate(destination) {
     manualDestination = destination;
@@ -620,6 +642,18 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     picker.element.hidden = !manualMode;
     picker.warn(displacedContainers());
     heading.textContent = manualMode ? "Manual assignment" : current ? "Suggested assignment" : "Assignment trace";
+    const showEquipmentPicker = canChoose && !manualMode;
+    equipmentPicker.hidden = !showEquipmentPicker;
+    if (showEquipmentPicker) {
+      const recommendation = trace.recommended_equipment;
+      const recommendedOption = el("option", (recommendation ?? (equipmentCodes.length ? "Automatic" : "No equipment")) +
+        " (Recommended)");
+      recommendedOption.value = "";
+      equipmentPicker.replaceChildren(recommendedOption, ...equipmentCodes
+        .filter(code => code !== recommendation || code === trace.forced_equipment_code)
+        .map(code => el("option", code)));
+      equipmentPicker.value = trace.forced_equipment_code ?? "";
+    }
     next.hidden = !current || (!trace && !suggestionError);
     next.classList.toggle("secondary", Boolean(manualMode || winner));
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
@@ -648,7 +682,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       status.textContent = location ? label + (alternate ? " placed at alternate · " : " placed · ") + location :
         label + (row.status === "invalid" ? " skipped · " : " unplaced · ") + row.reason;
     }
-    details.replaceChildren(...(calculation ? [placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced)] : []));
+    details.replaceChildren(...(calculation ?
+      [placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker)] : []));
     const historical = !current && row.position !== run.processed;
     map.showTrace(current ? {...trace, manual_destination: manualDestination} : trace, {
       historical,
@@ -768,6 +803,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     renderInboundCard(card, step.row);
     branch.queue[run.processed] = step.row;
     run.suggestion = null;
+    run.equipmentChoice = null;
     choosingAlternate = false;
     manualDestination = null;
     run.processed++;
@@ -1079,7 +1115,7 @@ function heuristicTable(rows) {
   return breakdown;
 }
 
-function placementTrace(calculation, status, size, alternate, manual, displaced = []) {
+function placementTrace(calculation, status, size, alternate, manual, displaced = [], showEquipment = true) {
   const number = traceNumber;
   const multipliers = calculation.enabled_multipliers ?? Object.keys(multiplierLabels);
   const reasons = {
@@ -1114,7 +1150,8 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
   }
   if (winning) {
     const label = alternate ? "Engine recommendation" : status === "placed" ? "Selected location" : "Proposed location";
-    const decision = el("li", label + " · " + placementLocation(winning, size) + " · " + (winning.equipment ?? "No equipment"));
+    const equipment = showEquipment ? " · " + (winning.equipment ?? "No equipment") : "";
+    const decision = el("li", label + " · " + placementLocation(winning, size) + equipment);
     decision.append(heuristicTable(heuristicRows(winning, multipliers)));
     stages.append(decision);
     if (calculation.winning_score_ties > 1) {
