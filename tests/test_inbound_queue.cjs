@@ -1057,6 +1057,8 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   assert.deepEqual(await staged.locator(".inbound-meta").allTextContents(), [
     "From A · Row 1 · Slots 1–2 · Tier 3", "From A · Row 1 · Slots 1–2 · Tier 2",
   ]);
+  const sourceStack = page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/});
+  await sourceStack.getByText("From", {exact: true}).waitFor();
   assert.equal(await groups.locator('.inbound-card[draggable="true"]').count(), 0);
   await page.locator(".inbound-queue").getByText(/^2 move orders · 2 inbound containers/).waitFor();
   await page.getByRole("button", {name: /^Block B, row 1, Slots 01–02,/}).click();
@@ -1086,6 +1088,7 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
     await staged.nth(index).getByText(/Moved/).waitFor();
   }
   await queue.locator('[aria-current="step"]').getByText("NEW02").waitFor();
+  assert.equal(await page.locator(".yard-shift-marker").getByText("From", {exact: true}).count(), 0);
   await button(panel, "Start planning").click();
   await panel.getByText(/^Clearance order ready · [1-9]/).waitFor();
 });

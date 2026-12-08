@@ -703,6 +703,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     map.showTrace(current ? {...trace, manual_destination: manualDestination} : trace, {
       historical,
       placed: !current && !historical ? run.last?.placement : null,
+      moveSource: current ? move?.source ?? move?.initial_source : null,
       preserveSelection: manualMode || preserveSelection
     });
     picker.refreshSelectedStack();

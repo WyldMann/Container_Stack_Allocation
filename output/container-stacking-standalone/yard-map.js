@@ -935,13 +935,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   const marked = new Set();
   const traceTiles = new Map();
   const shiftMarkers = [];
+  const moveSourceMarkers = [];
 
-  function clearShiftMarkers() {
-    for (const {tile, marker} of shiftMarkers) {
+  function clearShiftMarkers(markers = shiftMarkers) {
+    for (const {tile, marker} of markers) {
       marker.remove();
-      tile.classList.remove("yard-shift-highlighted");
+      if (!tile.querySelector(".yard-shift-marker")) tile.classList.remove("yard-shift-highlighted");
     }
-    shiftMarkers.length = 0;
+    markers.length = 0;
   }
 
   function invalidateShiftPlan() {
@@ -980,7 +981,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     return "Block " + location.block + " · Row " + two(location.row) + " · " + slots + " · Tier " + location.tier;
   }
 
-  function markShiftLocation(location, size, kind, label) {
+  function markShiftLocation(location, size, kind, label, markers = shiftMarkers) {
     const view = views.find(({block}) => block.code === location.block);
     const index = (location.row - 1) * view.block.slots + location.slot - 1;
     const tile = view.tiles[index];
@@ -994,7 +995,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
     tile.classList.add("yard-shift-highlighted");
     tile.append(marker);
-    shiftMarkers.push({tile, marker});
+    markers.push({tile, marker});
   }
 
   function renderShiftQueue() {
@@ -1427,7 +1428,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   resizeMap();
   header.append(el("p", branchLabel(branch) + " · Compact schematic (distances not to scale)", "yard-caption"));
 
-  function showTrace(trace, {historical = false, placed = null, preserveSelection = false} = {}) {
+  function showTrace(trace, {historical = false, placed = null, preserveSelection = false, moveSource = null} = {}) {
+    clearShiftMarkers(moveSourceMarkers);
     for (const tile of traceTiles.keys()) {
       tile.classList.remove("yard-trace-candidate", "yard-trace-winner",
         "yard-trace-pair", "yard-trace-pair-anchor");
@@ -1444,6 +1446,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
 
     const {row, calculation, alternate_rank: alternateRank, manual_destination: manual} = trace;
+    if (moveSource) markShiftLocation(moveSource, row.size, "pickup", "From", moveSourceMarkers);
     const candidates = calculation?.candidates ?? [];
     for (const candidate of candidates) {
       const view = views.find(item => item.block.code === candidate.block);
