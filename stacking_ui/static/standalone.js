@@ -138,6 +138,10 @@
   globalThis.stepStackingSimulation = step => request({...step, op: "step"});
   globalThis.suggestStackingAssignment = input => request({...input, op: "suggest"});
   globalThis.getStackingManualEquipment = input => request({...input, op: "manual_equipment"});
+  globalThis.getStackingContainerPickupAccess = input => request({...input, op: "container_pickup_access"});
+  globalThis.getStackingContainerShiftPlan = input => request({...input, op: "container_shift_plan"});
+  globalThis.getStackingContainerShiftClearance = input => request({...input, op: "container_shift_clearance"});
+  globalThis.stageStackingContainerShiftPlan = input => request({...input, op: "stage_container_shift_plan"});
   globalThis.reorderStackingQueue = edit => request({...edit, op: "reorder_queue"});
   globalThis.addStackingQueueRow = edit => request({...edit, op: "add_queue_row"});
   globalThis.editStackingQueueRow = edit => request({...edit, op: "edit_queue_row"});
@@ -145,6 +149,7 @@
   globalThis.repairStackingTierGaps = repair => request({...repair, op: "repair_tier_gaps"});
   globalThis.addStackingDummy = placement => request({...placement, op: "add_stack_dummy"});
   globalThis.removeStackingTop = removal => request({...removal, op: "remove_stack_top"});
+  globalThis.queueStackingContainerMove = move => request({...move, op: "queue_container_move"});
   globalThis.removeStackingSlot = location => request({...location, op: "remove_stack_slot"});
   globalThis.compareStackingYard = comparison => request({...comparison, op: "compare_yard"});
   const defaultStorageKey = key => "container-stacking:default:" + STACKING_BUNDLE_ID + ":" + key;

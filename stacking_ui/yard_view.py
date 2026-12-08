@@ -8,6 +8,11 @@ from entities.container import DummyContainer
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 
 
+def location_view(yard, coordinates):
+    block_id, row, slot, tier = coordinates
+    return {"block": yard.getBlockByID(block_id).getCode(), "row": row + 1, "slot": slot + 1, "tier": tier + 1}
+
+
 def _parameter_view(parameter):
     criteria = []
     for label, expected, points in (
@@ -60,6 +65,15 @@ def stack_view(stack, row, slot):
             "operation": container.getOpType(),
             "grade": container.getContGrade(),
             "weight": weight if weight is not None and isfinite(weight) else None,
+            "condition": container.getContCondition(),
+            "principal": container.getPrincipal(),
+            "pol": container.getPol(),
+            "pot": container.getPot(),
+            "pod": container.getPod(),
+            "vessel": container.getVessel(),
+            "voyage": container.getVoyage(),
+            "vessel_operator": container.getVesselOperator(),
+            "move_time": container.getMoveTimeRaw(),
             "anchor_slot": container.getCoordsInt()[3] + 1,
         })
     return {

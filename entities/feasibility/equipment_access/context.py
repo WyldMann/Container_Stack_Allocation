@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from ...block import Block
 from .models import BlockBorderAccessPolicy, Position, ReceivingLocation
@@ -26,3 +27,4 @@ class EquipmentAccessContext:
     twenty_foot_side_access: bool = False
     reach_stacker_jump_limits: tuple[int, int] | None = None
     occupied_access_for_placement: bool = False
+    ground_children: Mapping[Position, frozenset[Position]] | None = field(default=None, repr=False, compare=False)

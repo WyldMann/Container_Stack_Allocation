@@ -1,6 +1,7 @@
 "use strict";
 
-function enableQueueReordering({summary, track, focusCard, report}, run, id, blockSettingsBusy, onCurrentChange) {
+function enableQueueReordering({summary, track, cardAt, firstMovablePosition, focusCard, report}, run, id,
+  blockSettingsBusy, onCurrentChange) {
   const hint = el("span", " · Hold a dragged card near either edge to scroll. Release at the insertion marker. Use Alt + ← or → on a focused card to move it one place.");
   summary.append(hint);
   let dragged = null;
@@ -13,22 +14,22 @@ function enableQueueReordering({summary, track, focusCard, report}, run, id, blo
   // A gap is the number of cards to its left, including any processed cards.
   function insertionGap(x) {
     let left = 0;
-    let right = track.children.length;
+    let right = run.branch.queue.length;
     while (left < right) {
       const index = Math.floor((left + right) / 2);
-      const card = track.children[index];
+      const card = cardAt(index);
       const bounds = card.getBoundingClientRect();
       const center = Math.floor(bounds.left + bounds.width / 2);
       // Directly over the center, dropping takes the hovered card's position.
       if (x < center || (x === center && card.value < dragged.value)) right = index;
       else left = index + 1;
     }
-    return left >= run.processed ? left : null;
+    return left >= firstMovablePosition() - 1 ? left : null;
   }
 
   function markGap(gap) {
-    const end = track.children.length;
-    const card = gap === null ? null : track.children[Math.min(gap, end - 1)];
+    const end = run.branch.queue.length;
+    const card = gap === null ? null : cardAt(Math.min(gap, end - 1));
     if (card !== target) target?.removeAttribute("data-drop-edge");
     target = card;
     if (card) card.dataset.dropEdge = gap === end ? "after" : "before";
@@ -62,7 +63,8 @@ function enableQueueReordering({summary, track, focusCard, report}, run, id, blo
 
   function move(from, to) {
     const {queue} = run.branch;
-    if (from === to || from <= run.processed || to <= run.processed || to > queue.length || blockSettingsBusy()) return;
+    const first = firstMovablePosition();
+    if (from === to || from < first || to < first || to > queue.length || blockSettingsBusy()) return;
     return action(async () => {
       const reordered = queue.slice();
       const [moved] = reordered.splice(from - 1, 1);
@@ -73,9 +75,9 @@ function enableQueueReordering({summary, track, focusCard, report}, run, id, blo
       for (let position = Math.min(from, to); position <= Math.max(from, to); position++) {
         const row = reordered[position - 1];
         row.position = position;
-        renderInboundCard(track.children[position - 1], row);
+        renderInboundCard(cardAt(position - 1), row);
       }
-      focusCard(track.children[to - 1]);
+      focusCard(cardAt(to - 1));
       report((moved.container_id || "Inbound row") + " moved to #" + to + ".");
       if (reordered[run.processed] !== queue[run.processed]) await onCurrentChange();
     }, report);
@@ -136,10 +138,11 @@ function enableQueueReordering({summary, track, focusCard, report}, run, id, blo
   track.addEventListener("dragend", endDrag);
 
   function refresh() {
-    const canMove = run.branch.queue.length - run.processed >= 2;
+    const first = firstMovablePosition();
+    const canMove = run.branch.queue.length > first;
     hint.hidden = !canMove;
-    for (const card of track.children) {
-      card.draggable = canMove && card.value > run.processed;
+    for (const [index, row] of run.branch.queue.entries()) {
+      cardAt(index).draggable = canMove && !row.shift_move && row.position >= first;
     }
     report("");
   }
@@ -399,7 +402,7 @@ function simulationAction(label, widestLabel, className) {
   return {button, text};
 }
 
-async function simulationView(run, branches, id, onStart, stackEdits) {
+async function simulationView(run, branches, id, onStart, stackOptions) {
   const {branch} = run;
   const root = el("div");
   const canReorder = typeof globalThis.reorderStackingQueue === "function";
@@ -410,18 +413,25 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     onAdd: typeof globalThis.addStackingQueueRow === "function" ? addContainer : null,
     onEdit: typeof globalThis.editStackingQueueRow === "function" ? editContainer : null
   });
-  const {panel: queuePanel, track, refreshDetails} = queue;
+  const {panel: queuePanel, track, cardAt, refreshDetails} = queue;
   const placedTracePositions = new Map();
   const mapOptions = {
     editable: run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function",
-    ...stackEdits,
+    ...stackOptions,
+    onStageShiftPlan: typeof globalThis.stageStackingContainerShiftPlan === "function" ? stageShiftPlan : null,
+    hasPendingShift: () => Boolean(branch.queue[run.processed]?.shift_move),
     traceAction(containerId) {
       const position = placedTracePositions.get(containerId);
       return position === undefined ? null : () => openTrace(position);
     },
-    onStackEdit: async () => {
+    onStackEdit: async queuedRow => {
       clearComparison();
-      if (finished()) showTrace(true);
+      if (queuedRow) {
+        queue.insertCard(queuedRow);
+        run.suggestion = null;
+        run.equipmentChoice = null;
+        await update({preserveSelection: true});
+      } else if (finished()) showTrace(true);
       else await loadSuggestion({yardEdited: true});
     },
     onChange: async (block, side, value) => {
@@ -557,7 +567,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   let choosingAlternate = false;
   let manualDestination = null;
   let pauseRun = null;
-  async function loadSuggestion({yardEdited = false, batchEquipmentCode} = {}) {
+  async function loadSuggestion({yardEdited = false, preserveSelection = yardEdited, batchEquipmentCode} = {}) {
     const keepManual = yardEdited && choosingAlternate;
     if (run.equipmentChoice?.inputPosition !== branch.queue[run.processed]?.input_position) {
       run.equipmentChoice = null;
@@ -567,7 +577,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     choosingAlternate = false;
     suggestionError = "";
     tracePicker.value = "current";
-    if (!pauseRun) showTrace(yardEdited);
+    if (!pauseRun) showTrace(preserveSelection);
     try {
       const equipmentCode = batchEquipmentCode === undefined ? run.equipmentChoice?.code ?? null : batchEquipmentCode;
       run.suggestion = await globalThis.suggestStackingAssignment({id, branch: branch.branch_code,
@@ -580,7 +590,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       if (row.status === "invalid") {
         const pending = {...row, status: "pending", reason: null};
         branch.queue[run.processed] = pending;
-        renderInboundCard(track.children[run.processed], pending);
+        renderInboundCard(cardAt(run.processed), pending);
         refreshDetails();
       }
       if (keepManual) {
@@ -588,11 +598,11 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
         choosingAlternate = true;
       }
     }
-    showTrace(yardEdited);
+    showTrace(preserveSelection);
   }
 
   equipmentPicker.addEventListener("change", async () => {
-    if (busy || map.blockSettingsBusy() || !run.suggestion?.calculation) {
+    if (busy || map.blockSettingsBusy() || (!run.suggestion?.calculation && !run.suggestion?.row.shift_move?.deferred)) {
       equipmentPicker.value = run.suggestion?.forced_equipment_code ?? "";
       return;
     }
@@ -626,16 +636,17 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   });
 
   function suggestedLocation(suggestion) {
-    return suggestion?.calculation?.candidates.find(candidate => candidate.selected);
+    return suggestion?.row.shift_move?.destination ?? suggestion?.calculation?.candidates.find(candidate => candidate.selected);
   }
 
   function showTrace(preserveSelection = false) {
     const current = tracePicker.value === "current";
     const trace = current ? run.suggestion : run.traces[Number(tracePicker.value)];
     const winner = current ? suggestedLocation(trace) : null;
+    const move = trace?.row.shift_move;
     const manual = current ? manualDestination : trace?.manual_destination;
     const alternate = manual ?? trace?.calculation?.candidates.find(candidate => candidate.candidate_rank === trace.alternate_rank);
-    const canChoose = current && Boolean(trace?.calculation);
+    const canChoose = current && !move && Boolean(trace?.calculation);
     const manualMode = canChoose && choosingAlternate;
     chooseAlternate.hidden = !canChoose;
     alternateText.textContent = !choosingAlternate ? "Use manual input" : winner ? useEngineLabel : "Cancel manual placement";
@@ -643,7 +654,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     picker.element.hidden = !manualMode;
     picker.warn(displacedContainers());
     heading.textContent = manualMode ? "Manual assignment" : current ? "Suggested assignment" : "Assignment trace";
-    const showEquipmentPicker = canChoose && !manualMode;
+    const showEquipmentPicker = !manualMode && (canChoose || (current && move?.deferred));
     equipmentPicker.hidden = !showEquipmentPicker;
     if (showEquipmentPicker) {
       const recommendation = trace.recommended_equipment;
@@ -659,8 +670,9 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     next.classList.toggle("secondary", Boolean(manualMode || winner));
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
     for (const button of [next, runButton, runToEnd]) {
-      if (manualIncomplete || button.dataset.accessLocked === "true") button.disabled = manualIncomplete;
-      button.dataset.accessLocked = String(manualIncomplete);
+      const locked = manualIncomplete || (button === next && current && move?.deferred && !winner);
+      if (locked || button.dataset.accessLocked === "true") button.disabled = locked;
+      button.dataset.accessLocked = String(locked);
     }
     runControls.hidden = runToEnd.hidden = !pauseRun && (!current || !trace);
     if (!trace) {
@@ -675,8 +687,10 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     const label = "#" + row.position + " " + (row.container_id || "Missing container ID");
     status.classList.remove("not-ready");
     if (current) {
-      nextText.textContent = manualMode ? placeManualLabel : winner ? "Place container" : "Skip container";
-      status.textContent = manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
+      nextText.textContent = move ? "Execute move order" : manualMode ? placeManualLabel : winner ? "Place container" : "Skip container";
+      status.textContent = move ? label + " · " + (winner ? move.equipment + " · " +
+        placementLocation(move.source, row.size) + " → " + placementLocation(move.destination, row.size) : row.reason) :
+        manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
         placementLocation(alternate ?? winner, row.size) :
         label + " · " + row.reason;
     } else {
@@ -714,11 +728,13 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
 
   function revealQueuePosition() {
     const done = finished();
-    const card = track.children[done ? run.processed - 1 : run.processed];
+    const card = cardAt(done ? run.processed - 1 : run.processed);
+    track.querySelector('[aria-current="step"]')?.removeAttribute("aria-current");
     if (card) {
       if (!done) card.setAttribute("aria-current", "step");
       const revealCurrent = () => {
-        track.scrollLeft += card.getBoundingClientRect().left - track.getBoundingClientRect().left -
+        const item = card.matches(".inbound-shift-cards > :first-child") ? card.closest(".inbound-shift-group") : card;
+        track.scrollLeft += item.getBoundingClientRect().left - track.getBoundingClientRect().left -
           parseFloat(getComputedStyle(track).paddingLeft);
       };
       if (track.isConnected) revealCurrent();
@@ -726,7 +742,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
   }
 
-  async function update() {
+  async function update({preserveSelection = false} = {}) {
     reorder?.refresh();
     refreshDetails();
     map.setBlockSettingsEditable(run.processed === 0 && typeof globalThis.updateStackingBlockAccess === "function");
@@ -744,8 +760,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
     currentOption.hidden = done;
     tracePicker.value = done ? String(run.processed - 1) : "current";
-    if (!done && !run.suggestion) await loadSuggestion();
-    else showTrace();
+    if (!done && !run.suggestion) await loadSuggestion({preserveSelection});
+    else showTrace(preserveSelection);
   }
 
   function clearComparison() {
@@ -756,10 +772,27 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
     }
   }
 
+  async function stageShiftPlan(planId) {
+    if (busy || map.blockSettingsBusy()) throw new Error("Wait for the current yard operation to finish.");
+    let staged, failure;
+    await action(async () => {
+      staged = await globalThis.stageStackingContainerShiftPlan({id, branch: branch.branch_code, plan_id: planId, deferred: true});
+      queue.replacePending(staged.pending_queue, run.processed);
+      run.suggestion = null;
+      run.equipmentChoice = null;
+      clearComparison();
+      await update();
+      queue.report(staged.moves + (staged.moves === 1 ? " move order" : " move orders") + " staged in the inbound queue.");
+      queue.focusCard(cardAt(run.processed));
+    }, text => { failure = new Error(text); });
+    if (failure) throw failure;
+    return staged;
+  }
+
   async function addContainer(fields) {
     if (map.blockSettingsBusy()) throw new Error("Wait for the block settings change to finish.");
     const row = await globalThis.addStackingQueueRow({id, branch: branch.branch_code, ...fields});
-    queue.appendCard(row);
+    queue.insertCard(row);
     clearComparison();
     await update();
     return row;
@@ -774,7 +807,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   function deleteContainer(row) {
-    if (busy || map.blockSettingsBusy() || row.position <= run.processed) return;
+    if (busy || map.blockSettingsBusy() || row.position <= run.processed || row.shift_move) return;
     const {position, input_position, container_id} = row;
     const label = container_id ? "container " + container_id : "row #" + position;
     if (!window.confirm("Delete " + label + " from the inbound queue?")) return;
@@ -789,7 +822,8 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
   }
 
   async function stepForward(batchEquipmentCode) {
-    const chooseEquipment = batchEquipmentCode !== undefined && !manualDestination &&
+    const move = branch.queue[run.processed].shift_move;
+    const chooseEquipment = batchEquipmentCode !== undefined && !manualDestination && (!move || move.deferred) &&
       run.suggestion?.forced_equipment_code !== batchEquipmentCode;
     const request = {id, branch: branch.branch_code, position: run.processed + 1, manual_destination: manualDestination};
     if (chooseEquipment) request.forced_equipment_code = batchEquipmentCode;
@@ -801,7 +835,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       if (chooseEquipment || manualDestination !== null) run.suggestion = null;
       throw error;
     }
-    const card = track.children[run.processed];
+    const card = cardAt(run.processed);
     card.removeAttribute("aria-current");
     renderInboundCard(card, step.row);
     branch.queue[run.processed] = step.row;
@@ -822,6 +856,7 @@ async function simulationView(run, branches, id, onStart, stackEdits) {
       location: step.placement && placementLocation(step.placement)};
     run.traces.push(trace);
     appendTraceOption(trace);
+    if (step.source_placement) map.applyPlacement(step.source_placement);
     if (step.placement) {
       map.applyPlacement(step.placement);
       if (step.placement.manual) {

@@ -1705,7 +1705,23 @@ function inboundCondition(row) {
 
 function renderInboundCard(card, row) {
   card.value = row.position;
-  card.className = "inbound-card inbound-" + row.status;
+  card.dataset.inputPosition = String(row.input_position);
+  card.className = "inbound-card inbound-" + row.status + (row.shift_move ? " inbound-move-order" : "");
+  if (row.shift_move) {
+    const move = row.shift_move;
+    const cardLocation = location => placementLocation(location, row.size).replace(/^Block /, "");
+    card.replaceChildren(el("span", "#" + row.position + " · Move order " + move.index + "/" + move.total, "inbound-position"),
+      el("strong", row.container_id));
+    if (!move.destination) {
+      if (move.initial_source) card.append(el("span", "From " + cardLocation(move.initial_source), "inbound-meta"));
+      return;
+    }
+    card.append(
+      el("span", "From " + cardLocation(move.source), "inbound-meta"),
+      el("span", "To " + cardLocation(move.destination), "inbound-meta"),
+      el("span", move.equipment + (row.status === "placed" ? " · Moved" : ""), "inbound-move-equipment"));
+    return;
+  }
   const condition = inboundCondition(row);
   card.replaceChildren(el("span", "#" + row.position, "inbound-position"),
     el("strong", row.container_id || "Missing container ID"),
@@ -1720,7 +1736,7 @@ const inboundDetailFields = [
   {name: "container_fill", rowKey: "fill", label: "Full / empty", choices: {F: "Full", E: "Empty"}},
   {name: "weight", label: "Weight", type: "number",
     format: value => value?.toLocaleString(undefined, {maximumSignificantDigits: 21})},
-  {name: "container_condition", label: "Condition", choices: containerConditionLabels},
+  {name: "container_condition", rowKey: "condition", label: "Condition", choices: containerConditionLabels},
   {name: "container_grade", rowKey: "grade", label: "Grade", editCodes: ["FG", "GG", "MK", "PG", "ST"]},
   {name: "operation_type", rowKey: "operation", label: "Operation", editCodes: ["D", "L"]},
   {name: "principal", label: "Principal"},
@@ -1732,6 +1748,26 @@ const inboundDetailFields = [
   {name: "vessel_operator", label: "Vessel operator"},
   {name: "move_time", label: "Move time", placeholder: "YYYY-MM-DD HH:MM"}
 ];
+
+function containerDetailList(container, leadingFields = [], trailingFields = []) {
+  const fields = el("dl", undefined, "container-detail-fields");
+  for (const [label, value] of [
+    ...leadingFields,
+    ["Size", container.size && container.size + " ft"],
+    ...inboundDetailFields.map(({name, rowKey, label, choices, format}) => {
+      const value = container[rowKey ?? name];
+      return [label, format ? format(value) : choices?.[value] ?? value];
+    }),
+    ...trailingFields,
+  ]) {
+    const field = el("div");
+    const description = el("dd");
+    description.append(value || "—");
+    field.append(el("dt", label), description);
+    fields.append(field);
+  }
+  return fields;
+}
 
 function inboundField(label, control) {
   const field = el("label", undefined, "inbound-add-field");
@@ -1934,7 +1970,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
     add.type = "button";
     header.append(add);
     panel.append(inboundAddForm(add, onAdd, row => {
-      focusCard(track.children[row.position - 1]);
+      focusCard(cardAt(row.position - 1));
       report(row.container_id + " added to the inbound queue.");
     }));
   }
@@ -1944,6 +1980,13 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   panel.append(summary);
   const track = el("ol", undefined, "inbound-track");
   track.setAttribute("aria-label", "Incoming containers in processing order");
+  let cards = [];
+  const cardAt = index => cards[index];
+  function firstMovablePosition() {
+    let first = firstPendingPosition?.() ?? Infinity;
+    while (branch.queue[first - 1]?.shift_move) first++;
+    return first;
+  }
   const details = el("div", undefined, "inbound-details");
   details.id = "inbound-container-details";
   details.setAttribute("role", "region");
@@ -1966,7 +2009,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
       if (busy) return;
       const row = branch.queue[inspectedCard.value - 1];
       editInboundContainer(panel, row, branch.queue, onEdit, updated => {
-        const card = track.children[updated.position - 1];
+        const card = cardAt(updated.position - 1);
         renderInboundCard(card, updated);
         focusCard(card);
         report(updated.container_id + " updated in the inbound queue.");
@@ -1977,7 +2020,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
     deleteButton.addEventListener("click", () => onDelete(branch.queue[inspectedCard.value - 1]));
   }
   if (onMove) {
-    moveToFront.addEventListener("click", () => onMove(inspectedCard.value, firstPendingPosition()));
+    moveToFront.addEventListener("click", () => onMove(inspectedCard.value, firstMovablePosition()));
     moveToEnd.addEventListener("click", () => onMove(inspectedCard.value, branch.queue.length));
   }
   if (actions.childElementCount) {
@@ -1990,14 +2033,44 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
       button.focus();
     });
   }
-  function createCard(row) {
+  function createCard() {
     const card = el("li");
-    renderInboundCard(card, row);
     card.tabIndex = 0;
     card.setAttribute("aria-controls", details.id);
     return card;
   }
-  for (const row of branch.queue) track.append(createCard(row));
+  function renderQueue() {
+    const previous = new Map(cards.map(card => [card.dataset.inputPosition, card]));
+    cards = [];
+    const list = document.createDocumentFragment();
+    let groupId, groupCards;
+    for (const row of branch.queue) {
+      const key = String(row.input_position);
+      const card = previous.get(key) ?? createCard();
+      renderInboundCard(card, row);
+      cards.push(card);
+      const move = row.shift_move;
+      if (!move) {
+        groupId = null;
+        list.append(card);
+        continue;
+      }
+      if (groupId !== move.id) {
+        groupId = move.id;
+        const group = el("li", undefined, "inbound-shift-group");
+        const heading = el("div", undefined, "inbound-shift-header");
+        heading.append(el("strong", "Shifting for " + move.target),
+          el("span", move.total + (move.total === 1 ? " move order" : " move orders") + " · Locked order", "inbound-meta"));
+        groupCards = el("ol", undefined, "inbound-shift-cards");
+        groupCards.setAttribute("aria-label", "Move orders for " + move.target);
+        group.append(heading, groupCards);
+        list.append(group);
+      }
+      groupCards.append(card);
+    }
+    track.replaceChildren(list);
+  }
+  renderQueue();
   let inspectedCard;
   let inspectedInputPosition;
   const feedback = el("p", undefined, "inbound-feedback");
@@ -2005,8 +2078,15 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
 
   function updateCount() {
     const total = branch.queue.length;
-    count.textContent = total ? total + (total === 1 ? " container" : " containers") :
-      branch.inbound_available === false && !onAdd ? "Inbound queue unavailable." : "No incoming containers.";
+    const moves = branch.queue.filter(row => row.shift_move).length;
+    if (moves) {
+      const inbound = total - moves;
+      count.textContent = moves + (moves === 1 ? " move order" : " move orders") +
+        (inbound ? " · " + inbound + (inbound === 1 ? " inbound container" : " inbound containers") : "");
+    } else {
+      count.textContent = total ? total + (total === 1 ? " container" : " containers") :
+        branch.inbound_available === false && !onAdd ? "Inbound queue unavailable." : "No incoming containers.";
+    }
   }
 
   function report(text, error = false) {
@@ -2021,26 +2101,19 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
     inspectedInputPosition = row.input_position;
     card.setAttribute("data-inspected", "");
 
-    const fields = el("dl");
-    for (const [label, value] of [
-      ["Status", row.status],
-      ["Size", row.size && row.size + " ft"],
-      ...inboundDetailFields.map(({name, rowKey, label, choices, format}) => {
-        const value = name === "container_condition" ? inboundCondition(row) : row[rowKey ?? name];
-        return [label, format ? format(value) : choices?.[value] ?? value];
-      }),
-      ["Source", row.dummy ? "Dummy container" : row.manual ? "Manual entry" :
-        row.sources?.map(source => source.file + ", line " + source.line).join(", ")]
-    ]) {
-      const field = el("div");
-      field.append(el("dt", label), el("dd", value || "—"));
-      fields.append(field);
-    }
+    const move = row.shift_move;
+    const source = move ? "Shifting for " + move.target : row.yard_move ? "Yard move" : row.dummy ? "Dummy container" : row.manual ? "Manual entry" :
+      row.sources?.map(source => source.file + ", line " + source.line).join(", ");
+    const moveFields = move?.destination ? [["Pickup", placementLocation(move.source, row.size)],
+      ["Set down", placementLocation(move.destination, row.size)], ["Equipment", move.equipment]] :
+      move?.initial_source ? [["Initial pickup", placementLocation(move.initial_source, row.size)]] : [];
+    const fields = containerDetailList({...row, condition: inboundCondition(row)},
+      [["Status", row.status], ...moveFields], [["Source", source]]);
     content.replaceChildren(el("h4", "#" + row.position + " · " + (row.container_id || "Missing container ID")));
     if (row.reason) content.append(el("p", row.reason, "inbound-reason"));
     content.append(fields);
-    const first = firstPendingPosition?.() ?? Infinity;
-    const pending = row.position >= first;
+    const first = firstMovablePosition();
+    const pending = !move && row.position >= first;
     for (const [button, enabled] of [
       [moveToFront, pending && row.position > first],
       [moveToEnd, pending && row.position < branch.queue.length],
@@ -2051,14 +2124,15 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
       button.disabled = !enabled;
       button.dataset.accessLocked = String(!enabled);
     }
-    if (deleteButton) deleteButton.title = pending ? "" : "Processed containers are part of the run history.";
+    if (deleteButton) deleteButton.title = move ? "Staged move orders are locked." :
+      pending ? "" : "Processed containers are part of the run history.";
     details.hidden = false;
   }
 
   function refreshDetails() {
     if (!inspectedCard) return;
     const index = branch.queue.findIndex(row => row.input_position === inspectedInputPosition);
-    if (index !== -1) inspectCard(track.children[index]);
+    if (index !== -1) inspectCard(cardAt(index));
     else {
       inspectedCard = null;
       details.hidden = true;
@@ -2071,7 +2145,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   }
 
   function focusAfterRemoval(position) {
-    const card = track.children[position - 1] ?? track.lastElementChild;
+    const card = cardAt(position - 1) ?? cards.at(-1);
     if (card) focusCard(card);
     else title.focus();
   }
@@ -2079,18 +2153,34 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   function removeCard(position) {
     const index = position - 1;
     branch.queue.splice(index, 1);
-    track.children[index].remove();
     for (let next = index; next < branch.queue.length; next++) {
       const row = branch.queue[next];
       row.position = next + 1;
-      renderInboundCard(track.children[next], row);
     }
+    renderQueue();
     updateCount();
   }
 
-  function appendCard(row) {
-    branch.queue.push(row);
-    track.append(createCard(row));
+  function insertCard(row) {
+    const index = row.position - 1;
+    const existing = branch.queue.findIndex(item => item.input_position === row.input_position);
+    if (existing >= 0) {
+      branch.queue.splice(existing, 1);
+    }
+    branch.queue.splice(index, 0, row);
+    const start = existing < 0 ? index : Math.min(index, existing);
+    const end = existing < 0 ? branch.queue.length - 1 : Math.max(index, existing);
+    for (let next = start; next <= end; next++) {
+      const item = branch.queue[next];
+      item.position = next + 1;
+    }
+    renderQueue();
+    updateCount();
+  }
+
+  function replacePending(rows, processed) {
+    branch.queue.splice(processed, branch.queue.length - processed, ...rows);
+    renderQueue();
     updateCount();
   }
 
@@ -2100,7 +2190,8 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   });
   updateCount();
   panel.append(track, details, feedback);
-  return {panel, summary, track, focusCard, focusAfterRemoval, refreshDetails, removeCard, appendCard, report};
+  return {panel, summary, track, cardAt, firstMovablePosition, focusCard, focusAfterRemoval, refreshDetails,
+    removeCard, insertCard, replacePending, report};
 }
 
 function tierGapOverview(branch, repair) {
@@ -2133,6 +2224,7 @@ async function previewOverview(branches, simulation, sharedIssues) {
   const overview = el("div");
   const selectedView = el("div");
   const runs = new Map();
+  const shiftQueues = new Map();
   async function showBranch(branch) {
     if (simulation?.branches.includes(branch.branch_code) && !runs.has(branch)) {
       runs.set(branch, {branch: structuredClone(branch), processed: 0, placed: 0, invalid: 0, last: null, traces: []});
@@ -2153,15 +2245,24 @@ async function previewOverview(branches, simulation, sharedIssues) {
       gapPanel.replaceChildren(...(panel ? [panel] : []));
     }
     const editStack = edit => simulation && typeof edit === "function" ? async location => {
-      const {placement, counts, tier_gaps} = await edit({
+      const result = await edit({
         id: simulation.id, branch: branch.branch_code, ...location
       });
-      Object.assign(branch.summary, counts);
-      branch.tier_gaps = tier_gaps;
+      Object.assign(branch.summary, result.counts);
+      branch.tier_gaps = result.tier_gaps;
       renderGaps();
-      return placement;
+      return result;
     } : null;
-    const stackEdits = {
+    const inspectContainer = inspect => simulation && typeof inspect === "function" ? (containerId, options) =>
+      inspect({id: simulation.id, branch: branch.branch_code, container_id: containerId, ...options}) : null;
+    const planTargets = plan => simulation && typeof plan === "function" ? options =>
+      plan({id: simulation.id, branch: branch.branch_code, ...options}) : null;
+    if (!shiftQueues.has(branch.branch_code)) shiftQueues.set(branch.branch_code, []);
+    const stackOptions = {
+      getPickupAccess: inspectContainer(globalThis.getStackingContainerPickupAccess),
+      getShiftClearance: planTargets(globalThis.getStackingContainerShiftClearance),
+      shiftTargets: shiftQueues.get(branch.branch_code),
+      allowMultipleShifts: simulation?.allow_multiple_shifts === true,
       onAddDummy: editStack(globalThis.addStackingDummy),
       onRemoveTop: editStack(globalThis.removeStackingTop),
       onRemoveSlot: editStack(globalThis.removeStackingSlot)
@@ -2170,12 +2271,13 @@ async function previewOverview(branches, simulation, sharedIssues) {
     const branchIssues = issueOverview([...sharedIssues, ...branch.issues]);
     const diagnostics = branchIssues ? [gapPanel, branchIssues] : [gapPanel];
     if (run) {
-      selectedView.replaceChildren(...diagnostics, await simulationView(run, branches, simulation.id, renderGaps, stackEdits));
+      const runOptions = {...stackOptions, onQueueMove: editStack(globalThis.queueStackingContainerMove)};
+      selectedView.replaceChildren(...diagnostics, await simulationView(run, branches, simulation.id, renderGaps, runOptions));
       return;
     }
     const map = createYardMap(branch, branches, {
       editable: Boolean(simulation && typeof globalThis.updateStackingBlockAccess === "function"),
-      ...stackEdits,
+      ...stackOptions,
       onChange: (block, side, value) => globalThis.updateStackingBlockAccess({
         id: simulation.id, branch: branch.branch_code,
         policies: [{block_id: block.id, ...block.border_access, [side]: value}]

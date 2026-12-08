@@ -70,6 +70,7 @@ class Container:
         self.pod = pod
         self.vessel = vessel
         self.voyage = voyage
+        self.weight_raw = weight
         self.weight = parse_optional_finite_float(weight)
         if container_fill == "E" and (weight is None or not str(weight).strip()):
             self.weight = {"20": 2000.0, "40": 4000.0}.get(container_size)
@@ -127,6 +128,9 @@ class Container:
 
     def getWeight(self) -> float | None:
         return self.weight
+
+    def getWeightRaw(self) -> str | None:
+        return self.weight_raw
 
     def getMoveTime(self) -> datetime:
         return self.move_time

@@ -161,6 +161,21 @@ class EquipmentAccessContextTests(unittest.TestCase):
         search.assert_called_once()
         scan.assert_not_called()
 
+    def test_ground_forest_skips_a_safe_pair_and_refloods_a_cut_pair(self):
+        block = Block(**block_input(rows=3, slots=2))
+        border = BlockBorderAccessPolicy(below=False, left=False, right=False)
+        safe = PlacementProposal("A", 2, 1, 0, "40")
+        cut = PlacementProposal("A", 1, 1, 0, "40")
+        context = self.rule.prepare_context(block, border)
+        with patch.object(self.rule, "_search_ground", wraps=self.rule._search_ground) as search:
+            first = self.rule.evaluate(block, safe, border, context=context)
+            search.assert_not_called()
+            second = self.rule.evaluate(block, cut, border, context=context)
+            search.assert_called_once()
+        reference = ReferenceAccessRule()
+        for proposal, result in ((safe, first), (cut, second)):
+            self.assertEqual(result_signature(result), result_signature(reference.evaluate(block, proposal, border)))
+
     def test_generated_layouts_match_standalone_algorithm_and_local_receiving_changes(self):
         self.assert_generated_layouts_match_reference(twenty_foot_side_access=False)
 

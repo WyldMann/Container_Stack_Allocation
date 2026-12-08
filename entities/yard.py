@@ -1,6 +1,8 @@
 import math
 import warnings
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from copy import copy
 from itertools import chain
 
 from config import FeasibilitySettings, HeuristicSettings
@@ -15,6 +17,11 @@ from .stack import Stack
 from .block import Block
 from .feasibility import PlacementFeasibility, PlacementProposal, BlockBorderAccessPolicy
 from .feasibility.equipment_access import EquipmentAccessContext, EquipmentAccessResult, ReceivingLocation
+from .feasibility.placement_proposal import PlacementCoordinates, StackCoordinates
+from .shift_planner import (
+    DEFAULT_SHIFT_MAX_MOVES, DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS, DEFAULT_SHIFT_MAX_STATES,
+    ContainerShiftPlan, plan_container_shift,
+)
 
 from .bad_yard_data import BadYardData, PlacementRejected
 
@@ -410,6 +417,35 @@ class Yard:
     def addContainer(self,container):
         self.containers[container.getId()] = container
 
+    def planContainerShift(
+        self, container_id: str, equipment_code: str | None = None, *,
+        max_moves: int = DEFAULT_SHIFT_MAX_MOVES, max_states: int = DEFAULT_SHIFT_MAX_STATES,
+        move_equipment: dict[tuple[str, int], str] | None = None, pickup_equipment_code: str | None = None,
+        trace: dict | None = None, max_placement_checks: int = DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS,
+        protected_pickups: dict[str, str] | None = None,
+    ) -> ContainerShiftPlan | None:
+        """Plan a minimum-length sequence of relocations to expose a container for pickup.
+
+        Automatic selection considers equipment for each relocation and for pickup.
+        An explicit equipment code serves as the default for both. Use pickup_equipment_code
+        to fix the final pickup independently and move_equipment to fix individual moves
+        by container ID and one-based move occurrence.
+        RTGs stay in their block and loaders may relocate within the branch.
+        Each lift's feasible destinations use the inbound assignment ranking for
+        the layout after that lift.
+        Protected pickups keep their current position and pickup access.
+
+        An empty sequence means the target is already accessible. Return None
+        if no sequence fits max_moves, or raise ShiftSearchLimitExceeded if
+        max_states or max_placement_checks is reached first. Invalid input raises ValueError.
+        When supplied, trace records whether the move limit cut the search short.
+        Coordinates are (block ID, zero-based row, slot, tier).
+        """
+        return plan_container_shift(self, container_id, equipment_code, max_moves, max_states,
+                                    move_equipment=move_equipment, pickup_equipment_code=pickup_equipment_code,
+                                    trace=trace, max_placement_checks=max_placement_checks,
+                                    protected_pickups=protected_pickups)
+
     def anomalyCheck(self) -> None:
         anomalous_stacks = []
         stacks_with_dummy_containers = []
@@ -598,16 +634,30 @@ class Yard:
         equipment_access_results: dict[tuple[str, int, int, int], EquipmentAccessResult] | None = None,
         require_equipment: bool = False, forced_equipment: Equipment | None = None,
     ) -> tuple[float, dict[str, float], list[tuple[str, int, int, int]]]:
-        """Search score groups, or scan the full yard when collecting rejections."""
-        max_score : float = 0
-        candidate_coordinates : list[tuple[str,int,int,int]] = []
+        """Find the highest eligible parameter group without ranking its coordinates."""
+        parameter_scores = self._assignmentParameterScores(container)
+        groups = self._assignmentCandidateGroups(
+            container, parameter_scores, rejection_counts=rejection_counts,
+            require_equipment=require_equipment, forced_equipment=forced_equipment,
+        )
+        score, coordinates, access_results = next(groups, (0, [], {}))
+        if equipment_access_results is not None:
+            if score > 0:
+                equipment_access_results.clear()
+            equipment_access_results.update(access_results)
+        return score, parameter_scores, coordinates
 
-        # Evaluate parameters once for this container.
-        parameter_scores : dict[str,float] = {}
-        for parameter in self.parameters.values():
-            parameter_scores[str(parameter)] = parameter.evaluate(container)
-        parameter_scores = dict(sorted(parameter_scores.items(), key=lambda item: item[1], reverse=True))
+    def _assignmentParameterScores(self, container: Container) -> dict[str, float]:
+        scores = {str(parameter): parameter.evaluate(container) for parameter in self.parameters.values()}
+        return dict(sorted(scores.items(), key=lambda item: item[1], reverse=True))
 
+    def _assignmentCandidateGroups(
+        self, container: Container, parameter_scores: dict[str, float], *,
+        rejection_counts: dict[str, int] | None = None, require_equipment: bool = False,
+        forced_equipment: Equipment | None = None, source: StackCoordinates | None = None,
+        before_placement_check: Callable[[], None] | None = None,
+    ) -> Iterator[tuple[float, list[PlacementCoordinates], dict[PlacementCoordinates, EquipmentAccessResult]]]:
+        """Yield feasible coordinates by descending parameter score on the current layout."""
         def score_parameter(parameter: Parameter) -> float:
             return parameter_scores[str(parameter)]
 
@@ -616,6 +666,8 @@ class Yard:
         slot_wise = self.model.settings.scan_order == "slot_wise"
         forced_rtg = forced_equipment if isinstance(forced_equipment, RTG) else None
         forced_loader = forced_equipment if isinstance(forced_equipment, Loader) else None
+        # The selected machine has to reach a relocation destination to set down its load.
+        strict_access = {"require_destination_access": True} if source is not None else {}
         for block in self.blocks_by_id.values():
             outside_rtg_block = forced_rtg is not None and block.getRTG() is not forced_rtg
             if outside_rtg_block or (require_equipment and not self.canServeBlock(block)):
@@ -626,6 +678,8 @@ class Yard:
                     )
                 continue
             for row_index, slot_index, stack in block.iterStacks(slot_wise=slot_wise):
+                if (block.getId(), row_index, slot_index) == source:
+                    continue
                 current_score = None
                 if container_size != "40" or not stack.getEven():
                     current_score = block.placementParameterScore(
@@ -646,13 +700,18 @@ class Yard:
         access_contexts = {}
         reach_stacker_available = self.hasReachStacker()
         for group_score in sorted(score_groups, reverse=True):
+            max_score = 0
+            candidate_coordinates = []
+            access_results = {}
             for block, row_index, slot_index, current_score in score_groups[group_score]:
+                if before_placement_check is not None:
+                    before_placement_check()
                 block_id = block.getId()
                 border_policy = self.border_access_policies.get(block_id)
                 if block_id not in access_contexts:
                     access_contexts[block_id] = self.feasibility.prepare_access_context(
                         block, border_policy, twenty_foot_side_access=reach_stacker_available,
-                        loader_selected=forced_loader is not None,
+                        loader_selected=forced_loader is not None, **strict_access,
                     )
                 loader = forced_loader
                 if forced_equipment is None and reach_stacker_available and block.getRTG() is None:
@@ -665,7 +724,7 @@ class Yard:
                     border_policy=border_policy,
                     access_context=access_contexts[block_id],
                     twenty_foot_side_access=reach_stacker_available,
-                    loader=loader,
+                    loader=loader, **strict_access,
                 )
                 current_coords = result.coordinates
                 if current_coords is None:
@@ -679,14 +738,12 @@ class Yard:
                 if current_score > max_score:
                     max_score = current_score
                     candidate_coordinates = []
-                    if equipment_access_results is not None:
-                        equipment_access_results.clear()
+                    access_results.clear()
                 candidate_coordinates.append(current_coords)
-                if equipment_access_results is not None and result.equipment_access is not None:
-                    equipment_access_results[current_coords] = result.equipment_access
+                if result.equipment_access is not None:
+                    access_results[current_coords] = result.equipment_access
             if candidate_coordinates:
-                break
-        return max_score,parameter_scores,candidate_coordinates
+                yield max_score, candidate_coordinates, access_results
 
     def assignContainer(
         self, container: Container, *, trace: dict | None = None, forced_equipment_code: str | None = None,
@@ -696,31 +753,39 @@ class Yard:
         forced_equipment = None
         if forced_equipment_code is not None:
             forced_equipment = self._resolve_forced_equipment(forced_equipment_code)
-        access_results = {}
+        return next(self._rankedAssignments(container, trace=trace, forced_equipment=forced_equipment), None)
+
+    def _rankedAssignments(
+        self, container: Container, *, trace: dict | None = None, forced_equipment: Equipment | None = None,
+        source: StackCoordinates | None = None, before_placement_check: Callable[[], None] | None = None,
+    ) -> Iterator[AssignResult]:
+        """Rank placement choices for an inbound container or an already lifted container."""
+        parameter_scores = self._assignmentParameterScores(container)
         rejections = {} if trace is not None else None
-        max_score, parameter_scores, candidate_coordinates = self.findCoordsCandidates(
-            container, rejection_counts=rejections, equipment_access_results=access_results,
-            require_equipment=self.hasEquipment(), forced_equipment=forced_equipment,
-        )
         if trace is not None:
             trace.update(
                 checked=sum(len(row) for block in self.blocks_by_id.values() for row in block.getSlots()),
                 rejections=rejections,
                 parameter_scores=parameter_scores,
-                max_parameter_score=max_score,
-                candidate_coordinates=candidate_coordinates,
+                max_parameter_score=0,
+                candidate_coordinates=[],
             )
-        if not candidate_coordinates:
-            return None
-        return AssignResult(
-            container,
-            parameter_scores,
-            max_score,
-            self.bestCoordCandidate(
-                container, candidate_coordinates, equipment_access_results=access_results,
-                forced_equipment=forced_equipment,
-            ),
-        )
+
+        scoring_equipment = forced_equipment
+        if source is not None and forced_equipment is not None:
+            scoring_equipment = copy(forced_equipment)
+            scoring_equipment.coordinates = source
+
+        for max_score, coordinates, access_results in self._assignmentCandidateGroups(
+            container, parameter_scores, rejection_counts=rejections, require_equipment=self.hasEquipment(),
+            forced_equipment=forced_equipment, source=source, before_placement_check=before_placement_check,
+        ):
+            if trace is not None:
+                trace.update(max_parameter_score=max_score, candidate_coordinates=coordinates)
+            ranked = self.bestCoordCandidate(
+                container, coordinates, equipment_access_results=access_results, forced_equipment=scoring_equipment,
+            )
+            yield AssignResult(container, parameter_scores, max_score, ranked)
 
     def placeContainerWithAssignResult(self, result: AssignResult) -> None:
         self.placeContainer(result.container, result.getBestCoordinate(), result.getBestEquipment())

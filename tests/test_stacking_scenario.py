@@ -15,6 +15,7 @@ import zipfile
 
 from config.application.config_loader import ConfigurationError, parse_config
 from config.csv_import.mapping_loader import parse_mapping
+from entities import ShiftSearchLimitExceeded, Yard
 from filewriter import ContainerFileWriter
 from stacking_ui.comparison import compare_yard
 from stacking_ui.configuration import defaults, dump_toml
@@ -1220,6 +1221,251 @@ class ScenarioTests(unittest.TestCase):
 
         fresh = session.request({"op": "preview", "draft": self.payload})["preview"]["branches"][0]
         self.assertFalse(fresh["yard_map"]["blocks"][0]["stacks"][3]["removed"])
+
+    def test_container_pickup_access_tracks_top_tier_and_open_approach(self):
+        self.rows["master_equipment"][0].update(equipment_code="SL1", equipment_type="SL")
+        self.rows["equipment_history"][0]["equipment_code"] = "SL1"
+        original = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].extend([
+            original | {"container_id": "COVER", "tier_no": "2"},
+            original | {"container_id": "BACK", "row_no": "2"},
+        ])
+        self.rows["block_settings"] = [dict(block_id="10", above="true", below="false", left="false", right="false")]
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": {"version": 1, **self.payload}})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+
+        def accessible(container_id):
+            return session.request({"op": "container_pickup_access", "container_id": container_id, **scope})["accessible"]
+
+        self.assertFalse(accessible("OLD"))
+        self.assertTrue(accessible("COVER"))
+        self.assertFalse(accessible("BACK"))
+        for container_id, row in (("OLD", 1), ("BACK", 2)):
+            with self.subTest(container_id=container_id), self.assertRaisesRegex(SimulationError, "not accessible"):
+                session.request({"op": "queue_container_move", "block": "A", "row": row, "slot": 1,
+                                 "tier": 1, "container_id": container_id, **scope})
+        self.assertEqual(len(session.simulation.branches["JKT74"]["queue"]), 2)
+        session.request({"op": "remove_stack_top", "block": "A", "row": 1, "slot": 1,
+                         "tier": 2, "container_id": "COVER", **scope})
+        self.assertTrue(accessible("OLD"))
+        self.assertFalse(accessible("BACK"))
+        session.request({"op": "update_block_access", "policies": [dict(self.rows["block_settings"][0], below="true")],
+                         **scope})
+        self.assertTrue(accessible("BACK"))
+
+    def test_queue_container_move_preserves_history_and_reuses_a_conflicting_inbound_row(self):
+        self.rows["existing_containers"][0].update(
+            container_size="40", slot_no="2", vessel="MPS", container_fill="E", weight="unknown",
+        )
+        self.rows["inbound_containers"].append(dict(container_id="OLD", container_size="20"))
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        first = session.request({"op": "step", "position": 1, **scope})
+        previous = session.request({"op": "suggest", **scope})
+        move = {"op": "queue_container_move", "block": "A", "row": 1, "slot": 2, "tier": 1,
+                "container_id": "OLD", **scope}
+        with self.assertRaisesRegex(ValueError, "top container changed"):
+            session.request(move | {"tier": 2})
+        branch = session.simulation.branches["JKT74"]
+        self.assertIn("OLD", branch["yard"].containers)
+        result = session.request(move)
+        self.assertEqual([stack["tiers"] for stack in result["placement"]["stacks"]], [[], []])
+        self.assertNotIn("OLD", branch["yard"].containers)
+        self.assertEqual([(row["container_id"], row["position"], row["input_position"]) for row in branch["queue"]],
+                         [("NEW1", 1, 1), ("OLD", 2, 3), ("NEW2", 3, 2)])
+        self.assertEqual(session.simulation.last_steps["JKT74"], first)
+        self.assertEqual((result["row"]["status"], result["row"]["size"], result["row"]["vessel"], result["row"]["weight"]),
+                         ("pending", "40", "MPS", None))
+        with self.assertRaisesRegex(SimulationError, "suggestion has changed"):
+            session.request({"op": "step", "position": 2, "suggestion_id": previous["suggestion_id"], **scope})
+        placed = session.request({"op": "step", "position": 2, **scope})
+        self.assertEqual(placed["row"]["container_id"], "OLD")
+        container = branch["yard"].containers["OLD"]
+        self.assertEqual((container.getContSize(), container.getVessel(), container.getWeight()), ("40", "MPS", None))
+
+    def test_container_shift_plan_reports_empty_plan_unavailable_plan_and_search_limit(self):
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        request = {"op": "container_shift_plan", "container_id": "OLD", **scope}
+        self.assertEqual(session.request(request), {
+            "status": "ready", "equipment": "RTG1", "pickup_equipment_codes": ["RTG1"], "moves": [],
+        })
+        session.request({"op": "add_stack_dummy", "block": "A", "row": 1, "slot": 1, **scope})
+        self.assertEqual(session.request(request), {"status": "no_plan", "pickup_equipment_codes": ["RTG1"]})
+        yard = session.yard_branches[0]["yard"]
+        with patch.object(yard, "planContainerShift", side_effect=ShiftSearchLimitExceeded):
+            self.assertEqual(session.request(request), {
+                "status": "search_limit", "limit": {"kind": "states", "value": 5000}, "pickup_equipment_codes": ["RTG1"],
+            })
+        with self.assertRaisesRegex(SimulationError, "Generate a fresh preview"):
+            session.request({**request, "id": "stale"})
+
+    def test_shift_queue_clears_targets_in_order_and_stages_only_on_request(self):
+        original = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].append(original | {"container_id": "UPPER", "tier_no": "2"})
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        before = session.request({"op": "yard_csv"})
+        targets = [{"container_id": "OLD"}, {"container_id": "UPPER"}]
+        with patch.object(Yard, "_rankedAssignments", side_effect=AssertionError("Clearance searched for a destination.")):
+            clearance = session.request({**scope, "op": "container_shift_clearance", "targets": targets})
+            reversed_clearance = session.request({**scope, "op": "container_shift_clearance", "targets": targets[::-1]})
+        self.assertEqual(clearance["status"], "ready")
+        first, second = clearance["targets"]
+        self.assertEqual([lift["container_id"] for lift in first["moves"]], ["UPPER"])
+        self.assertIsNone(second["source"])
+        self.assertTrue(all(not target["moves"] for target in reversed_clearance["targets"]))
+
+        staged = session.request({**scope, "op": "container_shift_plan", "targets": targets})
+        self.assertEqual(staged["status"], "ready")
+        first, second = staged["targets"]
+        self.assertEqual(second["source"], first["moves"][0]["destination"])
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
+
+    def test_staged_shifts_create_locked_move_orders_and_run_at_the_planned_coordinates(self):
+        original = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].extend([
+            original | {"container_id": "LOWER", "tier_no": "2"},
+            original | {"container_id": "UPPER", "tier_no": "3"},
+        ])
+        self.rows["inbound_containers"] = [
+            {"container_id": "NEW1", "container_size": "20"}, {"container_id": "NEW2", "container_size": "20"},
+        ]
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        before = session.request({"op": "yard_csv"})
+        plan = session.request(scope | {"op": "container_shift_plan", "queue_moves": True,
+                                        "targets": [{"container_id": "OLD"}, {"container_id": "UPPER"}]})
+        stage = scope | {"op": "stage_container_shift_plan", "plan_id": plan["plan_id"]}
+        with self.assertRaisesRegex(SimulationError, "Choose one container"):
+            session.request(stage)
+        session.simulation.allow_multiple_shifts = True
+        result = session.request(stage)
+        first, second, third, new1, new2 = result["pending_queue"]
+        self.assertEqual(result["groups"], 2)
+        self.assertEqual([row["container_id"] for row in (first, second, third)], ["UPPER", "LOWER", "LOWER"])
+        self.assertEqual([row["shift_move"]["target"] for row in (first, second, third)], ["OLD", "OLD", "UPPER"])
+        self.assertEqual(first["shift_move"]["id"], second["shift_move"]["id"])
+        self.assertNotEqual(second["shift_move"]["id"], third["shift_move"]["id"])
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
+        with self.assertRaisesRegex(SimulationError, "Find staging locations"):
+            session.request(stage)
+
+        def reorder(rows):
+            return session.request(scope | {"op": "reorder_queue", "order": [row["input_position"] for row in rows]})
+
+        with self.assertRaisesRegex(SimulationError, "stay at the front"):
+            reorder([new1, first, second, third, new2])
+        with self.assertRaisesRegex(SimulationError, "original order"):
+            reorder([second, first, third, new1, new2])
+        for operation in ("edit_queue_row", "delete_queue_row"):
+            with self.assertRaisesRegex(SimulationError, "locked"):
+                session.request(scope | {"op": operation, "input_position": first["input_position"]})
+        reorder([first, second, third, new2, new1])
+
+        for position, queued in enumerate((first, second, third), 1):
+            moved = session.request(scope | {"op": "step", "position": position})
+            self.assertEqual(moved["row"]["status"], "placed")
+            for key in ("block", "row", "slot", "tier"):
+                self.assertEqual(moved["placement"][key], queued["shift_move"]["destination"][key])
+                self.assertEqual(moved["source_placement"][key], queued["shift_move"]["source"][key])
+        yard = session.yard_branches[0]["yard"]
+        for target in ("OLD", "UPPER"):
+            self.assertEqual(yard.planContainerShift(target, max_moves=0).moves, ())
+        self.assertEqual(session.request(scope | {"op": "suggest"})["row"]["container_id"], "NEW2")
+
+    def test_deferred_shift_assigns_from_the_live_yard_and_leaves_failed_moves_queued(self):
+        original = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].append(original | {"container_id": "UPPER", "tier_no": "2"})
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        before = session.request({"op": "yard_csv"})
+        with patch.object(Yard, "_rankedAssignments", side_effect=AssertionError("Staging assigned a destination.")):
+            with self.assertRaisesRegex(SimulationError, "Choose one container"):
+                session.request(scope | {"op": "container_shift_clearance", "queue_moves": True,
+                                          "targets": [{"container_id": "OLD"}, {"container_id": "UPPER"}]})
+            clearance = session.request(scope | {"op": "container_shift_clearance", "queue_moves": True,
+                                                 "targets": [{"container_id": "OLD"}]})
+            self.assertNotIn("equipment", clearance["targets"][0])
+            self.assertNotIn("equipment", clearance["targets"][0]["moves"][0])
+            staged = session.request(scope | {"op": "stage_container_shift_plan", "deferred": True,
+                                              "plan_id": clearance["plan_id"]})
+            with self.assertRaisesRegex(SimulationError, "Finish the staged shift"):
+                session.request(scope | {"op": "container_shift_clearance", "queue_moves": True,
+                                          "targets": [{"container_id": "UPPER"}]})
+        self.assertNotIn("destination", staged["pending_queue"][0]["shift_move"])
+        self.assertEqual(staged["pending_queue"][0]["shift_move"]["initial_source"],
+                         {"block": "A", "row": 1, "slot": 1, "tier": 2})
+        self.assertNotIn("equipment", staged["pending_queue"][0]["shift_move"])
+        self.assertNotIn("pickup", staged["pending_queue"][0]["shift_move"])
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
+
+        with patch.object(Yard, "_rankedAssignments", return_value=iter(())):
+            blocked = session.request(scope | {"op": "suggest"})
+            self.assertIsNone(blocked["calculation"])
+            with self.assertRaisesRegex(SimulationError, "No staging location"):
+                session.request(scope | {"op": "step", "position": 1})
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
+        yard = session.yard_branches[0]["yard"]
+        session.simulation.invalidate_suggestion("JKT74")
+        proposed = session.request(scope | {"op": "suggest"})
+        destination = proposed["row"]["shift_move"]["destination"]
+        session.request(scope | {"op": "remove_stack_slot", **destination})
+        revised = session.request(scope | {"op": "suggest"})
+        self.assertNotEqual(revised["row"]["shift_move"]["destination"], destination)
+        moved = session.request(scope | {"op": "step", "position": 1, "suggestion_id": revised["suggestion_id"]})
+        self.assertEqual(moved["row"]["status"], "placed")
+        self.assertEqual(yard.planContainerShift("OLD", max_moves=0).moves, ())
+
+    def test_stale_staged_destination_leaves_the_unexecuted_lift_and_queue_intact(self):
+        original = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].append(original | {"container_id": "UPPER", "tier_no": "2"})
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        plan = session.request(scope | {"op": "container_shift_plan", "queue_moves": True,
+                                        "targets": [{"container_id": "OLD"}]})
+        staged = session.request(scope | {"op": "stage_container_shift_plan", "plan_id": plan["plan_id"]})
+        source = staged["pending_queue"][0]["shift_move"]["source"]
+        destination = staged["pending_queue"][0]["shift_move"]["destination"]
+        session.request(scope | {"op": "remove_stack_slot", **destination})
+        with self.assertRaisesRegex(SimulationError, "planned staging slot"):
+            session.request(scope | {"op": "step", "position": 1})
+        yard = session.yard_branches[0]["yard"]
+        container = yard.containers["UPPER"]
+        self.assertEqual(container.getCoordsInt()[1:], (source["block"], source["row"] - 1, source["slot"] - 1, source["tier"] - 1))
+        self.assertEqual(session.request(scope | {"op": "suggest"})["row"]["container_id"], "UPPER")
+
+    def test_container_shift_plan_accepts_custom_budgets_and_identifies_the_reached_limit(self):
+        original = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].extend([
+            original | {"container_id": "LOWER", "tier_no": "2"},
+            original | {"container_id": "UPPER", "tier_no": "3"},
+        ])
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        self.assertEqual(preview["simulation"]["shift_plan_limits"],
+                         {"max_moves": 100, "max_states": 5000, "max_placement_checks": 50000})
+        request = {"op": "container_shift_plan", "id": preview["simulation"]["id"],
+                   "branch": "JKT74", "container_id": "OLD"}
+        self.assertEqual(session.request({**request, "max_moves": 1})["limit"], {"kind": "moves", "value": 1})
+        self.assertEqual(session.request({**request, "max_states": 1})["limit"], {"kind": "states", "value": 1})
+        self.assertEqual(session.request({**request, "max_placement_checks": 1})["limit"],
+                         {"kind": "placements", "value": 1})
+        self.assertEqual(len(session.request({**request, "max_moves": 2, "max_states": 5000})["moves"]), 2)
 
     def test_remove_stack_top_updates_csv_and_rejects_stale_confirmations(self):
         session = SimulationSession()

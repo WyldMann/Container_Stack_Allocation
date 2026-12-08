@@ -277,8 +277,12 @@ function blockMultiplierHeatmap(block) {
   return {element, update};
 }
 
+let yardMapCount = 0;
+
 function createYardMap(branch, branches = [branch], mapOptions = {}) {
   if (!branch.yard_map?.blocks?.length) return null;
+  const containerDetailsId = "yard-container-details-" + ++yardMapCount;
+  const shiftPlanId = "yard-shift-plan-" + yardMapCount;
 
   const colors = new Map([
     ["33", ["#dceafa", "#285a8e"]],
@@ -390,9 +394,11 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       return changeBlockSettings(async () => {
         const next = !block.border_access[side];
         await mapOptions.onChange(block, side, next);
+        invalidateShiftPlan();
         block.border_access[side] = next;
         borderControls.get(block.id).forEach(control => control.paint());
         activeSettings?.paintBorders();
+        if (selection?.view.block === block && inspectedContainerId) selectStack(selection.view, selection.index);
       }, activeSettings?.report);
     });
     paint();
@@ -463,6 +469,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       if (multiplier === block.block_priority_multiplier) return;
       await changeBlockSettings(async () => {
         block.block_priority_multiplier = await mapOptions.onPriorityMultiplier(block, multiplier);
+        invalidateShiftPlan();
       }, report);
       priority.value = block.block_priority_multiplier;
       previewPriority();
@@ -471,6 +478,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       if (!blockSettingsEditable || !mapOptions.onStackingStart) return;
       return changeBlockSettings(async () => {
         block.stacking_start = await mapOptions.onStackingStart(block, preference);
+        invalidateShiftPlan();
         sync();
         heatmap.update();
       }, text => {
@@ -594,9 +602,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   async function editSelectedStack(control, edit, message) {
     const restoreFocus = document.activeElement === control;
     await action(async () => {
-      const placed = await edit();
+      const {placement: placed, row: queuedRow} = await edit();
       applyPlacement(placed);
-      if (mapOptions.onStackEdit) await mapOptions.onStackEdit();
+      if (mapOptions.onStackEdit) await mapOptions.onStackEdit(queuedRow);
       else selectStack(selection.view, selection.index);
       const slots = placed.stacks.length === 2 ?
         "Slots " + two(placed.slot - 1) + "–" + two(placed.slot) : "Slot " + two(placed.slot);
@@ -671,6 +679,60 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     panel.append(stackActions);
   }
 
+  function renderTierContainerDetails(details, block, stack, tier) {
+    const slots = tier.size === "40" ? "Slots " + two(tier.anchor_slot - 1) + "–" + two(tier.anchor_slot) :
+      slotLabel(stack);
+    const location = [branch.branch_code, block.code, "Row " + two(stack.row), slots, "Tier " + tier.tier].join(" · ");
+    const access = el("span", mapOptions.getPickupAccess ? "Checking…" : "Unavailable");
+    access.setAttribute("role", "status");
+    details.replaceChildren(el("h4", "Container details · " + tier.container_id),
+      containerDetailList(tier, [["Location", location], ["Pickup access", access]]));
+    const detailActions = el("div", undefined, "actions yard-tier-actions");
+    const queueMove = mapOptions.onQueueMove ? el("button", "Queue move container", "secondary yard-tier-queue-move") : null;
+    if (queueMove) {
+      queueMove.type = "button";
+      queueMove.disabled = true;
+      queueMove.dataset.accessLocked = "true";
+      queueMove.addEventListener("click", () => {
+        if (blockSettingsPending || busy || queueMove.disabled) return;
+        return editSelectedStack(queueMove, () => mapOptions.onQueueMove({
+          block: block.code, row: stack.row, slot: stack.slot, tier: tier.tier, container_id: tier.container_id
+        }), tier.container_id + " moved to the front of the inbound queue");
+      });
+      detailActions.append(queueMove);
+    }
+    if (mapOptions.getPickupAccess) {
+      mapOptions.getPickupAccess(tier.container_id).then(({accessible}) => {
+        access.textContent = accessible ? "Accessible" : "Not accessible";
+        if (queueMove) {
+          queueMove.disabled = !accessible;
+          queueMove.dataset.accessLocked = String(!accessible);
+        }
+      }).catch(() => {
+        access.textContent = "Unavailable";
+      });
+    }
+    if (mapOptions.getShiftClearance) {
+      const planButton = button("Add to shift plan", "secondary yard-tier-shift-plan");
+      planButton.textContent = "Add to shift plan";
+      planButton.setAttribute("aria-controls", shiftPlanId);
+      planButton.disabled = shiftBusy || shiftTargets.some(target => target.container_id === tier.container_id);
+      planButton.addEventListener("click", () => {
+        addShiftTarget(tier.container_id, tier.size,
+          {block: block.code, row: stack.row, slot: tier.anchor_slot ?? stack.slot, tier: tier.tier});
+      });
+      detailActions.append(planButton);
+    }
+    const openTrace = mapOptions.traceAction?.(tier.container_id);
+    if (openTrace) {
+      const traceButton = button("View trace for " + tier.container_id, "secondary yard-tier-trace");
+      traceButton.textContent = "View trace";
+      traceButton.addEventListener("click", openTrace);
+      detailActions.append(traceButton);
+    }
+    if (detailActions.childElementCount) details.append(detailActions);
+  }
+
   function renderInspector(panel, block, stack, partner, selectedStack, placed, traceEntries) {
     const heading = el("div", undefined, "yard-inspector-heading");
     const extra = Math.max(0, stack.tiers.length - stack.capacity);
@@ -728,6 +790,23 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     panel.append(el("h4", "Tier contents"));
     const tiers = new Map(stack.tiers.map(tier => [tier.tier, tier]));
     const highestTier = stack.tiers.reduce((highest, tier) => Math.max(highest, tier.tier), stack.capacity);
+    const details = el("div", undefined, "yard-container-details");
+    details.id = containerDetailsId;
+    details.setAttribute("role", "region");
+    details.setAttribute("aria-label", "Yard container details");
+    const containerButtons = new Map();
+    function showContainer(tier) {
+      containerButtons.get(inspectedContainerId)?.setAttribute("aria-expanded", "false");
+      inspectedContainerId = tier?.container_id;
+      details.hidden = !tier;
+      if (!tier) {
+        details.replaceChildren();
+        return;
+      }
+      containerButtons.get(inspectedContainerId).setAttribute("aria-expanded", "true");
+      renderTierContainerDetails(details, block, stack, tier);
+    }
+
     const rows = [];
     for (let number = highestTier; number >= 1; number--) {
       const tier = tiers.get(number);
@@ -736,24 +815,22 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
           "—", "—", "—", "—"]);
         continue;
       }
-      const openTrace = mapOptions.traceAction?.(tier.container_id);
-      let container = tier.container_id;
-      if (openTrace) {
-        const traceButton = button("View trace for " + tier.container_id, "secondary yard-tier-trace");
-        traceButton.textContent = "View trace";
-        traceButton.addEventListener("click", openTrace);
-        container = el("div", undefined, "yard-tier-container");
-        container.append(el("span", tier.container_id), traceButton);
-      }
+      const inspect = el("button", tier.container_id, "yard-tier-select");
+      inspect.type = "button";
+      inspect.setAttribute("aria-controls", containerDetailsId);
+      inspect.setAttribute("aria-expanded", "false");
+      inspect.addEventListener("click", () => showContainer(inspectedContainerId === tier.container_id ? null : tier));
+      containerButtons.set(tier.container_id, inspect);
       rows.push([
-        number, container, tier.size + " ft", {F: "Full", E: "Empty"}[tier.fill] ?? tier.fill,
+        number, inspect, tier.size + " ft", {F: "Full", E: "Empty"}[tier.fill] ?? tier.fill,
         tier.operation || "—", tier.grade, tier.weight == null ? "—" : tier.weight.toLocaleString(),
       ]);
     }
     const contents = table(["Tier", "Container", "Size", "Fill", "Op.", "Grade", "Weight"], rows);
     contents.classList.add("yard-tier-table");
     if (placed) contents.querySelectorAll("tbody tr")[highestTier - placed.tier].classList.add("yard-placed-tier");
-    panel.append(contents);
+    showContainer(stack.tiers.find(tier => tier.container_id && tier.container_id === inspectedContainerId));
+    panel.append(contents, details);
     if (stack.tiers.some(tier => tier.weight != null)) {
       panel.append(el("p", "Weight values use the source units.", "yard-caption"));
     }
@@ -794,7 +871,42 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   stage.style.height = height + "px";
   extent.append(stage);
   viewport.append(extent);
-  mapPanel.append(toolbar, traceKey, viewport);
+  const shiftPlanPanel = el("div", undefined, "yard-shift-plan");
+  shiftPlanPanel.id = shiftPlanId;
+  shiftPlanPanel.hidden = !mapOptions.getShiftClearance;
+  shiftPlanPanel.setAttribute("role", "region");
+  shiftPlanPanel.setAttribute("aria-labelledby", shiftPlanId + "-title");
+  const shiftHeading = el("h4", "Shift plan");
+  shiftHeading.id = shiftPlanId + "-title";
+  shiftHeading.tabIndex = -1;
+  const shiftClose = button("Clear shift plan", "secondary");
+  shiftClose.textContent = "Clear plan";
+  shiftClose.addEventListener("click", () => {
+    shiftTargets.length = 0;
+    invalidateShiftPlan();
+    (inspector.querySelector(".yard-tier-shift-plan") ?? viewport).focus();
+  });
+  const shiftStart = button("Start planning");
+  shiftStart.textContent = "Start planning";
+  shiftStart.addEventListener("click", startShiftClearance);
+  const stagePlan = button("Stage shift plan");
+  stagePlan.textContent = "Stage shift plan";
+  stagePlan.addEventListener("click", stageShiftPlan);
+  const shiftTargets = mapOptions.shiftTargets ?? [];
+  const allowMultipleShifts = mapOptions.allowMultipleShifts === true;
+  const waitingForShift = () => !allowMultipleShifts && mapOptions.hasPendingShift?.();
+  const shiftActions = el("div", undefined, "actions yard-shift-header-actions");
+  shiftActions.append(shiftStart, stagePlan, shiftClose);
+  const shiftHeader = el("div", undefined, "yard-view-heading");
+  shiftHeader.append(shiftHeading, shiftActions);
+  const idleShiftStatus = "Select a container and choose Add to shift plan.";
+  const shiftStatus = el("p", idleShiftStatus, "yard-caption");
+  shiftStatus.setAttribute("role", "status");
+  const shiftContents = el("div");
+  const shiftQueue = el("ol", undefined, "yard-shift-queue");
+  shiftQueue.setAttribute("aria-label", allowMultipleShifts ? "Shift targets" : "Shift target");
+  shiftPlanPanel.append(shiftHeader, shiftQueue, shiftStatus, shiftContents);
+  mapPanel.append(toolbar, traceKey, viewport, shiftPlanPanel);
   const inspector = el("div", undefined, "yard-panel yard-inspector");
   inspector.setAttribute("aria-live", "polite");
   body.append(mapPanel, inspector);
@@ -816,9 +928,192 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   let selection;
+  let inspectedContainerId;
   let placement;
+  let shiftPlan;
+  let shiftBusy = false;
   const marked = new Set();
   const traceTiles = new Map();
+  const shiftMarkers = [];
+
+  function clearShiftMarkers() {
+    for (const {tile, marker} of shiftMarkers) {
+      marker.remove();
+      tile.classList.remove("yard-shift-highlighted");
+    }
+    shiftMarkers.length = 0;
+  }
+
+  function invalidateShiftPlan() {
+    shiftPlan = null;
+    shiftBusy = false;
+    shiftStatus.textContent = waitingForShift() ? "Finish the staged shift before planning another." :
+      shiftTargets.length ? "Choose Start planning to calculate the lift order." : idleShiftStatus;
+    shiftContents.replaceChildren();
+    clearShiftMarkers();
+    renderShiftQueue();
+  }
+
+  function refreshShiftTargets() {
+    if (!shiftTargets.length) return;
+    const locations = new Map();
+    for (const block of blocks) {
+      for (const stack of block.stacks) {
+        for (const tier of stack.tiers) {
+          if (!tier.dummy) locations.set(tier.container_id, {
+            block: block.code, row: stack.row, slot: tier.anchor_slot ?? stack.slot, tier: tier.tier,
+          });
+        }
+      }
+    }
+    for (let index = shiftTargets.length - 1; index >= 0; index--) {
+      const target = shiftTargets[index];
+      const current = locations.get(target.container_id);
+      if (current) target.source = current;
+      else shiftTargets.splice(index, 1);
+    }
+  }
+
+  function shiftLocationLabel(location, size) {
+    const slots = size === "40" ? "Slots " + two(location.slot - 1) + "–" + two(location.slot) :
+      "Slot " + two(location.slot);
+    return "Block " + location.block + " · Row " + two(location.row) + " · " + slots + " · Tier " + location.tier;
+  }
+
+  function markShiftLocation(location, size, kind, label) {
+    const view = views.find(({block}) => block.code === location.block);
+    const index = (location.row - 1) * view.block.slots + location.slot - 1;
+    const tile = view.tiles[index];
+    const marker = el("span", undefined, "yard-shift-marker yard-shift-" + kind);
+    marker.setAttribute("aria-hidden", "true");
+    marker.append(el("span", label));
+    if (size === "40" && tile !== view.tiles[index - 1]) marker.classList.add("yard-shift-pair");
+    if (size === "20") {
+      if (tile === view.tiles[index + 1]) marker.classList.add("yard-shift-left-half");
+      if (tile === view.tiles[index - 1]) marker.classList.add("yard-shift-right-half");
+    }
+    tile.classList.add("yard-shift-highlighted");
+    tile.append(marker);
+    shiftMarkers.push({tile, marker});
+  }
+
+  function renderShiftQueue() {
+    const waiting = waitingForShift();
+    shiftStart.disabled = shiftBusy || waiting || !shiftTargets.length;
+    const clearance = shiftPlan?.clearance;
+    stagePlan.hidden = !mapOptions.onStageShiftPlan || !clearance?.plan_id;
+    stagePlan.disabled = shiftBusy || waiting;
+    stagePlan.dataset.accessLocked = String(shiftBusy || waiting);
+    shiftClose.hidden = !shiftTargets.length;
+    const trigger = inspector.querySelector(".yard-tier-shift-plan");
+    if (trigger) trigger.disabled = shiftBusy || shiftTargets.some(item => item.container_id === inspectedContainerId);
+    shiftQueue.replaceChildren(...shiftTargets.map((target, index) => {
+      const row = el("li");
+      const name = el("span", undefined, "yard-shift-target-name");
+      name.append(el("strong", target.container_id), el("span", shiftLocationLabel(target.source, target.size), "yard-caption"));
+      row.append(name);
+      if (!allowMultipleShifts) return row;
+      const controls = el("div", undefined, "actions yard-shift-target-actions");
+      for (const [label, offset] of [["Move up", -1], ["Move down", 1], ["Remove", 0]]) {
+        const action = button(label + " " + target.container_id, "secondary");
+        action.textContent = label;
+        const newIndex = index + offset;
+        action.disabled = shiftBusy || newIndex < 0 || newIndex >= shiftTargets.length;
+        action.addEventListener("click", () => {
+          shiftTargets.splice(index, 1);
+          if (offset) shiftTargets.splice(newIndex, 0, target);
+          invalidateShiftPlan();
+          (shiftQueue.children[Math.min(newIndex, shiftTargets.length - 1)]?.querySelector("button:enabled") ?? shiftHeading).focus();
+        });
+        controls.append(action);
+      }
+      row.append(controls);
+      return row;
+    }));
+  }
+
+  function addShiftTarget(containerId, size, source) {
+    if (shiftBusy || shiftTargets.some(target => target.container_id === containerId)) return;
+    if (!allowMultipleShifts) shiftTargets.length = 0;
+    shiftTargets.push({container_id: containerId, size, source});
+    invalidateShiftPlan();
+    (shiftStart.disabled ? shiftHeading : shiftStart).focus({preventScroll: true});
+    shiftPlanPanel.scrollIntoView({block: "nearest"});
+  }
+
+  function renderShiftClearance({targets, failed_target: failed}) {
+    clearShiftMarkers();
+    const rows = targets.flatMap(target => [
+      ...target.moves.map(move => ({...move, action: "Shift"})), {...target, action: "Target pickup"},
+    ]);
+    const lifts = targets.reduce((count, target) => count + target.moves.length, 0);
+    shiftStatus.textContent = failed ? "Could not find a lift order for " + failed + " with the available pickup equipment." :
+      lifts ? "Clearance order ready · " + lifts + (lifts === 1 ? " shift" : " shifts") :
+        "Clearance order ready · no shifts needed";
+    const steps = rows.map((move, index) => {
+      if (!move.source) return String(index + 1);
+      const step = button("Show lift " + (index + 1) + " for " + move.container_id, "secondary yard-shift-step");
+      step.textContent = index + 1;
+      step.setAttribute("aria-pressed", "false");
+      step.addEventListener("click", () => {
+        for (const item of steps) if (typeof item !== "string") item.setAttribute("aria-pressed", String(item === step));
+        clearShiftMarkers();
+        markShiftLocation(move.source, move.size, "pickup", "Pick up");
+      });
+      return step;
+    });
+    shiftContents.replaceChildren(...(rows.length ? [table(["Lift", "Container", "Action", "Pick up", "Reason"],
+      rows.map((move, index) => [
+        steps[index], move.container_id, move.action,
+        move.source ? shiftLocationLabel(move.source, move.size) : "From staging",
+        move.reason ?? "",
+      ]))] : []));
+  }
+
+  async function startShiftClearance() {
+    if (!shiftTargets.length || shiftBusy || waitingForShift()) return;
+    const targets = shiftTargets.map(({container_id}) => ({container_id}));
+    const request = {targets, clearance: null};
+    shiftPlan = request;
+    shiftBusy = true;
+    clearShiftMarkers();
+    shiftContents.replaceChildren();
+    shiftStatus.textContent = "Calculating lift order…";
+    renderShiftQueue();
+    try {
+      const clearance = await mapOptions.getShiftClearance({targets, queue_moves: Boolean(mapOptions.onStageShiftPlan)});
+      if (shiftPlan !== request || !root.isConnected) return;
+      request.clearance = clearance;
+      renderShiftClearance(clearance);
+    } catch (error) {
+      if (shiftPlan === request && root.isConnected) shiftStatus.textContent = error.message || "Could not calculate the lift order.";
+    } finally {
+      if (shiftPlan === request && root.isConnected) {
+        shiftBusy = false;
+        renderShiftQueue();
+      }
+    }
+  }
+
+  async function stageShiftPlan() {
+    const request = shiftPlan;
+    if (busy || shiftBusy || waitingForShift() || !request?.clearance?.plan_id) return;
+    shiftBusy = true;
+    shiftStatus.textContent = "Staging move orders…";
+    renderShiftQueue();
+    try {
+      const staged = await mapOptions.onStageShiftPlan(request.clearance.plan_id);
+      if (shiftPlan !== request || !root.isConnected) return;
+      shiftTargets.length = 0;
+      invalidateShiftPlan();
+      shiftStatus.textContent = staged.moves + (staged.moves === 1 ? " move order staged." : " move orders staged.");
+    } catch (error) {
+      if (shiftPlan !== request || !root.isConnected) return;
+      shiftBusy = false;
+      renderShiftQueue();
+      shiftStatus.textContent = error.message || "Could not stage these move orders.";
+    }
+  }
 
   function pairPartner(view, index) {
     return view.tiles[index] === view.tiles[index - 1] ? view.block.stacks[index - 1] : null;
@@ -867,7 +1162,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
 
   function selectStack(view, index) {
     if (selection) {
-      selection.view.tiles[selection.index].setAttribute("aria-pressed", "false");
+      const previousTile = selection.view.tiles[selection.index];
+      if (previousTile !== view.tiles[index]) inspectedContainerId = undefined;
+      previousTile.setAttribute("aria-pressed", "false");
     }
 
     const {block, tiles} = view;
@@ -1263,6 +1560,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       block.tier_capacity += stack.capacity - block.stacks[index].capacity;
       block.stacks[index] = stack;
     }
+    refreshShiftTargets();
+    invalidateShiftPlan();
     if (placed.container_id && !placed.dummy) {
       block.parameter_compliance = placed.parameter_compliance;
       block.container_count += placed.removed ? -1 : 1 - (placed.displaced?.length ?? 0);
@@ -1286,6 +1585,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
   syncBlockSettingsControls();
   showUnsavedBlockSettings();
+  refreshShiftTargets();
+  invalidateShiftPlan();
   return {element: root, applyPlacement, showTrace, selectedLocation, blockSettingsBusy: () => blockSettingsPending,
     setBlockSettingsEditable(editable) { blockSettingsEditable = editable; syncBlockSettingsControls(); }};
 }

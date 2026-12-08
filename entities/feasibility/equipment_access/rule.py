@@ -1,5 +1,6 @@
 from collections import deque
-from collections.abc import Iterator, Set
+from collections.abc import Iterable, Iterator, Set
+from types import MappingProxyType
 
 from ...block import Block
 from ..placement_proposal import PlacementProposal
@@ -38,7 +39,8 @@ class EquipmentAccessRule:
             for slot_index in range(len(slots))
             if self._is_ground(block, row_index, slot_index, None)
         )
-        reachable = self._search_ground(row_lengths, ground, policy)
+        children: dict[Position, set[Position]] = {}
+        reachable = self._search_ground(row_lengths, ground, policy, children=children)
         receiving = frozenset(self._receiving_locations(block))
         accessible = frozenset(
             location for location in receiving
@@ -60,6 +62,7 @@ class EquipmentAccessRule:
             block, policy, row_lengths, ground, reachable, receiving, accessible,
             accessible_occupied, self.allow_overcapacity, twenty_foot_side_access,
             reach_stacker_jump_limits, occupied_access_for_placement,
+            MappingProxyType({position: frozenset(items) for position, items in children.items()}),
         )
 
     def evaluate(
@@ -70,6 +73,8 @@ class EquipmentAccessRule:
         *,
         context: EquipmentAccessContext | None = None,
         preserve_future_access: bool = True,
+        preserve_occupied_access: bool = True,
+        require_destination_access: bool = False,
         twenty_foot_side_access: bool = False,
         destination_side_access: bool | None = None,
         reach_stacker_jump_limits: tuple[int, int] | None = None,
@@ -99,6 +104,10 @@ class EquipmentAccessRule:
             reach_stacker_jump_limits=reach_stacker_jump_limits if destination_can_jump else None,
             receiving=True,
         )
+        if ((require_destination_access and not destination_accessible)
+                or not (preserve_occupied_access or preserve_future_access)):
+            return EquipmentAccessResult(destination_accessible=destination_accessible)
+
         blocked = frozenset(
             (row_index, slot_index) for _, row_index, slot_index in proposal.footprint
             if (row_index, slot_index) in context.ground
@@ -107,19 +116,22 @@ class EquipmentAccessRule:
             return EquipmentAccessResult(destination_accessible=destination_accessible)
 
         reachable_after = self._reachable_after(context, blocked) if blocked else context.reachable_ground
-        occupied = context.accessible_occupied_locations
-        receiving = frozenset()
-        if (blocked and preserve_future_access) or occupied_access_for_placement:
+        lost_ground = context.reachable_ground - reachable_after if blocked else frozenset()
+        ground_affected = self._affected_locations(lost_ground, distance=2 if reach_stacker_jump_limits else 1)
+        occupied = frozenset()
+        if preserve_occupied_access:
+            affected = ground_affected
+            if reach_stacker_jump_limits is not None:
+                height_changes = ((row, slot) for _, row, slot in proposal.footprint)
+                affected = affected | self._affected_locations(height_changes, distance=1)
+            occupied = context.accessible_occupied_locations & affected
+        receiving = context.accessible_locations & ground_affected if preserve_future_access else frozenset()
+        if receiving or (occupied and occupied_access_for_placement):
             removed, _ = self._receiving_changes(block, proposal, context)
-            if blocked and preserve_future_access:
-                receiving = context.accessible_locations - removed
+            receiving = receiving - removed
             if occupied_access_for_placement:
                 # The placement uses the destination's current receiving opportunity.
                 occupied = occupied - removed - {destination}
-        if not blocked:
-            # Only an adjacent jump or a lift at the changed footprint can depend on its new height.
-            affected = self._height_affected_locations(proposal)
-            occupied = occupied & affected
 
         def lost_access(locations, jump_limits=None, *, receiving=False):
             return sorted(
@@ -153,15 +165,15 @@ class EquipmentAccessRule:
         return None if jump_limits is None else (jump_limits[0], 0)
 
     @staticmethod
-    def _height_affected_locations(proposal: PlacementProposal) -> set[ReceivingLocation]:
+    def _affected_locations(positions: Iterable[Position], *, distance: int) -> set[ReceivingLocation]:
+        """Find locations that could use a changed cell in their footprint or approach."""
         locations = set()
-        for _, row, slot in proposal.footprint:
+        for row, slot in positions:
             pair_anchor = slot if slot % 2 else slot + 1
-            for target_row in (row - 1, row, row + 1):
-                locations.add(ReceivingLocation(target_row, slot, "20"))
-                locations.add(ReceivingLocation(target_row, pair_anchor, "40"))
-            for target_slot in (slot - 1, slot + 1):
-                locations.add(ReceivingLocation(row, target_slot, "20"))
+            for offset in range(-distance, distance + 1):
+                locations.add(ReceivingLocation(row + offset, slot, "20"))
+                locations.add(ReceivingLocation(row + offset, pair_anchor, "40"))
+                locations.add(ReceivingLocation(row, slot + offset, "20"))
         return locations
 
     @staticmethod
@@ -214,6 +226,7 @@ class EquipmentAccessRule:
         ground: frozenset[Position],
         policy: BlockBorderAccessPolicy,
         blocked: frozenset[Position] = frozenset(),
+        *, children: dict[Position, set[Position]] | None = None,
     ) -> frozenset[Position]:
         reachable: set[Position] = set()
         queue: deque[Position] = deque()
@@ -241,11 +254,19 @@ class EquipmentAccessRule:
                 if position in ground:
                     reachable.add(position)
                     queue.append(position)
+                    if children is not None:
+                        children.setdefault((row_index, slot_index), set()).add(position)
         return frozenset(reachable)
 
     def _reachable_after(
         self, context: EquipmentAccessContext, blocked: frozenset[Position],
     ) -> frozenset[Position]:
+        # A blocked branch with no surviving children cannot break any path
+        # to an open border for the remaining cells.
+        if context.ground_children is not None and all(
+            context.ground_children.get(position, frozenset()) <= blocked for position in blocked
+        ):
+            return context.reachable_ground - blocked
         return self._search_ground(
             context.row_lengths, context.ground, context.policy, blocked,
         )
@@ -327,6 +348,13 @@ class EquipmentAccessRule:
             return proposal.resulting_height
         return block.getStack(row, slot).occupiedHeight()
 
+    @staticmethod
+    def _approaches(policy: BlockBorderAccessPolicy, use_sides: bool) -> list[tuple[int, int, bool]]:
+        approaches = [(-1, 0, policy.above), (1, 0, policy.below)]
+        if use_sides:
+            approaches.extend(((0, -1, policy.left), (0, 1, policy.right)))
+        return approaches
+
     def _can_serve(
         self, block: Block, location: ReceivingLocation,
         reachable: Set[Position], policy: BlockBorderAccessPolicy,
@@ -367,10 +395,7 @@ class EquipmentAccessRule:
         if not 0 <= support_height <= max_support_height:
             return False
 
-        approaches = [(-1, 0, policy.above), (1, 0, policy.below)]
-        if use_sides:
-            approaches.extend(((0, -1, policy.left), (0, 1, policy.right)))
-        for row_step, slot_step, open_border in approaches:
+        for row_step, slot_step, open_border in self._approaches(policy, use_sides):
             intervening_row = row + row_step
             intervening_slots = tuple(target_slot + slot_step for target_slot in target_slots)
             if not 0 <= intervening_row < len(rows) or not all(

@@ -60,9 +60,10 @@ class PlacementFeasibility:
         block: Block,
         border_policy: BlockBorderAccessPolicy | None = None,
         *, twenty_foot_side_access: bool = False, loader_selected: bool = False,
+        require_destination_access: bool = False,
     ) -> EquipmentAccessContext | None:
         """Prepare one block's access data for a read-only candidate search."""
-        if (all(mode == "off" for mode in self.settings.equipment_access_modes)
+        if ((not require_destination_access and all(mode == "off" for mode in self.settings.equipment_access_modes))
                 or (block.getRTG() is not None and not loader_selected)):
             return None
         if border_policy is None:
@@ -88,12 +89,15 @@ class PlacementFeasibility:
             loader_selected: bool = False,
             loader: Loader | None = None,
             twenty_foot_side_access: bool = False,
+            require_destination_access: bool = False,
     ) -> FeasibilityResult:
         proposal = self._next_placement(block, row_index, slot_index, container.getContSize())
         if isinstance(proposal, RejectionReason):
             return FeasibilityResult(rejection_reason=proposal)
 
         destination_mode, occupied_mode, future_mode = self.settings.equipment_access_modes
+        if require_destination_access:
+            destination_mode = "feasibility"
         active_modes = ("feasibility", "heuristic") if include_access_heuristics else ("feasibility",)
         access = None
         # The block's RTG serves by default unless a loader was explicitly selected.
@@ -105,6 +109,9 @@ class PlacementFeasibility:
             reach_stacker_available = twenty_foot_side_access or selected_reach_stacker or any(
                 item.is_reach_stacker for item in block.getLoaders()
             )
+            strict_access = {
+                "require_destination_access": True, "check_occupied": occupied_mode in active_modes,
+            } if require_destination_access else {}
             access = self._evaluate_equipment_access(
                 block, proposal, border_policy, access_context,
                 check_future=future_mode in active_modes,
@@ -112,6 +119,7 @@ class PlacementFeasibility:
                 destination_side_access=None if loader is None else side_access_enabled and selected_reach_stacker,
                 reach_stacker_jump_limits=self.settings.reach_stacker_jump_limits if reach_stacker_available else None,
                 destination_can_jump=loader is None or selected_reach_stacker,
+                **strict_access,
             )
         if access is not None:
             reason = self._access_rejection(access, destination_mode, occupied_mode, future_mode)
@@ -162,6 +170,8 @@ class PlacementFeasibility:
         context: EquipmentAccessContext | None = None,
         *,
         check_future: bool,
+        check_occupied: bool = True,
+        require_destination_access: bool = False,
         twenty_foot_side_access: bool = False,
         destination_side_access: bool | None = None,
         reach_stacker_jump_limits: tuple[int, int] | None = None,
@@ -173,6 +183,8 @@ class PlacementFeasibility:
         access = self.equipment_access.evaluate(
             block, proposal, policy, context=context,
             preserve_future_access=check_future,
+            preserve_occupied_access=check_occupied,
+            require_destination_access=require_destination_access,
             twenty_foot_side_access=twenty_foot_side_access,
             destination_side_access=destination_side_access,
             reach_stacker_jump_limits=reach_stacker_jump_limits,

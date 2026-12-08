@@ -8,6 +8,7 @@ function startWorker(python) {
     windowsHide: true
   });
   let pending;
+  let queue = Promise.resolve();
   let stopped;
   let errors = "";
   function stop(error) {
@@ -35,14 +36,21 @@ function startWorker(python) {
   });
   return {
     request(input) {
-      if (stopped) return Promise.reject(stopped);
-      if (pending) return Promise.reject(new Error("A stacking request is already running."));
-      return new Promise((resolve, reject) => {
-        pending = {resolve, reject};
-        worker.stdin.write(JSON.stringify(input) + "\n", "utf8");
+      const response = queue.then(() => {
+        if (stopped) throw stopped;
+        return new Promise((resolve, reject) => {
+          const line = JSON.stringify(input) + "\n";
+          pending = {resolve, reject};
+          worker.stdin.write(line, "utf8");
+        });
       });
+      queue = response.catch(() => {});
+      return response;
     },
-    close() { worker.stdin.end(); }
+    close() {
+      stop(new Error("The local stacking worker was closed."));
+      worker.stdin.end();
+    }
   };
 }
 
@@ -73,6 +81,14 @@ async function openSetup(python, pageUrl) {
     await page.exposeBinding("generateStackingPreview", ({frame}, draft) => request(frame, {op: "preview", draft}));
     await page.exposeBinding("suggestStackingAssignment", ({frame}, input) => request(frame, {...input, op: "suggest"}));
     await page.exposeBinding("getStackingManualEquipment", ({frame}, input) => request(frame, {...input, op: "manual_equipment"}));
+    await page.exposeBinding("getStackingContainerPickupAccess", ({frame}, input) =>
+      request(frame, {...input, op: "container_pickup_access"}));
+    await page.exposeBinding("getStackingContainerShiftPlan", ({frame}, input) =>
+      request(frame, {...input, op: "container_shift_plan"}));
+    await page.exposeBinding("getStackingContainerShiftClearance", ({frame}, input) =>
+      request(frame, {...input, op: "container_shift_clearance"}));
+    await page.exposeBinding("stageStackingContainerShiftPlan", ({frame}, input) =>
+      request(frame, {...input, op: "stage_container_shift_plan"}));
     await page.exposeBinding("stepStackingSimulation", ({frame}, step) => request(frame, {...step, op: "step"}));
     await page.exposeBinding("reorderStackingQueue", ({frame}, edit) => request(frame, {...edit, op: "reorder_queue"}));
     await page.exposeBinding("addStackingQueueRow", ({frame}, edit) => request(frame, {...edit, op: "add_queue_row"}));
@@ -81,6 +97,7 @@ async function openSetup(python, pageUrl) {
     await page.exposeBinding("repairStackingTierGaps", ({frame}, repair) => request(frame, {...repair, op: "repair_tier_gaps"}));
     await page.exposeBinding("addStackingDummy", ({frame}, placement) => request(frame, {...placement, op: "add_stack_dummy"}));
     await page.exposeBinding("removeStackingTop", ({frame}, removal) => request(frame, {...removal, op: "remove_stack_top"}));
+    await page.exposeBinding("queueStackingContainerMove", ({frame}, move) => request(frame, {...move, op: "queue_container_move"}));
     await page.exposeBinding("removeStackingSlot", ({frame}, location) => request(frame, {...location, op: "remove_stack_slot"}));
     await page.exposeBinding("updateStackingBlockAccess", ({frame}, access) => request(frame, {...access, op: "update_block_access"}));
     await page.exposeBinding("updateStackingBlockStart", ({frame}, preference) => request(frame, {...preference, op: "update_block_stacking_start"}));

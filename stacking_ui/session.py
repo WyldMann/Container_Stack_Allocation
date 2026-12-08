@@ -8,14 +8,20 @@ import json
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from config.application.config_loader import ConfigurationError
 from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
 from config import DEFAULT_STACKING_INPUT_CONFIG_FILE
 from config.application.input_config import load_input_config
+from entities import ShiftSearchLimitExceeded
 from entities.container import DummyContainer
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
+from entities.shift_planner import (
+    DEFAULT_SHIFT_MAX_MOVES, DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS, DEFAULT_SHIFT_MAX_STATES,
+    plan_container_clearance, shift_equipment_for_block,
+)
 from repository.block_settings import (
     BlockSettings, access_policies, block_settings_csv, parse_block_priority_multiplier, read_block_settings,
 )
@@ -24,7 +30,7 @@ from .comparison import compare_yard
 from .configuration import PROJECT_ROOT, read_project_tomls, save_project_toml, validate_project_toml
 from .scenario import prepare_scenario, public_branch, public_preview, tier_gap_view
 from .simulation import Simulation, SimulationError, export_yard_csv, save_yard_csv
-from .yard_view import stack_view, stacking_start_view
+from .yard_view import location_view, stack_view, stacking_start_view
 
 
 def prepare_draft(draft):
@@ -49,6 +55,8 @@ class SimulationSession:
     def __init__(self):
         self.simulation = None
         self.yard_branches = []
+        self.shift_plans = {}
+        self.shift_clearances = {}
 
     def request(self, request):
         operation = request.get("op")
@@ -81,6 +89,8 @@ class SimulationSession:
         if operation == "preview":
             scenario = prepare_draft(request.get("draft"))
             self.simulation = Simulation(scenario)
+            self.shift_plans.clear()
+            self.shift_clearances.clear()
             self.yard_branches = [branch for branch in scenario["branches"]
                                   if branch["yard"] is not None and branch["yard"].blocks_by_id]
             for branch in self.yard_branches:
@@ -92,6 +102,11 @@ class SimulationSession:
             preview = preview_document(scenario)
             return {"preview": preview, "simulation": {
                 "id": self.simulation.id, "branches": list(self.simulation.branches),
+                "allow_multiple_shifts": self.simulation.allow_multiple_shifts,
+                "shift_plan_limits": {
+                    "max_moves": DEFAULT_SHIFT_MAX_MOVES, "max_states": DEFAULT_SHIFT_MAX_STATES,
+                    "max_placement_checks": DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS,
+                },
             }}
         if operation == "suggest" and self.simulation is not None:
             return self.simulation.suggest(
@@ -102,6 +117,26 @@ class SimulationSession:
                 request.get("id"), request.get("branch"), request.get("suggestion_id"), request.get("destination"),
                 preferred_first=request.get("preferred_first") is True,
             )
+        if operation == "container_pickup_access":
+            yard = self._yard_for_pickup(request)
+            plan = yard.planContainerShift(request.get("container_id"), max_moves=0)
+            return {"accessible": plan is not None}
+        if operation == "container_shift_plan":
+            return self.container_shift_plan(request)
+        if operation == "stage_container_shift_plan":
+            code = request.get("branch")
+            self._yard_for_pickup(request)
+            deferred = request.get("deferred") is True
+            plans = self.shift_clearances if deferred else self.shift_plans
+            planned = plans.get(code)
+            if planned is None or planned[0] != request.get("plan_id"):
+                raise SimulationError("Calculate the current lift order first." if deferred
+                                      else "Find staging locations for the current shift plan first.")
+            staged = self.simulation.stage_shift_plan(request.get("id"), code, planned[1], deferred=planned[2])
+            del plans[code]
+            return staged
+        if operation == "container_shift_clearance":
+            return self.container_shift_clearance(request)
         if operation == "step" and self.simulation is not None:
             equipment = {"forced_equipment_code": request["forced_equipment_code"]} if "forced_equipment_code" in request else {}
             return self.simulation.step(request.get("id"), request.get("branch"), request.get("position"),
@@ -119,11 +154,187 @@ class SimulationSession:
             return self.simulation.delete_queue_row(request.get("id"), request.get("branch"), request.get("input_position"))
         if operation == "repair_tier_gaps":
             return self.repair_tier_gaps(request.get("id"), request.get("branch"))
-        if operation in ("add_stack_dummy", "remove_stack_top", "remove_stack_slot"):
+        if operation in ("add_stack_dummy", "remove_stack_top", "remove_stack_slot", "queue_container_move"):
             return self.edit_stack(request, operation)
         if operation == "compare_yard":
             return self.compare_completed_yard(request)
         raise SimulationError("Generate a preview before running the simulation.")
+
+    def _yard_for_pickup(self, request):
+        if self.simulation is None or request.get("id") != self.simulation.id:
+            raise SimulationError("Generate a fresh preview before checking pickup access.")
+        branch = next((item for item in self.yard_branches if item["branch_code"] == request.get("branch")), None)
+        if branch is None:
+            raise SimulationError("Select a branch with a yard.")
+        return branch["yard"]
+
+    @staticmethod
+    def _shift_targets(yard, request):
+        entries = request.get("targets")
+        if not isinstance(entries, list) or not entries:
+            raise SimulationError("Add at least one container to the shift plan.")
+        targets = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise SimulationError("Supply a valid shift target.")
+            container_id = entry.get("container_id")
+            pickup = entry.get("pickup_equipment_code")
+            if (not isinstance(container_id, str) or container_id not in yard.containers
+                    or (pickup is not None and not isinstance(pickup, str))):
+                raise SimulationError("Supply a container in this yard and a valid pickup equipment choice.")
+            if container_id in targets:
+                raise SimulationError("Add each target container only once.")
+            if pickup is not None:
+                yard._resolve_forced_equipment(pickup)
+            targets[container_id] = pickup
+        return targets
+
+    def container_shift_clearance(self, request):
+        yard = self._yard_for_pickup(request)
+        code = request.get("branch")
+        deferred = request.get("queue_moves") is True
+        if deferred:
+            entries = request.get("targets")
+            self.simulation.check_shift_available(code, len(entries) if isinstance(entries, list) else 0)
+        yard = self.simulation.projected_shift_yard(code, yard)
+        targets = self._shift_targets(yard, request)
+        clearances, failed = plan_container_clearance(yard, list(targets.items()), retrieve_targets=not deferred)
+        ordered = []
+        for pickup in clearances:
+            container = yard.containers[pickup.container_id]
+            ordered.append({
+                "container_id": pickup.container_id,
+                "source": location_view(yard, pickup.source) if pickup.source is not None else None,
+                "size": container.getContSize(),
+                "equipment": pickup.equipment_code,
+                "moves": [{
+                    "container_id": lift.container_id, "size": yard.containers[lift.container_id].getContSize(),
+                    "source": location_view(yard, lift.source), "equipment": lift.equipment_code, "reason": lift.reason,
+                } for lift in pickup.lifts],
+            })
+        result = {"status": "ready" if failed is None else "no_plan", "targets": ordered, "failed_target": failed}
+        if deferred:
+            self.shift_clearances.pop(code, None)
+            for target in ordered:
+                target.pop("equipment")
+                for move in target["moves"]:
+                    move.pop("equipment")
+            if failed is None and code in self.simulation.branches and any(target["moves"] for target in ordered):
+                plan_id = uuid4().hex
+                self.shift_clearances[code] = (plan_id, ordered, True)
+                result["plan_id"] = plan_id
+        return result
+
+    def container_shift_plan(self, request):
+        yard = self._yard_for_pickup(request)
+        if "targets" not in request:
+            return self._staged_shift_plan(yard, request)
+        code = request.get("branch")
+        projected = self.simulation.projected_shift_yard(code, yard, copy_always=True)
+        targets = self._shift_targets(projected, request)
+        choices = request.get("move_equipment", [])
+        if not isinstance(choices, list) or any(
+            not isinstance(choice, dict) or not isinstance(choice.get("target_container_id"), str)
+            or choice["target_container_id"] not in targets for choice in choices
+        ):
+            raise SimulationError("Supply a target for each shift equipment choice.")
+        results = []
+        queue_moves = request.get("queue_moves") is True
+        protected = ({target: machine for target, machine in self.simulation.queued_shift_pickups(code).items()
+                      if machine is not None and target in projected.containers} if queue_moves else {})
+        for container_id, pickup in targets.items():
+            choices_for_target = [choice for choice in choices if choice["target_container_id"] == container_id]
+            target_request = request | {"container_id": container_id, "pickup_equipment_code": pickup,
+                                        "move_equipment": choices_for_target}
+            result = self._staged_shift_plan(projected, target_request, apply=True,
+                                             retrieve_target=not queue_moves, protected_pickups=protected)
+            if result["status"] != "ready":
+                return result | {"failed_target": container_id}
+            results.append(result | {"container_id": container_id})
+            if queue_moves and result["moves"]:
+                protected[container_id] = result["equipment"]
+        response = {"status": "ready", "targets": results}
+        self.shift_plans.pop(code, None)
+        if code in self.simulation.branches and any(target["moves"] for target in results):
+            plan_id = uuid4().hex
+            self.shift_plans[code] = (plan_id, results, False)
+            response["plan_id"] = plan_id
+        return response
+
+    @staticmethod
+    def _staged_shift_plan(yard, request, *, apply=False, retrieve_target=True, protected_pickups=None):
+        container_id = request.get("container_id")
+        pickup_equipment_code = request.get("pickup_equipment_code")
+        max_moves = request.get("max_moves", DEFAULT_SHIFT_MAX_MOVES)
+        max_states = request.get("max_states", DEFAULT_SHIFT_MAX_STATES)
+        max_placement_checks = request.get("max_placement_checks", DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS)
+        choices = request.get("move_equipment", [])
+        if not isinstance(choices, list):
+            raise SimulationError("Supply equipment choices for individual shift moves.")
+        overrides = {}
+        for choice in choices:
+            if (not isinstance(choice, dict) or not isinstance(choice.get("container_id"), str)
+                    or type(choice.get("occurrence")) is not int or not isinstance(choice.get("equipment_code"), str)):
+                raise SimulationError("Choose a container, move occurrence, and equipment code for each shift override.")
+            key = (choice["container_id"], choice["occurrence"])
+            if key in overrides:
+                raise SimulationError("Choose one machine for each shift move.")
+            overrides[key] = choice["equipment_code"]
+        search_trace = {}
+        limit = None
+        try:
+            plan = yard.planContainerShift(container_id, move_equipment=overrides, pickup_equipment_code=pickup_equipment_code,
+                                           max_moves=max_moves, max_states=max_states, trace=search_trace,
+                                           max_placement_checks=max_placement_checks, protected_pickups=protected_pickups)
+        except ShiftSearchLimitExceeded as error:
+            limit = {"kind": error.kind, "value": max_placement_checks if error.kind == "placements" else max_states}
+            plan = None
+        except RecursionError:
+            limit = {"kind": "depth"}
+            plan = None
+        target = yard.containers[container_id]
+        branch_id, block_code, row, slot, tier = target.getCoordsInt()
+        target_block = yard.getBlockByCode(branch_id, block_code)
+        pickup_codes = sorted(machine.getCode() for machine in shift_equipment_for_block(yard, target_block))
+        if plan is None:
+            if limit is None and search_trace.get("move_limit_hit"):
+                limit = {"kind": "moves", "value": max_moves}
+            if limit is not None:
+                return {"status": "search_limit", "limit": limit, "pickup_equipment_codes": pickup_codes}
+            return {"status": "no_plan", "pickup_equipment_codes": pickup_codes}
+        moves = []
+        occurrences = {}
+        default_move = plan.default_move_equipment_code or plan.equipment_code
+        for move in plan.moves:
+            move_id = move.container_id
+            occurrence = occurrences.get(move_id, 0) + 1
+            occurrences[move_id] = occurrence
+            source = yard.getBlockByID(move.source[0])
+            equipment_codes = sorted(machine.getCode() for machine in shift_equipment_for_block(yard, source))
+            equipment = move.equipment_code or plan.equipment_code
+            recommended = default_move if (move_id, occurrence) in overrides else equipment
+            moves.append({
+                "container_id": move_id, "occurrence": occurrence, "size": yard.containers[move_id].getContSize(),
+                "equipment": equipment, "equipment_codes": equipment_codes,
+                "recommended_equipment": recommended if recommended in equipment_codes else None,
+                "source": location_view(yard, move.source), "destination": location_view(yard, move.destination),
+            })
+        result = {"status": "ready", "equipment": plan.equipment_code, "pickup_equipment_codes": pickup_codes,
+                  "moves": moves}
+        if apply:
+            for move in plan.moves:
+                block_id, source_row, source_slot, source_tier = move.source
+                container, _ = yard.removeTopContainer(yard.getBlockByID(block_id), source_row, source_slot,
+                                                      source_tier, move.container_id)
+                machine = yard._resolve_forced_equipment(move.equipment_code or plan.equipment_code)
+                yard.placeContainer(container, move.destination, machine)
+            if retrieve_target:
+                yard.removeTopContainer(target_block, row, slot, tier, target.getId())
+                pickup = yard._resolve_forced_equipment(plan.equipment_code)
+                yard.moveEquipment(pickup, (target_block.getId(), row, slot))
+            result.update(source=location_view(yard, (target_block.getId(), row, slot, tier)),
+                          size=target.getContSize())
+        return result
 
     def update_block_access(self, request):
         simulation = self.simulation
@@ -297,6 +508,7 @@ class SimulationSession:
         if (type(row) is not int or type(slot) is not int
                 or not 1 <= row <= len(rows) or not 1 <= slot <= len(rows[row - 1])):
             raise SimulationError("Select a stack inside the yard grid.")
+        queued = None
         if operation == "remove_stack_slot":
             stack = rows[row - 1][slot - 1]
             if stack.occupiedHeight():
@@ -306,13 +518,18 @@ class SimulationSession:
             stack.makeVoid()
             footprint = [stack]
             edit = {}
-        elif operation == "remove_stack_top":
+        elif operation in ("remove_stack_top", "queue_container_move"):
             tier = request.get("tier")
             container_id = request.get("container_id")
             if type(tier) is not int or tier < 1 or (container_id is not None and not isinstance(container_id, str)):
                 raise SimulationError("Select the top container to remove.")
             tier -= 1
-            top, footprint = yard.removeTopContainer(block, row - 1, slot - 1, tier, container_id)
+            if operation == "queue_container_move":
+                queued, top, footprint = simulation.queue_container_move(
+                    request.get("id"), code, block, row - 1, slot - 1, tier, container_id,
+                )
+            else:
+                top, footprint = yard.removeTopContainer(block, row - 1, slot - 1, tier, container_id)
             edit = {"tier": tier + 1, "removed": True, "dummy": isinstance(top, DummyContainer),
                     "container_id": container_id, "parameter_compliance": block.parameterCompliance()}
         else:
@@ -321,12 +538,14 @@ class SimulationSession:
                 raise SimulationError("Choose 20 ft or 40 ft for a dummy container.")
             tier, footprint = yard.addDummyOnTop(block, row - 1, slot - 1, pair=size == "40")
             edit = {"tier": tier + 1, "dummy": True}
-        simulation.invalidate_suggestion(code)
+        if queued is None:
+            simulation.invalidate_suggestion(code)
         counts, gaps = tier_gap_view(yard)
         stacks = [stack_view(stack, row, stack.getCoords()[2] + 1) for stack in footprint]
         return {
             "placement": {"block": block_code, "row": row, "slot": stacks[-1]["slot"], "stacks": stacks, **edit},
             "counts": counts, "tier_gaps": gaps,
+            **({"row": queued} if queued is not None else {}),
         }
 
     def compare_completed_yard(self, request):
