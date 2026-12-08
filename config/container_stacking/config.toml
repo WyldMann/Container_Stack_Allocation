@@ -1,6 +1,6 @@
 # Placement settings for main.py.
 [feasibility]
-preserve_occupied_access_mode = "feasibility"
+preserve_occupied_access_mode = "off"
 destination_access_mode = "feasibility"
 # Score height differences and reject placements beyond the maximum.
 stacking_safety_mode = "feasibility"
@@ -31,7 +31,7 @@ reach_stacker_jump_max_height_difference = 1
 # Future access inherits the occupied-stack mode when omitted.
 # If the occupied-stack mode is inherited, future access cannot use a stronger mode.
 equipment_access_mode = "heuristic"
-preserve_future_access_mode = "heuristic"
+preserve_future_access_mode = "off"
 # Protect access for the next legal placement on other occupied stacks when enabled.
 # When disabled, protect pickup access.
 ignore_stacks_without_legal_next_tier = true

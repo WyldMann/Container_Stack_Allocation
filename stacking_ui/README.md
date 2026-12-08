@@ -31,9 +31,10 @@ When the block's RTG serves the placement, the ground-access checks are
 skipped. **Unreachable destinations** checks access before placement.
 **Loss of access to occupied stacks** and
 **Loss of access to future receiving locations** check which locations would
-lose access after placement. Each rule has its own mode and enables its weight
-in **Reduce score** mode. The default unreachable destination multiplier is 0.25.
-Each access loss weight defaults to 1 per location that loses access.
+lose access after placement. Both rules are **Off** by default. Open **Placement
+settings**, turn on **Advanced Settings**, and go to **Equipment access** to
+configure them. Each rule's weight is editable in **Reduce score** mode. The
+default unreachable destination multiplier is 0.25.
 
 **Allow reach stackers to access 20 ft containers from the side** is off by
 default. Turn it on to allow left and right approaches for 20 ft containers.
