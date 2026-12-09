@@ -87,6 +87,7 @@ weight_start = "WEIGHT_START"
 weight_end = "WEIGHT_END"
 weight_range_score = "WEIGHT_RANGE_SCORE"
 and_score = "AND_SCORE"
+# The optional param_color field uses the PARAM_COLOR header by default.
 
 
 [csv.yard_planning.filter_columns]

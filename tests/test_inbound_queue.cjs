@@ -126,6 +126,58 @@ const cardIds = page => page.locator(".inbound-card strong");
 const feedback = (page, text) => page.getByText(text, {exact: true});
 const runEquipmentDialog = page => page.getByRole("dialog", {name: "Equipment for this run"});
 
+test("yard tiles, stripes, and parameter headings use pastels with the original label colors", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  const styles = await page.evaluate(async () => {
+    const {preview} = await generateStackingPreview(buildDraft());
+    const [branch] = preview.branches;
+    branch.yard_map.parameters = {
+      1: {name: "Blue", param_color: "#0000ff"},
+      2: {name: "Red", param_color: "#ff0000"}
+    };
+    const [dark, light, crowded, , partner, anchor] = branch.yard_map.blocks[0].stacks;
+    const [tier] = dark.tiers;
+    dark.parameters = ["1"];
+    light.parameters = ["2"];
+    crowded.parameters = ["1"];
+    crowded.capacity = 1;
+    crowded.tiers = [tier, {...tier, tier: 2}];
+    partner.parameters = ["2"];
+    anchor.parameters = ["1"];
+    partner.tiers = anchor.tiers = [{...tier, size: "40", anchor_slot: anchor.slot}];
+    const {element} = createYardMap(branch);
+    document.body.append(element);
+
+    const [darkTile, lightTile, crowdedTile, , stripedTile] = element.querySelectorAll(".yard-tile");
+    darkTile.click();
+    const font = node => getComputedStyle(node).color;
+    const fill = node => getComputedStyle(node).backgroundColor;
+    const heading = element.querySelector(".yard-parameter summary");
+    const result = {
+      blueFill: fill(darkTile), redFill: fill(lightTile),
+      count: font(darkTile.querySelector(".yard-count")),
+      warning: font(crowdedTile.querySelector(".yard-count")),
+      stripedCount: font(stripedTile.querySelector(".yard-count")),
+      stripes: getComputedStyle(stripedTile).backgroundImage,
+      strokeWidth: getComputedStyle(stripedTile.querySelector("small")).webkitTextStrokeWidth,
+      headingFill: fill(heading), headingText: font(heading)
+    };
+    element.remove();
+    return result;
+  });
+  assert.equal(styles.blueFill, "rgb(230, 230, 255)");
+  assert.equal(styles.redFill, "rgb(255, 225, 225)");
+  assert.equal(styles.count, "rgb(62, 0, 0)");
+  assert.equal(styles.stripedCount, styles.count);
+  assert.equal(styles.warning, "rgb(208, 0, 0)");
+  assert.ok(styles.stripes.startsWith("linear-gradient") && styles.stripes.includes(styles.blueFill) &&
+    styles.stripes.includes(styles.redFill));
+  assert.equal(styles.strokeWidth, "0px");
+  assert.equal(styles.headingFill, styles.blueFill);
+  assert.equal(styles.headingText, "rgb(25, 52, 75)");
+});
+
 test("the desktop worker queues pickup checks alongside placement suggestions", async t => {
   const worker = startWorker(python);
   t.after(() => worker.close());

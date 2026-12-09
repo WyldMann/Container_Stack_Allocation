@@ -277,29 +277,173 @@ function blockMultiplierHeatmap(block) {
   return {element, update};
 }
 
+function yardLinearRgb(color) {
+  return color.slice(1).match(/../g).map(pair => {
+    const channel = parseInt(pair, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+}
+
+function yardRgbHex(linear, round = Math.round) {
+  return "#" + linear.map(channel => {
+    const srgb = channel <= 0.0031308 ? 12.92 * channel : 1.055 * channel ** (1 / 2.4) - 0.055;
+    return round(srgb * 255).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+function yardLuminance([red, green, blue]) {
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+function pastelYardFill(color, minimumWhite = 0.4) {
+  const linear = yardLinearRgb(color);
+  const luminance = yardLuminance(linear);
+  // A luminance of 0.8 gives the existing red over-capacity text more than 4.5:1 contrast.
+  const targetLuminance = 0.8;
+  const white = Math.max(minimumWhite, luminance < targetLuminance ? (targetLuminance - luminance) / (1 - luminance) : 0);
+  return white === 0 ? color : yardRgbHex(linear.map(channel => channel + (1 - channel) * white), Math.ceil);
+}
+
+// Oklab conversion matrices for linear sRGB, using the D65 white point.
+function yardOklab([red, green, blue]) {
+  const l = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
+  const m = Math.cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue);
+  const s = Math.cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue);
+  return [
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  ];
+}
+
+function yardOklabToLinearRgb(lightness, a, b) {
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  ];
+}
+
+function yardColorDistanceSquared([leftL, leftA, leftB], [rightL, rightA, rightB]) {
+  return (leftL - rightL) ** 2 + (leftA - rightA) ** 2 + (leftB - rightB) ** 2;
+}
+
+function spacedYardFill(base, used) {
+  const spacingTarget = 0.04 ** 2;
+  const minLuminance = 4.5 * (yardLuminance(yardLinearRgb("#d00000")) + 0.05) - 0.05;
+  const spacing = color => {
+    let nearest = Infinity;
+    for (const occupied of used.values()) nearest = Math.min(nearest, yardColorDistanceSquared(occupied, color));
+    return nearest;
+  };
+  const origin = yardOklab(yardLinearRgb(base));
+  const initialSpacing = spacing(origin);
+  if (initialSpacing >= spacingTarget) return base;
+
+  const [lightness, a, b] = origin;
+  const hue = Math.atan2(b, a);
+  const chroma = Math.hypot(a, b);
+  let bestSpaced;
+  let smallestChange = Infinity;
+  let bestAvailable = used.has(base) ? undefined : base;
+  let bestSpacing = initialSpacing;
+
+  for (const hueShift of [0, -12, 12, -24, 24, -36, 36, -48, 48, -60, 60]) {
+    const angle = hue + hueShift * Math.PI / 180;
+    const hueA = Math.cos(angle);
+    const hueB = Math.sin(angle);
+    for (let lightnessStep = -4; lightnessStep <= 12; lightnessStep++) {
+      const candidateLightness = lightness + lightnessStep * 0.005;
+      for (const chromaOffset of [0, -0.01, 0.01, -0.02, 0.02, -0.03, 0.03, 0.04, 0.05, 0.06]) {
+        const candidateChroma = chroma + chromaOffset;
+        if (candidateChroma < 0) continue;
+        const rgb = yardOklabToLinearRgb(candidateLightness, candidateChroma * hueA, candidateChroma * hueB);
+        if (rgb.some(channel => channel < 0 || channel > 1)) continue;
+        const fill = yardRgbHex(rgb);
+        if (used.has(fill)) continue;
+        // Measure the rounded color that the browser will actually display.
+        const linear = yardLinearRgb(fill);
+        if (yardLuminance(linear) < minLuminance) continue;
+        const candidate = yardOklab(linear);
+        const candidateSpacing = spacing(candidate);
+        const change = yardColorDistanceSquared(origin, candidate);
+        if (candidateSpacing >= spacingTarget && change < smallestChange) {
+          bestSpaced = fill;
+          smallestChange = change;
+        }
+        if (candidateSpacing > bestSpacing) {
+          bestAvailable = fill;
+          bestSpacing = candidateSpacing;
+        }
+      }
+    }
+    if (hueShift === 0 && smallestChange <= spacingTarget) return bestSpaced;
+  }
+  return bestSpaced ?? bestAvailable;
+}
+
+function yardParameterColors(branch, branches) {
+  const current = new Map();
+  const sources = new Map();
+  const missing = new Set();
+  const otherBranches = branches.filter(item => item.branch_code !== branch.branch_code);
+  for (const item of [branch, ...otherBranches]) {
+    for (const [id, parameter] of Object.entries(item.yard_map?.parameters ?? {})) {
+      let fill = (parameter.param_color ?? "").trim().toLowerCase();
+      if (/^#[0-9a-f]{3}$/.test(fill)) fill = fill.replace(/([0-9a-f])/g, "$1$1");
+      if (/^#[0-9a-f]{6}$/.test(fill)) {
+        if (!sources.has(fill) || id < sources.get(fill)) sources.set(fill, id);
+      } else {
+        fill = "";
+        missing.add(id);
+      }
+      if (item === branch) current.set(id, fill);
+    }
+  }
+
+  let generated = 0;
+  const used = new Map();
+  function reserveColor(preferred) {
+    let fill = preferred ? spacedYardFill(preferred, used) : undefined;
+    while (!fill) {
+      // An odd step visits every 24-bit RGB value before repeating.
+      const rgb = Math.imul(++generated, 0x9e3779) & 0xffffff;
+      fill = spacedYardFill(pastelYardFill("#" + rgb.toString(16).padStart(6, "0")), used);
+    }
+    used.set(fill, yardOklab(yardLinearRgb(fill)));
+    return fill;
+  }
+
+  const explicit = new Map();
+  // Assign the full branch set in a stable order so switching views preserves its colors.
+  for (const [source] of [...sources].sort(([a, idA], [b, idB]) => idA.localeCompare(idB) || a.localeCompare(b))) {
+    explicit.set(source, reserveColor(pastelYardFill(source)));
+  }
+  const palette = ["#dceafa", "#eee4fa", "#d9efe6", "#f4e2e1", "#d9eef3", "#f6e6cc",
+    "#e9ead4", "#f5e0ef", "#dfe9ff"].map(fill => pastelYardFill(fill, 0));
+  const available = [...new Set(palette)].filter(fill => !used.has(fill));
+  const fallbacks = new Map();
+  for (const id of [...missing].sort()) {
+    fallbacks.set(id, reserveColor(available.shift()));
+  }
+
+  return new Map(Array.from(current, ([id, source]) => [id, explicit.get(source) ?? fallbacks.get(id)]));
+}
+
 let yardMapCount = 0;
 
 function createYardMap(branch, branches = [branch], mapOptions = {}) {
   if (!branch.yard_map?.blocks?.length) return null;
   const containerDetailsId = "yard-container-details-" + ++yardMapCount;
   const shiftPlanId = "yard-shift-plan-" + yardMapCount;
-
-  const colors = new Map([
-    ["33", ["#dceafa", "#285a8e"]],
-    ["35", ["#eee4fa", "#664189"]],
-    ["38", ["#d9efe6", "#235f4c"]],
-  ]);
-  const palette = [
-    ["#f4e2e1", "#854a47"], ["#d9eef3", "#256072"], ["#f6e6cc", "#7f4d16"],
-    ["#e9ead4", "#5e6126"], ["#f5e0ef", "#82416d"], ["#dfe9ff", "#3d5591"],
-  ];
+  const colors = yardParameterColors(branch, branches);
   function occupancyColor(rate) {
     const red = Math.round(185 * Math.max(0, Math.min(rate, 1)));
     return "rgb(" + red + ", 0, 0)";
   }
-
-  const ids = [...new Set(branches.flatMap(item => Object.keys(item.yard_map?.parameters ?? {})))].sort();
-  ids.filter(id => !colors.has(id)).forEach((id, index) => colors.set(id, palette[index % palette.length]));
 
   const root = el("div", undefined, "yard-view");
   const header = el("div", undefined, "yard-view-heading");
@@ -547,14 +691,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   function paint(mark, ids) {
-    const tones = ids.map(id => colors.get(id)).filter(Boolean);
-    if (!tones.length) return;
-    mark.style.setProperty("--yard-fill", tones[0][0]);
-    mark.style.setProperty("--yard-ink", tones[0][1]);
-    if (tones.length > 1) {
-      const stops = tones.map(([fill], index) =>
-        fill + " " + (100 * index / tones.length) + "% " + (100 * (index + 1) / tones.length) + "%");
+    const fills = ids.map(id => colors.get(id)).filter(Boolean);
+    mark.style.setProperty("--yard-fill", fills[0] ?? "");
+    if (fills.length > 1) {
+      const stops = fills.map((fill, index) =>
+        fill + " " + (100 * index / fills.length) + "% " + (100 * (index + 1) / fills.length) + "%");
       mark.style.backgroundImage = "linear-gradient(90deg," + stops.join(",") + ")";
+    } else {
+      mark.style.backgroundImage = "";
     }
   }
 
@@ -1204,7 +1348,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       (stack.anomaly ? ", tier gap" : ""));
     tile.replaceChildren();
     if (stack.removed && !occupied) {
-      tile.style.backgroundImage = "";
+      paint(tile, []);
       tile.append(el("strong", "x"));
     } else {
       paint(tile, assigned);

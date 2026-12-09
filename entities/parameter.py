@@ -10,6 +10,7 @@ missing parameters:
 class Parameter:
     parameter_id: str
     parameter_name: str
+    param_color: str
     principal: str
     principal_score: int
     container_condition: str
@@ -59,10 +60,12 @@ class Parameter:
                  and_score:str = "",
                  operation_type:str = "",
                  operation_type_score:str = "",
+                 param_color:str = "",
                  **_kwargs):
 
         self.parameter_id = parameter_id
         self.parameter_name = parameter_name
+        self.param_color = param_color.strip()
         self.principal = principal
         self.principal_score = int(principal_score) if principal_score != '' else 0
         self.container_condition = normalize_container_condition(container_condition)

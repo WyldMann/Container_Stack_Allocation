@@ -75,6 +75,25 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(preview["ready"], preview)
         json.dumps(preview, allow_nan=False)
 
+    def test_yard_map_parameters_include_optional_csv_colors(self):
+        self.rows["parameters"] = [
+            dict(parameter_id="33", parameter_name="Colored", terminal_id="1", branch_id="2",
+                 param_color=" #094abc "),
+            dict(parameter_id="35", parameter_name="Uncolored", terminal_id="1", branch_id="2"),
+        ]
+        self.rows["yard_planning"] = [
+            dict(parameter_id=parameter_id, block_id="10", row_no="1", slot_no=slot_no,
+                 terminal_id="1", branch_id="2")
+            for parameter_id, slot_no in (("33", "1"), ("35", "2"))
+        ]
+        self.write_files()
+        parameter_file = self.payload["files"]["parameters"]
+        parameter_file["content"] = parameter_file["content"].replace("param_color", "PARAM_COLOR", 1)
+        branch, = public_preview(prepare_scenario(self.payload))["branches"]
+        parameters = branch["yard_map"]["parameters"]
+        self.assertEqual(parameters["33"]["param_color"], "#094ABC")
+        self.assertEqual(parameters["35"]["param_color"], "")
+
     def test_sd179_mixed_case_dummy_loader_is_registered_and_used(self):
         self.payload["branch_codes"] = ["SD179"]
         self.rows["terminal_branches"] = [dict(

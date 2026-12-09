@@ -38,7 +38,8 @@ def _parameter_view(parameter):
             "value": f"{parameter.weight_start:g} to {upper}",
             "points": parameter.weight_range_score,
         })
-    return {"name": parameter.getName(), "criteria": criteria, "and_score": parameter.and_score}
+    return {"name": parameter.getName(), "criteria": criteria, "and_score": parameter.and_score,
+            "param_color": parameter.param_color}
 
 
 def dummy_tier_view(container, tier):

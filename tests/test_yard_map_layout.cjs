@@ -12,6 +12,41 @@ const layout = context.layoutYardBlocks;
 const block = (code, x, y, slots = 6, rows = 4) => ({code, x, y, slots, rows});
 const coordinates = result => Object.fromEntries(Array.from(result.rectangles, item =>
   [item.block.code, {left: item.left, top: item.top, width: item.width, height: item.height}]));
+const yard = (branch_code, colors) => ({branch_code, yard_map: {parameters: Object.fromEntries(
+  Object.entries(colors).map(([id, param_color]) => [id, {param_color}])
+)}});
+const warningContrast = fill => (context.yardLuminance(context.yardLinearRgb(fill)) + 0.05) /
+  (context.yardLuminance(context.yardLinearRgb("#d00000")) + 0.05);
+
+test("pastel parameter fills reserve rendered colors before assigning distinct fallbacks", () => {
+  const branch = yard("A", {33: " #ABC ", 35: "#aabbcc", 38: "invalid", 40: "",
+    ...Object.fromEntries(Array.from({length: 12}, (_, index) => [50 + index, ""]))});
+  const other = yard("B", {33: "#010203", 36: "#DCEAFA", 37: "#9e3779", 80: ""});
+  const branches = [branch, other];
+  const a = context.yardParameterColors(branch, branches);
+  const b = context.yardParameterColors(other, branches);
+  assert.equal(a.get("33"), a.get("35"));
+  assert.equal(b.get("33"), "#e8e8e8");
+  const explicit = new Set([a.get("33"), b.get("33"), b.get("36"), b.get("37")]);
+  assert.equal(explicit.size, 4);
+  const fallbacks = [...Array.from(a.values()).slice(2), b.get("80")];
+  assert.equal(new Set(fallbacks).size, fallbacks.length);
+  assert.ok(fallbacks.every(fill => /^#[0-9a-f]{6}$/.test(fill) && !explicit.has(fill) && warningContrast(fill) >= 4.5));
+  assert.deepEqual(a, context.yardParameterColors(branch, [...branches].reverse()));
+});
+
+test("nearby JKT74 pastel fills are spaced before rendering", () => {
+  const branch = yard("JKT74", {28: "#0f8a96", 29: "#ff7700", 30: "#ffd296", 34: "#d2efe2",
+    35: "#0849d4", 36: "#ed473b", 40: "#d6e3ff"});
+  const colors = context.yardParameterColors(branch, [branch]);
+  assert.equal(colors.get("29"), context.pastelYardFill("#ff7700"));
+  const fills = Array.from(colors.values());
+  const labs = fills.map(fill => context.yardOklab(context.yardLinearRgb(fill)));
+  for (const [index, lab] of labs.entries()) {
+    assert.ok(warningContrast(fills[index]) >= 4.5);
+    for (const other of labs.slice(index + 1)) assert.ok(context.yardColorDistanceSquared(lab, other) >= 0.04 ** 2);
+  }
+});
 
 function checkLayout(blocks) {
   const result = layout(blocks);
