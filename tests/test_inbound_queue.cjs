@@ -215,14 +215,14 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
     access.getByRole("radiogroup", {name: "Unreachable destinations"}),
     access.getByRole("textbox", {name: "Unreachable destination multiplier"}),
     access.getByText("Destination access score", {exact: true}),
-    occupiedAccess, occupiedWeight, ignorePickup,
-    access.getByText("Occupied-stack access score", {exact: true}),
     futureAccess, futureWeight,
     access.getByText("Future receiving access score", {exact: true})
   ];
   const basicItems = [
     safety.getByRole("switch", {name: "Reject placements above the tier gap limit"}),
     safety.getByRole("spinbutton", {name: "Maximum tier difference"}),
+    occupiedAccess, occupiedWeight, ignorePickup,
+    access.getByText("Occupied-stack access score", {exact: true}),
     weight.getByRole("switch", {name: "Score container weight difference"}),
     weight.getByText("Score model", {exact: true})
   ];
@@ -234,6 +234,10 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.equal(await advanced.isChecked(), false);
   for (const item of advancedItems) assert.equal(await item.isVisible(), false);
   for (const item of basicItems) assert.equal(await item.isVisible(), true);
+  assert.equal(await occupiedAccess.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
+  assert.equal(await occupiedWeight.inputValue(), "0.1");
+  assert.equal(await occupiedWeight.isEnabled(), true);
+  assert.equal(await ignorePickup.isEnabled(), true);
   const fullWidth = (await weight.boundingBox()).width;
   assert.equal(await weightColumns(), 2);
 
@@ -241,13 +245,10 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   for (const item of advancedItems) assert.equal(await item.isVisible(), true);
   for (const item of basicItems) assert.equal(await item.isVisible(), true);
   assert.equal(await config(), initial);
-  for (const rule of [occupiedAccess, futureAccess]) {
-    assert.equal(await rule.getByRole("radio", {name: "Off"}).isChecked(), true);
-  }
-  for (const control of [occupiedWeight, futureWeight, ignorePickup]) {
-    assert.equal(await control.isDisabled(), true);
-  }
-  assert.match(initial, /preserve_occupied_access_mode = "off"/);
+  assert.equal(await futureAccess.getByRole("radio", {name: "Off"}).isChecked(), true);
+  assert.equal(await futureWeight.isDisabled(), true);
+  assert.match(initial, /preserve_occupied_access_mode = "heuristic"/);
+  assert.match(initial, /^occupied_access_loss_weight = 0\.1$/m);
   assert.match(initial, /preserve_future_access_mode = "off"/);
   assert.equal(await page.locator("#preview-status").textContent(), "Preview generated.");
   assert.ok((await weight.boundingBox()).width < fullWidth);
@@ -256,8 +257,7 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   await capacity.getByText("Reduce score", {exact: true}).click();
   await futureAccess.getByText("Reduce score", {exact: true}).click();
   await futureWeight.fill("0.35");
-  assert.equal(await occupiedAccess.getByRole("radio", {name: "Off"}).isChecked(), true);
-  await occupiedAccess.getByText("Reduce score", {exact: true}).click();
+  await advanced.uncheck();
   await occupiedWeight.fill("0.45");
   await ignorePickup.uncheck();
   const edited = await config();
@@ -265,7 +265,6 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.match(edited, /future_access_loss_weight = 0\.35/);
   assert.match(edited, /occupied_access_loss_weight = 0\.45/);
   assert.match(edited, /ignore_stacks_without_legal_next_tier = false/);
-  await advanced.uncheck();
   for (const item of advancedItems) assert.equal(await item.isVisible(), false);
   for (const item of basicItems) assert.equal(await item.isVisible(), true);
   assert.equal(await config(), edited);

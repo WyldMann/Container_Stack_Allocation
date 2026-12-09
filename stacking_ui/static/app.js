@@ -106,7 +106,7 @@ const placementGroups = [
   optionRows: [
     {graph: "destination", advanced: true,
       paths: ["feasibility.destination_access_mode", "heuristic.unreachable_destination_multiplier"]},
-    {graph: "occupied", advanced: true,
+    {graph: "occupied",
       paths: ["feasibility.preserve_occupied_access_mode", "heuristic.occupied_access_loss_weight",
         "feasibility.ignore_stacks_without_legal_next_tier"]},
     {graph: "future", advanced: true,

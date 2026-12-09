@@ -28,13 +28,12 @@ intact. The bundled TOML already names the standard CSV files.
 and whether placing the container would cut off access to occupied stacks or
 future receiving locations. Loaders and reach stackers use ground access.
 When the block's RTG serves the placement, the ground-access checks are
-skipped. **Unreachable destinations** checks access before placement.
-**Loss of access to occupied stacks** and
-**Loss of access to future receiving locations** check which locations would
-lose access after placement. Both rules are **Off** by default. Open **Placement
-settings**, turn on **Advanced Settings**, and go to **Equipment access** to
-configure them. Each rule's weight is editable in **Reduce score** mode. The
-default unreachable destination multiplier is 0.25.
+skipped. **Loss of access to occupied stacks** is available under **Equipment
+access** and defaults to **Reduce score** with a weight of 0.1. Turn on
+**Advanced Settings** to configure **Unreachable destinations**, which checks
+access before placement, and **Loss of access to future receiving locations**,
+which defaults to **Off**. Each rule's weight is editable in **Reduce score**
+mode. The default unreachable destination multiplier is 0.25.
 
 **Allow reach stackers to access 20 ft containers from the side** is off by
 default. Turn it on to allow left and right approaches for 20 ft containers.
