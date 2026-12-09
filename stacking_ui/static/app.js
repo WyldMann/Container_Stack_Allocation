@@ -209,6 +209,7 @@ const tomlTable = new RegExp("^\\[\\[?[ \\t]*(" + tomlPath + ")[ \\t]*\\]\\]?[ \
 const tomlPathParts = new RegExp(tomlKey, "g");
 let files = {};
 let busy = false;
+const previewButton = $("generate-preview");
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -223,6 +224,7 @@ function message(text = "", error = false) {
 }
 
 function changed() {
+  previewButton.textContent = "Generate preview";
   $("save-yard").hidden = true;
   previewStatus("");
   $("results").replaceChildren(el("div", "Inputs changed. Generate a new preview to review them.", "empty"));
@@ -2359,6 +2361,7 @@ async function showPreview(result, simulation) {
   $("results").replaceChildren(...content);
   $("save-yard").hidden = typeof globalThis.saveStackingYard !== "function" ||
     !result.branches.some(branch => branch.yard_map?.blocks.length);
+  previewButton.textContent = "Reset simulator";
   previewStatus("Preview generated.");
 }
 
@@ -2452,9 +2455,9 @@ $("reload-project-tomls").addEventListener("click", () => action(async () => {
 }));
 if (canReadProjectTomls) action(() => refreshProjectTomls());
 const canGenerate = typeof globalThis.generateStackingPreview === "function";
-$("generate-preview").hidden = !canGenerate;
+previewButton.hidden = !canGenerate;
 $("preview-launch-note").hidden = canGenerate;
-$("generate-preview").addEventListener("click", () => action(async () => {
+previewButton.addEventListener("click", () => action(async () => {
   if (canReadProjectTomls && await refreshProjectTomls()) changed();
   previewStatus("Generating preview...");
   const {preview, simulation} = await globalThis.generateStackingPreview(buildDraft());

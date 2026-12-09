@@ -261,7 +261,8 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    a real container also removes it from the exported yard CSV.
    **Remove slot** marks the selected empty stack as removed for this preview.
    Occupied stacks cannot be removed until all tiers are empty.
-   Generate a fresh preview to return to the original inputs. **Input and yard issues**
+   After a preview loads, click **Reset simulator** to rebuild it from the current
+   inputs and clear simulation progress. **Input and yard issues**
    groups the other errors and warnings with their source files and row numbers.
    Skipped records appear as warnings. You can still run a branch with a usable
    yard and inbound queue.
@@ -287,7 +288,7 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    follows the new order, including changes made between steps. **Save yard CSV**
    opens a Save As dialog for `containers.csv` with the yards in the preview,
    including placements completed so far.
-4. **Generate preview** shows the suggested assignment for the current container.
+4. The preview shows the suggested assignment for the current container.
    Drag another card into the first remaining position to make it current and
    see its suggestion. **Use manual input** accepts coordinates inside the
    yard grid. Select a stack on the map and click **Use selected stack**, or use

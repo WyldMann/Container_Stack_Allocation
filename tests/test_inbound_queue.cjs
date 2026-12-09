@@ -126,6 +126,24 @@ const cardIds = page => page.locator(".inbound-card strong");
 const feedback = (page, text) => page.getByText(text, {exact: true});
 const runEquipmentDialog = page => page.getByRole("dialog", {name: "Equipment for this run"});
 
+test("the preview button resets the active simulation and returns to Generate preview after input edits", async t => {
+  const page = await openPreview(t, 2);
+  const reset = button(page, "Reset simulator");
+  await reset.waitFor();
+  await button(page, "Place container").click();
+  await feedback(page, "1 of 2 processed · 1 placed").waitFor();
+
+  await reset.click();
+  await feedback(page, "0 of 2 processed · 0 placed").waitFor();
+  assert.equal(await reset.isEnabled(), true);
+
+  const scanOrder = page.getByRole("radiogroup", {name: "Scan order"});
+  await scanOrder.getByText("Row-wise", {exact: true}).click();
+  const generate = button(page, "Generate preview");
+  await generate.click();
+  await reset.waitFor();
+});
+
 test("yard tiles, stripes, and parameter headings use pastels with the original label colors", async t => {
   const page = await openPreview(t, 1);
   await page.locator("#preview-status").getByText("Preview generated.").waitFor();
