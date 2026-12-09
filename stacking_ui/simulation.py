@@ -95,6 +95,8 @@ def _apply_shift_order(yard, container_id, order):
     branch, code, row, slot, tier = container.getCoordsInt()
     source = {"block": code, "row": row + 1, "slot": slot + 1, "tier": tier + 1}
     equipment = yard._resolve_forced_equipment(order["equipment"])
+    equipment_only = order.get("equipment_only", False)
+    loader = equipment if isinstance(equipment, Loader) else None
     if source != order["source"] or yard.planContainerShift(container_id, equipment.getCode(), max_moves=0) is None:
         raise SimulationError(f"{container_id} is no longer accessible at its planned pickup.")
     source_block = yard.getBlockByCode(branch, code)
@@ -111,12 +113,12 @@ def _apply_shift_order(yard, container_id, order):
             feasible = yard.feasibility.evaluate(
                 container, block, proposal.row_index, proposal.slot_index,
                 border_policy=yard.border_access_policies.get(block.getId()),
-                loader=equipment if isinstance(equipment, Loader) else None,
+                loader=loader, forced_loader=loader if equipment_only else None,
                 twenty_foot_side_access=yard.hasReachStacker(), require_destination_access=True,
             )
             if feasible.coordinates != coordinates:
                 raise SimulationError(f"{container_id} can no longer use its planned staging slot.")
-            yard.placeContainer(container, coordinates, equipment)
+            yard.placeContainer(container, coordinates, equipment, equipment_only=equipment_only)
     except (ValueError, KeyError, IndexError) as error:
         yard.anomalyCheck()
         raise SimulationError(str(error)) from error
@@ -463,6 +465,7 @@ class Simulation:
                     "index": index, "total": len(moves),
                     **({"deferred": True, "initial_source": location_view(working, source.coordinates)} if deferred else {
                         "source": move["source"], "destination": move["destination"], "equipment": move["equipment"],
+                        "equipment_only": move.get("equipment_only", False),
                         "pickup": target["equipment"],
                     }),
                 })
@@ -682,8 +685,11 @@ class Simulation:
         reserved = {position for item, _ in later if item is not None for position in item[1].footprint}
         container, _ = yard.removeTopContainer(block, *source.coordinates[1:], container_id)
         tested = {}
+        equipment_only = forced_code is not None
         for machine in machines:
-            for result in yard._rankedAssignments(container, forced_equipment=machine, source=source.coordinates[:3]):
+            for result in yard._rankedAssignments(
+                container, forced_equipment=machine, source=source.coordinates[:3], equipment_only=equipment_only,
+            ):
                 candidates = []
                 for candidate in result.sorted_candidate_evaluations:
                     coordinates = candidate.coordinates
@@ -698,6 +704,7 @@ class Simulation:
                     result = replace(result, sorted_candidate_evaluations=candidates)
                     row["status"] = "suggested"
                     move["equipment"] = machine.getCode()
+                    move["equipment_only"] = equipment_only
                     move["destination"] = location_view(yard, result.getBestCoordinate())
                     if forced_code is None:
                         suggestion["recommended_equipment"] = machine.getCode()
@@ -868,7 +875,7 @@ class Simulation:
             equipment = candidate.equipment
             source_id = equipment.getCoords()[0] if equipment is not None else None
             try:
-                yard.placeContainer(result.container, coordinates, equipment)
+                yard.placeContainer(result.container, coordinates, equipment, equipment_only=result.equipment_only)
             except PlacementRejected as error:
                 if alternate_rank is not None:
                     self.invalidate_suggestion(branch_code)

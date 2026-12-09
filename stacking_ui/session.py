@@ -318,6 +318,7 @@ class SimulationSession:
                 "equipment": equipment, "equipment_codes": equipment_codes,
                 "recommended_equipment": recommended if recommended in equipment_codes else None,
                 "source": location_view(yard, move.source), "destination": location_view(yard, move.destination),
+                "equipment_only": move.equipment_only,
             })
         result = {"status": "ready", "equipment": plan.equipment_code, "pickup_equipment_codes": pickup_codes,
                   "moves": moves}
@@ -327,7 +328,7 @@ class SimulationSession:
                 container, _ = yard.removeTopContainer(yard.getBlockByID(block_id), source_row, source_slot,
                                                       source_tier, move.container_id)
                 machine = yard._resolve_forced_equipment(move.equipment_code or plan.equipment_code)
-                yard.placeContainer(container, move.destination, machine)
+                yard.placeContainer(container, move.destination, machine, equipment_only=move.equipment_only)
             if retrieve_target:
                 yard.removeTopContainer(target_block, row, slot, tier, target.getId())
                 pickup = yard._resolve_forced_equipment(plan.equipment_code)

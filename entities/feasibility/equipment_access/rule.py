@@ -81,7 +81,7 @@ class EquipmentAccessRule:
         destination_can_jump: bool = True,
         occupied_access_for_placement: bool = False,
     ) -> EquipmentAccessResult:
-        """Use the fleet to protect stack access and the selected equipment to serve the destination."""
+        """Compare access before and after placement using the supplied capabilities."""
         self._validate_proposal(block, proposal)
         if context is None:
             context = self.prepare_context(

@@ -45,6 +45,7 @@ class AssignResult:
     parameter_scores: dict[str,float]
     max_parameter_score: float
     sorted_candidate_evaluations: list[CandidateEvaluation]
+    equipment_only: bool = False
 
     def getBestCandidate(self) -> CandidateEvaluation:
         return self.sorted_candidate_evaluations[0]

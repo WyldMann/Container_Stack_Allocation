@@ -206,6 +206,53 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
         self.assertEqual(candidate.occupied_access_multiplier, 1.0)
         self.assertEqual(candidate.future_access_multiplier, 1.0)
 
+    def test_forced_equipment_uses_its_own_access_loss_rules_for_search_and_commit(self):
+        sl = self.register('SL1', 'SL')
+        self.register('RS1', 'RS', block_id='B')
+        self.yard.border_access_policies['A'] = BlockBorderAccessPolicy(left=False)
+        self.block.getStack(0, 1).makeVoid()
+        self.set_stack(self.block, 1, 2, 1)
+        coordinate = ('A', 1, 1, 0)
+        target = ReceivingLocation(1, 2, '20')
+        settings = self.yard.feasibility.settings
+
+        self.yard.feasibility.settings = replace(
+            settings, preserve_occupied_access_mode='heuristic', preserve_future_access_mode='heuristic',
+        )
+        for equipment in (None, 'SL1', 'RS1'):
+            with self.subTest(equipment=equipment):
+                result = self.yard.assignContainer(self.incoming, forced_equipment_code=equipment)
+                candidate = next(item for item in result.sorted_candidate_evaluations if item.coordinates == coordinate)
+                losses = () if equipment == 'SL1' else (target,)
+                self.assertEqual(candidate.equipment_access.isolated_occupied_locations, losses)
+                self.assertEqual(candidate.equipment_access.isolated_locations, losses)
+                self.assertEqual(candidate.occupied_access_multiplier < 1.0, bool(losses))
+                self.assertEqual(candidate.future_access_multiplier < 1.0, bool(losses))
+
+        for occupied_mode, future_mode, rejection in (
+            ('feasibility', 'off', 'occupied_access_blocked'),
+            ('off', 'feasibility', 'future_access_blocked'),
+        ):
+            with self.subTest(rejection=rejection):
+                self.yard.feasibility.settings = replace(
+                    settings, preserve_occupied_access_mode=occupied_mode, preserve_future_access_mode=future_mode,
+                )
+                trace = {}
+                reach_stacker = self.yard.assignContainer(self.incoming, forced_equipment_code='RS1', trace=trace)
+                self.assertNotIn(coordinate, reach_stacker.getCoords())
+                self.assertEqual(trace['rejections'][rejection], 1)
+                loader = self.yard.assignContainer(self.incoming, forced_equipment_code='SL1', trace=trace)
+                self.assertEqual(loader.getBestCoordinate(), coordinate)
+                self.assertNotIn(rejection, trace['rejections'])
+
+        self.yard.feasibility.settings = replace(
+            settings, preserve_occupied_access_mode='feasibility', preserve_future_access_mode='feasibility',
+        )
+        placed = self.yard.assign_and_place(self.incoming, forced_equipment_code='SL1')
+        self.assertEqual(placed.getBestCoordinate(), coordinate)
+        self.assertIs(placed.getBestEquipment(), sl)
+        self.assertIs(self.block.getStack(1, 1).getContainer(0), self.incoming)
+
     def test_placement_jump_respects_target_tier_and_intervening_height(self):
         sl = self.register('SL1', 'SL')
         rs = self.register('RS1', 'RS', block_id='B')

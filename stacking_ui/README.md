@@ -56,8 +56,9 @@ working space. When side access is enabled, reach stackers (`EQUIPMENT_TYPE = RS
 can serve 20 ft containers from reachable ground on any of the four sides, including
 exterior working space at an open Left or Right border. Other loaders use Above/Below service, and
 40 ft containers still need two aligned working positions Above or Below.
-Equipment selection checks the selected unit's capability. Access preservation
-includes left and right approaches when side access is enabled and an RS is registered in the yard.
+Equipment selection checks the selected unit's capability. Forced equipment choices use that
+machine's capabilities for both occupied-stack and future receiving access checks. With automatic
+equipment selection, access preservation uses the fleet's capabilities.
 The switches lock after the first inbound row is processed.
 Unlisted blocks default to all four borders open.
 

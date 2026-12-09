@@ -29,6 +29,7 @@ class ContainerShiftMove:
     source: PlacementCoordinates
     destination: PlacementCoordinates
     equipment_code: str | None = None  # Inherit the plan's equipment when unset.
+    equipment_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -240,6 +241,7 @@ class _ShiftPlanner:
         self.placement_checks_left = max_placement_checks
         self.depth_cutoff = False
         self.move_equipment = move_equipment
+        self.equipment_only = forced_equipment is not None
         self.pickup_equipment = pickup_equipment
         self.required_occurrences: dict[str, int] = {}
         for move_id, occurrence in move_equipment:
@@ -521,11 +523,11 @@ class _ShiftPlanner:
         return None
 
     def _destinations(
-        self, machine: Equipment, container: Container, source: PlacementProposal,
+        self, machine: Equipment, container: Container, source: PlacementProposal, *, equipment_only: bool,
     ) -> Iterator[PlacementProposal]:
         for assignment in self.assignment_yard._rankedAssignments(
             container, forced_equipment=machine, source=source.coordinates[:3],
-            before_placement_check=self._count_placement_check,
+            equipment_only=equipment_only, before_placement_check=self._count_placement_check,
         ):
             for coordinate in assignment.getCoords():
                 yield PlacementProposal(*coordinate, source.container_size)
@@ -605,6 +607,7 @@ class _ShiftPlanner:
             original = self.original_locations.setdefault(container, source.coordinates)
             move_id = container.getId()
             occurrence = progress.get(move_id, 0) + 1
+            equipment_only = self.equipment_only or (move_id, occurrence) in self.move_equipment
             next_progress = progress | {move_id: occurrence} if occurrence <= self.required_occurrences.get(move_id, 0) else progress
             with self._lift(container, source):
                 # Adding a container cannot open pickup access at the target. On
@@ -614,7 +617,7 @@ class _ShiftPlanner:
                     continue
                 tried_destinations = set()
                 for equipment in machines:
-                    for destination in self._destinations(equipment, container, source):
+                    for destination in self._destinations(equipment, container, source, equipment_only=equipment_only):
                         if destination in tried_destinations:
                             continue
                         tried_destinations.add(destination)
@@ -629,6 +632,9 @@ class _ShiftPlanner:
                             suffix = self.search(remaining - 1, updated, next_progress, visited)
                         if suffix is not None:
                             pickup, moves = suffix
-                            move = ContainerShiftMove(move_id, source.coordinates, destination.coordinates, equipment.getCode())
+                            move = ContainerShiftMove(
+                                move_id, source.coordinates, destination.coordinates, equipment.getCode(),
+                                equipment_only=equipment_only,
+                            )
                             return pickup, (move, *moves)
         return None

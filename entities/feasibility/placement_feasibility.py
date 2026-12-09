@@ -60,15 +60,16 @@ class PlacementFeasibility:
         block: Block,
         border_policy: BlockBorderAccessPolicy | None = None,
         *, twenty_foot_side_access: bool = False, loader_selected: bool = False,
+        forced_loader: Loader | None = None,
         require_destination_access: bool = False,
     ) -> EquipmentAccessContext | None:
         """Prepare one block's access data for a read-only candidate search."""
         if ((not require_destination_access and all(mode == "off" for mode in self.settings.equipment_access_modes))
-                or (block.getRTG() is not None and not loader_selected)):
+                or (block.getRTG() is not None and not loader_selected and forced_loader is None)):
             return None
         if border_policy is None:
             border_policy = BlockBorderAccessPolicy()
-        reach_stacker_available = twenty_foot_side_access or any(loader.is_reach_stacker for loader in block.getLoaders())
+        reach_stacker_available = self._reach_stacker_available(block, twenty_foot_side_access, forced_loader)
         return self.equipment_access.prepare_context(
             block, border_policy,
             twenty_foot_side_access=self.settings.reach_stacker_20ft_side_access and reach_stacker_available,
@@ -88,6 +89,7 @@ class PlacementFeasibility:
             include_access_heuristics: bool = True,
             loader_selected: bool = False,
             loader: Loader | None = None,
+            forced_loader: Loader | None = None,
             twenty_foot_side_access: bool = False,
             require_destination_access: bool = False,
     ) -> FeasibilityResult:
@@ -100,14 +102,16 @@ class PlacementFeasibility:
             destination_mode = "feasibility"
         active_modes = ("feasibility", "heuristic") if include_access_heuristics else ("feasibility",)
         access = None
+        if forced_loader is not None:
+            loader = forced_loader
         # The block's RTG serves by default unless a loader was explicitly selected.
         if (loader_selected or loader is not None or block.getRTG() is None) and any(
             mode in active_modes for mode in (destination_mode, occupied_mode, future_mode)
         ):
             side_access_enabled = self.settings.reach_stacker_20ft_side_access
             selected_reach_stacker = loader is not None and loader.is_reach_stacker
-            reach_stacker_available = twenty_foot_side_access or selected_reach_stacker or any(
-                item.is_reach_stacker for item in block.getLoaders()
+            reach_stacker_available = self._reach_stacker_available(
+                block, twenty_foot_side_access or selected_reach_stacker, forced_loader,
             )
             strict_access = {
                 "require_destination_access": True, "check_occupied": occupied_mode in active_modes,
@@ -127,6 +131,12 @@ class PlacementFeasibility:
                 return FeasibilityResult(rejection_reason=reason, equipment_access=access)
 
         return FeasibilityResult(coordinates=proposal.coordinates, equipment_access=access)
+
+    @staticmethod
+    def _reach_stacker_available(block: Block, fleet_has_reach_stacker: bool, forced_loader: Loader | None) -> bool:
+        if forced_loader is not None:
+            return forced_loader.is_reach_stacker
+        return fleet_has_reach_stacker or any(loader.is_reach_stacker for loader in block.getLoaders())
 
     def _next_placement(
         self, block: Block, row_index: int, slot_index: int, container_size: str,

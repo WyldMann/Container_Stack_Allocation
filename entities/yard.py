@@ -639,6 +639,7 @@ class Yard:
         groups = self._assignmentCandidateGroups(
             container, parameter_scores, rejection_counts=rejection_counts,
             require_equipment=require_equipment, forced_equipment=forced_equipment,
+            equipment_only=forced_equipment is not None,
         )
         score, coordinates, access_results = next(groups, (0, [], {}))
         if equipment_access_results is not None:
@@ -655,6 +656,7 @@ class Yard:
         self, container: Container, parameter_scores: dict[str, float], *,
         rejection_counts: dict[str, int] | None = None, require_equipment: bool = False,
         forced_equipment: Equipment | None = None, source: StackCoordinates | None = None,
+        equipment_only: bool = False,
         before_placement_check: Callable[[], None] | None = None,
     ) -> Iterator[tuple[float, list[PlacementCoordinates], dict[PlacementCoordinates, EquipmentAccessResult]]]:
         """Yield feasible coordinates by descending parameter score on the current layout."""
@@ -665,7 +667,8 @@ class Yard:
         score_groups: dict[float, list[tuple[Block, int, int, float | None]]] = {}
         slot_wise = self.model.settings.scan_order == "slot_wise"
         forced_rtg = forced_equipment if isinstance(forced_equipment, RTG) else None
-        forced_loader = forced_equipment if isinstance(forced_equipment, Loader) else None
+        selected_loader = forced_equipment if isinstance(forced_equipment, Loader) else None
+        forced_access = {"forced_loader": selected_loader} if equipment_only and selected_loader is not None else {}
         # The selected machine has to reach a relocation destination to set down its load.
         strict_access = {"require_destination_access": True} if source is not None else {}
         for block in self.blocks_by_id.values():
@@ -711,9 +714,9 @@ class Yard:
                 if block_id not in access_contexts:
                     access_contexts[block_id] = self.feasibility.prepare_access_context(
                         block, border_policy, twenty_foot_side_access=reach_stacker_available,
-                        loader_selected=forced_loader is not None, **strict_access,
+                        loader_selected=selected_loader is not None, **forced_access, **strict_access,
                     )
-                loader = forced_loader
+                loader = selected_loader
                 if forced_equipment is None and reach_stacker_available and block.getRTG() is None:
                     loader, _ = self.nearestEquipmentDistance(
                         block_id, row_index, slot_index, container_size=container_size,
@@ -724,7 +727,7 @@ class Yard:
                     border_policy=border_policy,
                     access_context=access_contexts[block_id],
                     twenty_foot_side_access=reach_stacker_available,
-                    loader=loader, **strict_access,
+                    loader=loader, **forced_access, **strict_access,
                 )
                 current_coords = result.coordinates
                 if current_coords is None:
@@ -753,11 +756,14 @@ class Yard:
         forced_equipment = None
         if forced_equipment_code is not None:
             forced_equipment = self._resolve_forced_equipment(forced_equipment_code)
-        return next(self._rankedAssignments(container, trace=trace, forced_equipment=forced_equipment), None)
+        return next(self._rankedAssignments(
+            container, trace=trace, forced_equipment=forced_equipment, equipment_only=forced_equipment is not None,
+        ), None)
 
     def _rankedAssignments(
         self, container: Container, *, trace: dict | None = None, forced_equipment: Equipment | None = None,
-        source: StackCoordinates | None = None, before_placement_check: Callable[[], None] | None = None,
+        source: StackCoordinates | None = None, equipment_only: bool = False,
+        before_placement_check: Callable[[], None] | None = None,
     ) -> Iterator[AssignResult]:
         """Rank placement choices for an inbound container or an already lifted container."""
         parameter_scores = self._assignmentParameterScores(container)
@@ -779,16 +785,19 @@ class Yard:
         for max_score, coordinates, access_results in self._assignmentCandidateGroups(
             container, parameter_scores, rejection_counts=rejections, require_equipment=self.hasEquipment(),
             forced_equipment=forced_equipment, source=source, before_placement_check=before_placement_check,
+            equipment_only=equipment_only,
         ):
             if trace is not None:
                 trace.update(max_parameter_score=max_score, candidate_coordinates=coordinates)
             ranked = self.bestCoordCandidate(
                 container, coordinates, equipment_access_results=access_results, forced_equipment=scoring_equipment,
             )
-            yield AssignResult(container, parameter_scores, max_score, ranked)
+            yield AssignResult(container, parameter_scores, max_score, ranked, equipment_only=equipment_only)
 
     def placeContainerWithAssignResult(self, result: AssignResult) -> None:
-        self.placeContainer(result.container, result.getBestCoordinate(), result.getBestEquipment())
+        self.placeContainer(
+            result.container, result.getBestCoordinate(), result.getBestEquipment(), equipment_only=result.equipment_only,
+        )
 
     def manualPlacementEquipment(self, proposal: PlacementProposal, *, preferred_first: bool = False) -> list[Equipment]:
         """List equipment that can reach a validated manual destination."""
@@ -869,7 +878,7 @@ class Yard:
             self.anomalyCheck()
         return changed_stacks, displaced_ids
 
-    def placeContainer(self, container, coordinates, equipment):
+    def placeContainer(self, container, coordinates, equipment, *, equipment_only: bool = False):
         validated = self.bad_data.validateInboundPlacement(
             container,
             coordinates,
@@ -879,6 +888,7 @@ class Yard:
             master_loaders=self.master_loaders,
             feasibility=self.feasibility,
             border_policies=self.border_access_policies,
+            equipment_only=equipment_only,
         )
         movement = None if validated.equipment is None else (
             validated.equipment, validated.source_block, validated.destination_block,
@@ -1047,11 +1057,12 @@ class Yard:
                 access = equipment_access_results.get(coordinate)
             elif score_destination or score_current or score_future:
                 # Direct callers can supply coordinates without a prior search.
+                loader = equipment if isinstance(equipment, Loader) else None
                 access = self.feasibility.evaluate(
                     container, block, row, slot,
                     border_policy=self.border_access_policies.get(block_id),
                     access_context=context, twenty_foot_side_access=reach_stacker_available,
-                    loader=equipment if isinstance(equipment, Loader) else None,
+                    loader=loader, forced_loader=loader if forced_equipment is not None else None,
                 ).equipment_access
             else:
                 access = None

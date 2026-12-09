@@ -50,7 +50,7 @@ class ContainerShiftPlannerTests(unittest.TestCase):
             equipment = yard._resolve_forced_equipment(move.equipment_code or plan.equipment_code)
             block_id, row, slot, tier = move.source
             container, _ = yard.removeTopContainer(yard.getBlockByID(block_id), row, slot, tier, move.container_id)
-            yard.placeContainer(container, move.destination, equipment)
+            yard.placeContainer(container, move.destination, equipment, equipment_only=move.equipment_only)
         self.assertEqual(yard.planContainerShift(plan.target_container_id, plan.equipment_code, max_moves=0).moves, ())
 
     def test_clearance_orders_the_full_top_entry_corridor_without_searching_staging(self):
@@ -100,7 +100,7 @@ class ContainerShiftPlannerTests(unittest.TestCase):
         plan = yard.planContainerShift("TARGET", move_equipment={("UPPER", 1): "L"})
         self.assertEqual(plan.equipment_code, "R")
         self.assertEqual(plan.moves, (
-            ContainerShiftMove("UPPER", ("A", 0, 0, 2), ("B", 0, 0, 0), "L"),
+            ContainerShiftMove("UPPER", ("A", 0, 0, 2), ("B", 0, 0, 0), "L", equipment_only=True),
             ContainerShiftMove("LOWER", ("A", 0, 0, 1), ("A", 0, 1, 0)),
         ))
         self.assertEqual(snapshot(yard), before)
@@ -209,8 +209,8 @@ class ContainerShiftPlannerTests(unittest.TestCase):
         self.assertEqual(snapshot(yard), before)
         plan = yard.planContainerShift("TARGET", "l", max_states=2)
         self.assertEqual(plan.moves, (
-            ContainerShiftMove("UPPER", ("A", 0, 0, 1), ("C", 0, 0, 0)),
-            ContainerShiftMove("LOWER", ("A", 0, 0, 0), ("C", 0, 0, 1)),
+            ContainerShiftMove("UPPER", ("A", 0, 0, 1), ("C", 0, 0, 0), equipment_only=True),
+            ContainerShiftMove("LOWER", ("A", 0, 0, 0), ("C", 0, 0, 1), equipment_only=True),
         ))
         self.assertEqual(snapshot(yard), before)
         self.replay(yard, plan)

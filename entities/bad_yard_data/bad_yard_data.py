@@ -267,6 +267,7 @@ class BadYardData:
         border_policies,
         loader_selected: bool = False,
         loader: Loader | None = None,
+        forced_loader: Loader | None = None,
         twenty_foot_side_access: bool = False,
     ) -> PlacementProposal:
         self.validateInboundContainer(container, registered_containers)
@@ -289,6 +290,7 @@ class BadYardData:
             include_access_heuristics=False,
             loader_selected=loader_selected,
             loader=loader,
+            forced_loader=forced_loader,
             twenty_foot_side_access=twenty_foot_side_access,
         )
         if not result.feasible:
@@ -358,7 +360,9 @@ class BadYardData:
         master_loaders,
         feasibility,
         border_policies,
+        equipment_only: bool = False,
     ) -> ValidatedInboundPlacement:
+        loader = equipment if isinstance(equipment, Loader) else None
         proposal = self.validateInboundDestination(
             container,
             coordinates,
@@ -366,8 +370,9 @@ class BadYardData:
             registered_containers=registered_containers,
             feasibility=feasibility,
             border_policies=border_policies,
-            loader_selected=isinstance(equipment, Loader),
-            loader=equipment if isinstance(equipment, Loader) else None,
+            loader_selected=loader is not None,
+            loader=loader,
+            forced_loader=loader if equipment_only else None,
             twenty_foot_side_access=any(item.twenty_foot_side_access for item in master_loaders),
         )
         if equipment is None:
