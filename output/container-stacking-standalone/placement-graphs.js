@@ -4,7 +4,43 @@ function halfScoreMultiplier(distance, halfDistance) {
   return 2 ** (-distance / halfDistance);
 }
 
-function createPlacementGraphs(read, keys) {
+function distancePatternLength(intervals) {
+  return intervals.reduce((length, interval) => length + interval.length, 0);
+}
+
+function intervalDecayDistance(start, {length, rate}, offset) {
+  const steps = rate < 0 ? length - offset : offset;
+  return start + steps * Math.abs(rate);
+}
+
+function* distancePatternSegments(intervals, distance) {
+  let start = 0;
+  while (start < distance) {
+    for (const interval of intervals) {
+      const end = Math.min(distance, start + interval.length);
+      if (end > start) yield {start, end, interval};
+      start = end;
+      if (start === distance) return;
+    }
+  }
+}
+
+function stackingPreferenceMultiplier(distance, preference) {
+  if (!preference) return 1;
+  const {half_distance: half, distance_pattern: pattern} = preference;
+  if (pattern?.enabled) {
+    let offset = distance % distancePatternLength(pattern.intervals);
+    for (const interval of pattern.intervals) {
+      if (offset < interval.length) {
+        return halfScoreMultiplier(intervalDecayDistance(distance - offset, interval, offset), half);
+      }
+      offset -= interval.length;
+    }
+  }
+  return halfScoreMultiplier(distance, half);
+}
+
+function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDistance} = {}) {
   const format = new Intl.NumberFormat("en", {maximumSignificantDigits: 4});
   const label = value => value !== 0 && (Math.abs(value) < 0.001 || Math.abs(value) >= 1e5)
     ? value.toExponential(2) : format.format(value);
@@ -136,10 +172,30 @@ function createPlacementGraphs(read, keys) {
       if (axis === "off") return {start: 0, end: 8, ticks: [0, 2, 4, 6, 8], ...neutral(0, 8)};
       const position = number("stacking_start_position", 1, 1, Number.MAX_VALUE, true);
       const half = number("hl_stacking_start_distance", 2);
+      const pattern = readDistancePattern?.();
+      const startLabel = (axis === "row" ? "Row " : "Slot ") + label(position);
+      if (pattern?.enabled) {
+        const cycle = distancePatternLength(pattern.intervals);
+        const end = Math.max(8, cycle * 2, maxStackingDistance?.(position) ?? 0);
+        const points = [];
+        const guides = [];
+        for (const {start, end: stop, interval} of distancePatternSegments(pattern.intervals, end)) {
+          const at = distance => halfScoreMultiplier(intervalDecayDistance(start, interval, distance - start), half);
+          points.push(...sample(start, stop, at, Math.min(24, Math.ceil((stop - start) * 4))));
+          if (start > 0) guides.push([start, "", "pattern-boundary"]);
+        }
+        const original = points.map(([distance]) => [distance, halfScoreMultiplier(distance, half)]);
+        points.push([end, stackingPreferenceMultiplier(end, {half_distance: half, distance_pattern: pattern})]);
+        return {start: 0, end, ticks: [0, ...[1, 2, 3, 4].map(part => Math.round(end * part / 4))],
+          lines: [series(original, "original-decay"), series(points, "distance-pattern")], guides,
+          intervals: pattern.intervals, keys: [["Original decay", "original-decay"], ["Distance pattern", "distance-pattern"]],
+          note: startLabel + " " + score(points[0][1]) + " · Pattern repeats every " +
+            label(cycle) + (cycle === 1 ? " step. " : " steps. ") + "Original score halves every " + label(half) + " steps."};
+      }
       const end = rangeEnd(half, 8);
       return {start: 0, end, ticks: [0, end / 4, end / 2, end * 0.75, end],
-        lines: [decay(1, half, end)], markers: [[half, 0.5, "Half score " + score(0.5)]],
-        note: (axis === "row" ? "Row " : "Slot ") + label(position) + " " + score(1) + " · " +
+        lines: [{...decay(1, half, end), style: "original-decay"}], markers: [[half, 0.5, "Half score " + score(0.5)]],
+        note: startLabel + " " + score(1) + " · " +
           label(half) + " " + axis + (half === 1 ? "" : "s") + " away " + score(0.5)};
     }},
     weight: {axis: "Supporting − incoming weight (CSV units)", calculate() {
@@ -275,9 +331,12 @@ function createPlacementGraphs(read, keys) {
     svg.setAttribute("role", "img");
     const yTitle = el("div", "Score multiplier", "placement-graph-y-title");
     const keys = el("div", undefined, "placement-graph-keys");
+    const intervals = el("ol", undefined, "placement-graph-intervals");
+    intervals.setAttribute("aria-label", "Distance pattern");
+    intervals.hidden = true;
     const note = el("p", undefined, "placement-graph-note");
     note.setAttribute("aria-live", "polite");
-    element.append(yTitle, svg, axis, keys, note);
+    element.append(yTitle, svg, axis, keys, intervals, note);
     let data;
     const resize = new ResizeObserver(draw);
     resize.observe(svg);
@@ -298,6 +357,9 @@ function createPlacementGraphs(read, keys) {
       svg.toggleAttribute("hidden", !data);
       axis.hidden = !data;
       yTitle.hidden = !data;
+      intervals.hidden = !data?.intervals;
+      intervals.replaceChildren(...(data?.intervals ?? []).map(({length, rate}) =>
+        el("li", length + (length === 1 ? " step" : " steps") + " · Rate " + rate)));
       draw();
       return data;
     }
@@ -342,6 +404,7 @@ function createPlacementGraphs(read, keys) {
       }
       for (const [position, caption, style] of data.guides ?? []) {
         line(x(position), top, x(position), bottom, "guide " + style);
+        if (!caption) continue;
         const shortCaption = width < 320 ? ({"Penalty starts": "Start", "Maximum": "Limit"}[caption] ?? caption) : caption;
         text(x(position), bottom + 37, shortCaption);
       }

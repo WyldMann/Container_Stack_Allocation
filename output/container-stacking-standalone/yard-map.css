@@ -62,6 +62,10 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-map-zoom-button:disabled { opacity: .4; cursor: default; }
 .yard-map-zoom-slider { width: 110px; accent-color: #285a8e; }
 .yard-map-zoom-level { min-width: 42px; color: var(--yard-navy); font-size: 12px; text-align: right; }
+.yard-map-zoom-hint { display: none; color: #405565; font-size: 12px; }
+@media (min-width: 901px) and (hover: hover) and (pointer: fine) {
+  .yard-map-zoom-hint { display: inline; margin-inline-start: 4px; }
+}
 .yard-trace-key {
   margin-bottom: 10px;
   padding: 6px 9px;
@@ -93,15 +97,15 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   border-radius: 8px;
   background: #fff;
 }
-.yard-block-heading { height: 94px; }
+.yard-block-heading { height: 128px; }
 .yard-block-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .yard-block-settings-trigger { font-size: 11px; line-height: 1.2; padding: 3px 8px; flex: none; }
 .yard-block-settings {
   box-sizing: border-box;
-  width: min(620px, calc(100% - 24px));
+  width: min(1400px, calc(100% - 24px));
   max-height: calc(100% - 24px);
   overflow: auto;
-  padding: 20px;
+  padding: clamp(12px, 3vw, 24px);
   border: 1px solid var(--yard-line);
   border-radius: 12px;
   color: var(--yard-navy);
@@ -142,8 +146,8 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-settings-priority-warning:empty { position: absolute; }
 .yard-stacking-starts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: 16px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -179,6 +183,59 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   border-color: #87949e;
   color: inherit;
 }
+.yard-distance-pattern {
+  container-type: inline-size;
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--yard-line);
+  border-radius: 6px;
+}
+.yard-distance-pattern > details { border: 0; padding: 0; }
+.yard-distance-pattern summary { min-height: 38px; padding: 7px 56px 7px 8px; }
+.yard-distance-pattern > .yard-stacking-start-toggle { position: absolute; top: 7px; inset-inline-end: 8px; }
+.yard-distance-intervals { min-width: 0; margin: 0; padding: 0 8px 8px; border: 0; }
+.yard-distance-intervals .yard-caption { margin: 0 0 8px; }
+.yard-distance-list { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.yard-distance-interval {
+  display: grid;
+  grid-template-columns: 24px repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 4px 8px;
+  padding: 6px;
+  border: 1px solid var(--yard-line);
+  border-radius: 6px;
+}
+.yard-distance-interval.is-drop-target { outline: 2px solid var(--green); outline-offset: -2px; }
+.yard-distance-interval input { width: 100%; min-width: 0; padding: 5px 6px; }
+.yard-distance-interval input[aria-invalid="true"] { border-color: #9b3826; }
+.yard-distance-drag { display: grid; place-items: center; min-height: 32px; cursor: grab; color: var(--yard-navy); }
+.yard-distance-drag::before {
+  content: "";
+  width: 10px;
+  height: 15px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 5px 5px;
+}
+.yard-distance-intervals:disabled .yard-distance-drag { cursor: default; }
+.yard-distance-actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.yard-distance-actions button { min-width: 32px; min-height: 32px; padding: 0 5px; }
+.yard-distance-intervals button:disabled { cursor: default; }
+@container (min-width: 350px) {
+  .yard-distance-interval { grid-template-columns: 24px repeat(2, minmax(0, 1fr)) auto; }
+  .yard-distance-actions { grid-column: auto; }
+}
+.yard-stacking-start-fields .placement-graph-intervals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 8px 0 0;
+  padding-inline-start: 1.35rem;
+  font-size: 13px;
+}
+.yard-stacking-start-fields .placement-graph-intervals[hidden] { display: none; }
+.yard-stacking-start-fields .placement-graph svg .pattern-boundary { stroke: #7e939f; }
+.yard-stacking-start-fields .placement-graph .original-decay { --score-line: #222; }
+.yard-stacking-start-fields .placement-graph .distance-pattern { --score-line: #b12c26; }
+.yard-stacking-start-fields .placement-graph svg .original-decay { stroke-width: 3.5px; }
 .yard-stacking-heatmap { min-width: 0; }
 .yard-stacking-heatmap-scroll { max-height: 20rem; overflow: auto; }
 .yard-stacking-heatmap table {
@@ -250,6 +307,13 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.yard-block-heading .yard-dead-space:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  max-height: 36px;
+  overflow: auto;
+}
 .yard-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .yard-legend > div { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .yard-swatch {
@@ -311,7 +375,7 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-tile strong, .yard-tile small { display: block; }
 .yard-tile strong { font-size: 13px; }
 .yard-tile .yard-count { font-size: 14px; font-weight: 800; }
-.yard-tile .yard-count-empty { color: #30363b; opacity: .25; }
+.yard-tile .yard-count-empty { color: #405565; }
 .yard-view .yard-overcapacity { color: #d00000; }
 .yard-tile small { font-size: 10px; color: var(--yard-ink, #526779); }
 .yard-view .yard-tile:hover { border-color: #6d889c; }
@@ -455,6 +519,7 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-shift-step { min-width: 34px; padding: 2px 8px; }
 .yard-shift-step[aria-pressed="true"] { background: #e0edf3; border-color: #466b90; color: var(--yard-navy); }
 .yard-shift-header-actions { align-items: center; }
+.yard-shift-primary { min-inline-size: 9.5rem; }
 .yard-view .yard-tile.yard-shift-highlighted { z-index: 4; }
 .yard-shift-marker {
   position: absolute;
@@ -495,4 +560,10 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 @media (max-width: 900px) {
   .yard-view-layout { grid-template-columns: minmax(0, 1fr); }
   .yard-inspector { position: static; }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .yard-map-controls { max-width: 100%; }
+  .yard-map-zoom-button { flex: none; width: 44px; height: 44px; }
+  .yard-map-zoom-slider { flex: 0 1 110px; min-width: 42px; }
 }

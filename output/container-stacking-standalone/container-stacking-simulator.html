@@ -25,8 +25,11 @@
 </header>
 <main>
   <div id="message" role="status" aria-live="polite"></div>
-  <section>
-    <h2>Yard and inbound data</h2>
+  <section id="setup" aria-labelledby="setup-heading">
+    <div class="section-title setup-title">
+      <h2 id="setup-heading" tabindex="-1">Yard and inbound data</h2>
+      <a class="button secondary preview-link" href="#yard-preview-heading">Go to yard preview</a>
+    </div>
     <fieldset class="file-sources">
       <legend>CSV source</legend>
       <label><input id="source-folder" type="radio" name="file-source" value="folder" checked> Use bundled CSVs (default)</label>
@@ -46,8 +49,11 @@
         <button id="default-yard-branch" type="button" class="secondary">Save as default</button>
       </div>
     </div>
-    <div id="datasets" class="dataset-grid"></div>
-    <details id="stacking-inputs" open>
+    <details id="dataset-options">
+      <summary>Dataset files</summary>
+      <div id="datasets" class="dataset-grid"></div>
+    </details>
+    <details id="stacking-inputs">
       <summary>Input configuration <span id="input-toml-source" class="toml-source" data-project-file="container_stacking_input.toml" aria-live="polite"></span></summary>
       <div class="actions toml-choose">
         <button id="default-input" type="button" class="secondary" disabled hidden>Save settings</button>
@@ -76,7 +82,7 @@
       <p class="note">The launcher reads the project files on page load and refreshes untouched editors before preview. Reload replaces all three editors with the current files.</p>
     </div>
     <p id="project-toml-cache-note" class="note" hidden>These TOMLs are cached. Open <code>stacking_ui\open_setup.cmd</code> to read the current files from disk.</p>
-    <details open>
+    <details id="placement-settings">
       <summary>Placement settings <span id="config-toml-source" class="toml-source" data-project-file="config.toml" aria-live="polite"></span></summary>
       <div class="actions toml-choose">
         <button id="default-config" type="button" class="secondary" disabled hidden>Save settings</button>
@@ -94,14 +100,16 @@
       <div id="config-toml"></div>
     </details>
   </section>
-  <section class="stacking-review">
+  <section class="stacking-review" aria-labelledby="yard-preview-heading">
     <div class="section-title">
-      <h2>Yard preview and simulation</h2>
+      <h2 id="yard-preview-heading" tabindex="-1">Yard preview and simulation</h2>
       <div class="actions">
         <button id="generate-preview" type="button" hidden>Generate preview</button>
         <button id="save-yard" class="secondary" type="button" hidden>Save yard CSV</button>
+        <a class="setup-link" href="#setup-heading">Back to setup</a>
       </div>
     </div>
+    <p id="preview-request-status" role="status" tabindex="-1"></p>
     <p id="preview-launch-note" hidden>Open <code>stacking_ui\open_setup.cmd</code> to generate a preview here.</p>
     <p id="preview-status" role="status" aria-live="polite"></p>
     <div id="results"><div class="empty">Generate a preview to review the yard, inbound queue, and data issues.</div></div>
