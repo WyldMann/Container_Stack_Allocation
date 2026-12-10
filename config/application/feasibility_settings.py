@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 
 
 _ACCESS_STRENGTH = {"off": 0, "heuristic": 1, "feasibility": 2}
@@ -26,6 +27,9 @@ class FeasibilitySettings:
     reach_stacker_20ft_side_access: bool = False
     reach_stacker_jump_max_target_height: int = 4
     reach_stacker_jump_max_height_difference: int = 1
+    heavy_container_start_mode: str = "heuristic"
+    heavy_container_20ft_threshold: float = 24000
+    heavy_container_40ft_threshold: float = 28000
 
     def __post_init__(self) -> None:
         if type(self.stacking_safety_maxima) is not int or self.stacking_safety_maxima < 1:
@@ -34,6 +38,16 @@ class FeasibilitySettings:
             raise ValueError("reach_stacker_jump_max_target_height must be a non-negative integer.")
         if type(self.reach_stacker_jump_max_height_difference) is not int or self.reach_stacker_jump_max_height_difference < 0:
             raise ValueError("reach_stacker_jump_max_height_difference must be a non-negative integer.")
+        for name in ("heavy_container_20ft_threshold", "heavy_container_40ft_threshold"):
+            value = getattr(self, name)
+            if type(value) not in (int, float):
+                raise TypeError(f"{name} must be numeric.")
+            try:
+                valid = math.isfinite(value) and value >= 0
+            except OverflowError:
+                valid = False
+            if not valid:
+                raise ValueError(f"{name} must be finite and non-negative.")
         if self.stacking_safety_penalty_start is None:
             object.__setattr__(self, "stacking_safety_penalty_start", 0)
         if type(self.stacking_safety_penalty_start) is not int or not 0 <= self.stacking_safety_penalty_start < self.stacking_safety_maxima:
@@ -49,10 +63,10 @@ class FeasibilitySettings:
         for name in (
             "stack_capacity_mode", "stacking_safety_mode", "equipment_access_mode",
             "destination_access_mode", "preserve_occupied_access_mode",
-            "preserve_future_access_mode",
+            "preserve_future_access_mode", "heavy_container_start_mode",
         ):
             value = getattr(self, name)
-            if value is None and name != "stack_capacity_mode":
+            if value is None and name not in ("stack_capacity_mode", "heavy_container_start_mode"):
                 continue
             if name == "stacking_safety_mode" and value == "combined":
                 continue

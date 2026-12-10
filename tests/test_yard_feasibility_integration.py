@@ -438,6 +438,48 @@ class AnomalousStackSelectionTests(unittest.TestCase):
                                           if candidate.coordinates == ('A', 0, anchor, 2))
                     self.assertEqual(next_candidate.capacity_multiplier, 0.25 if mode == 'heuristic' else 1)
 
+    def test_heavy_containers_prefer_or_require_the_ground_tier(self):
+        for size, occupied_slot, empty_slot, threshold in (('20', 0, 1, 24000), ('40', 1, 3, 28000)):
+            for mode in ('off', 'heuristic', 'feasibility'):
+                with self.subTest(size=size, mode=mode):
+                    yard, _, record = self.make_yard(
+                        size, floating=False, settings=FeasibilitySettings(
+                            stacking_safety=False, equipment_access=False, heavy_container_start_mode=mode,
+                        ),
+                        heuristic=HeuristicSettings(
+                            enable_delta_container_mass=False, enable_equipment_distance=False,
+                            enable_size_cluster=False, heavy_container_penalty_multiplier=0.4,
+                        ),
+                    )
+                    yard.addContainerInput(Container(**(record | {'tier_no': '1'})))
+                    on_stack = ('A', 0, occupied_slot, 1)
+                    on_ground = ('A', 0, empty_slot, 0)
+                    trace = {}
+                    incoming = Container(**(record | {'container_id': 'HEAVY', 'weight': str(threshold)}))
+                    result = yard.assignContainer(incoming, trace=trace)
+                    candidates = {candidate.coordinates: candidate for candidate in result.sorted_candidate_evaluations}
+                    self.assertEqual(candidates[on_ground].heavy_container_multiplier, 1)
+                    self.assertEqual(candidates[on_ground].evaluation_score, 1)
+                    if mode == 'feasibility':
+                        reason = 'heavy_container_requires_new_stack'
+                        self.assertNotIn(on_stack, candidates)
+                        self.assertEqual(trace['rejections'][reason], 1)
+                        with self.assertRaisesRegex(PlacementRejected, reason):
+                            yard.addContainerByCoords(incoming, on_stack)
+                    else:
+                        expected = 0.4 if mode == 'heuristic' else 1
+                        self.assertEqual(candidates[on_stack].heavy_container_multiplier, expected)
+                        self.assertEqual(candidates[on_stack].evaluation_score, expected)
+                        if mode == 'heuristic':
+                            self.assertLess(result.getCoords().index(on_ground), result.getCoords().index(on_stack))
+
+                    for weight in (str(threshold - 1), ''):
+                        lighter = Container(**(record | {'container_id': 'OTHER', 'weight': weight}))
+                        lighter_result = yard.assignContainer(lighter)
+                        candidate = next(item for item in lighter_result.sorted_candidate_evaluations
+                                         if item.coordinates == on_stack)
+                        self.assertEqual(candidate.heavy_container_multiplier, 1)
+
     @staticmethod
     def snapshot(yard):
         return (

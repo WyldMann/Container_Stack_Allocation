@@ -25,6 +25,7 @@ class RejectionReason(Enum):
     PARTNER_TIER_MISMATCH = "partner_tier_mismatch"
     ANOMALOUS_STACK = "anomalous_stack"
     UNSAFE_STACKING = "unsafe_stacking"
+    HEAVY_CONTAINER_REQUIRES_NEW_STACK = "heavy_container_requires_new_stack"
     DESTINATION_INACCESSIBLE = "destination_inaccessible"
     OCCUPIED_ACCESS_BLOCKED = "occupied_access_blocked"
     FUTURE_ACCESS_BLOCKED = "future_access_blocked"
@@ -96,6 +97,9 @@ class PlacementFeasibility:
         proposal = self._next_placement(block, row_index, slot_index, container.getContSize())
         if isinstance(proposal, RejectionReason):
             return FeasibilityResult(rejection_reason=proposal)
+        if (self.settings.heavy_container_start_mode == "feasibility" and proposal.tier_index > 0
+                and self.is_heavy_container(container)):
+            return FeasibilityResult(rejection_reason=RejectionReason.HEAVY_CONTAINER_REQUIRES_NEW_STACK)
 
         destination_mode, occupied_mode, future_mode = self.settings.equipment_access_modes
         if require_destination_access:
@@ -131,6 +135,14 @@ class PlacementFeasibility:
                 return FeasibilityResult(rejection_reason=reason, equipment_access=access)
 
         return FeasibilityResult(coordinates=proposal.coordinates, equipment_access=access)
+
+    def is_heavy_container(self, container: Container) -> bool:
+        threshold = {
+            "20": self.settings.heavy_container_20ft_threshold,
+            "40": self.settings.heavy_container_40ft_threshold,
+        }.get(container.getContSize())
+        weight = container.getWeight()
+        return threshold is not None and weight is not None and weight >= threshold
 
     @staticmethod
     def _reach_stacker_available(block: Block, fleet_has_reach_stacker: bool, forced_loader: Loader | None) -> bool:

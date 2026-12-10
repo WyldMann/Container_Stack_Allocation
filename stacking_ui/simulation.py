@@ -324,6 +324,7 @@ def _calculation(yard, search, result):
             "equipment_outside_block": candidate.distance == float("inf"),
             "mass_difference": _number(candidate.delta_container_mass),
             "mass_multiplier": _number(yard.model.deltaContainerMass(candidate.delta_container_mass)),
+            "heavy_container_multiplier": candidate.heavy_container_multiplier,
             "distance_multiplier": _number(yard.model.equipmentDistance(candidate.distance)),
             "cluster_multiplier": _number(candidate.size_cluster_multiplier),
             "destination_accessible": access.destination_accessible if access and destination_mode != "off" else None,
@@ -360,6 +361,8 @@ def _calculation(yard, search, result):
         "enabled_multipliers": [
             name for name, enabled in (
                 ("mass_multiplier", yard.model.enable_delta_container_mass),
+                ("heavy_container_multiplier", settings.heavy_container_start_mode == "heuristic"
+                 and result is not None and yard.feasibility.is_heavy_container(result.container)),
                 ("distance_multiplier", yard.model.enable_equipment_distance and yard.hasEquipment()),
                 ("cluster_multiplier", yard.model.enable_size_cluster),
                 ("destination_access_multiplier", score_destination),

@@ -150,6 +150,7 @@ class HeuristicSettings:
     hl_stacking_start_distance: float = 2.0
     enable_size_cluster_penalty_cutoff: bool = True
     enable_size_cluster_reward_cutoff: bool = True
+    heavy_container_penalty_multiplier: float = 0.5
 
     def __post_init__(self) -> None:
         if self.stacking_safety_limit_multiplier is None:
@@ -213,7 +214,7 @@ class HeuristicSettings:
             if name in (
                 "unreachable_destination_multiplier", "unsafe_stacking_multiplier",
                 "stacking_safety_limit_multiplier",
-                "overcapacity_tier_multiplier",
+                "overcapacity_tier_multiplier", "heavy_container_penalty_multiplier",
             ):
                 if not 0 <= value <= 1:
                     raise ValueError(f"{name} must be between 0 and 1.")

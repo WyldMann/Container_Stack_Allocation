@@ -1050,6 +1050,8 @@ class Yard:
         score_future = settings.effective_future_access_mode == "heuristic"
         score_stacking_safety = settings.effective_stacking_safety_mode in ("heuristic", "combined")
         score_capacity = settings.stack_capacity_mode == "heuristic"
+        score_heavy_container = (settings.heavy_container_start_mode == "heuristic"
+                                 and self.feasibility.is_heavy_container(container))
         stacking_starts = {block_id: self.stackingStartForBlock(block)
                            for block_id, block in self.blocks_by_id.items()}
         prioritize_current_access = settings.prioritize_current_access
@@ -1116,8 +1118,11 @@ class Yard:
                     capacity_multiplier = self.model.settings.overcapacity_tier_multiplier ** overcapacity_tiers
             stacking_start_multiplier = row_start_multiplier * slot_start_multiplier
             block_priority_multiplier = self.block_priority_multipliers.get(block_id, 1.0)
+            heavy_container_multiplier = 1.0
+            if score_heavy_container and tier > 0:
+                heavy_container_multiplier = self.model.settings.heavy_container_penalty_multiplier
             score = (score * destination * current * future * stacking_safety * capacity_multiplier
-                     * stacking_start_multiplier * block_priority_multiplier)
+                     * stacking_start_multiplier * block_priority_multiplier * heavy_container_multiplier)
             parameters, _ = block.getPlacementParameters(row, slot, container.getContSize())
             candidates.append(CandidateEvaluation(
                 coordinate, parameters,
@@ -1131,6 +1136,7 @@ class Yard:
                 stacking_start_multiplier=stacking_start_multiplier,
                 stacking_start_row_multiplier=row_start_multiplier, stacking_start_slot_multiplier=slot_start_multiplier,
                 block_priority_multiplier=block_priority_multiplier,
+                heavy_container_multiplier=heavy_container_multiplier,
             ))
         return sorted(
             candidates,

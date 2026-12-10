@@ -18,6 +18,12 @@ stacking_safety_neighbor_down = true
 stacking_safety_neighbor_left = false
 stacking_safety_neighbor_right = false
 
+# Prefer ground-tier placements for incoming containers at or above these weights.
+# Modes: "off", "heuristic" (reduce score), or "feasibility" (reject).
+heavy_container_start_mode = "heuristic"
+heavy_container_20ft_threshold = 24000
+heavy_container_40ft_threshold = 28000
+
 # Equipment access modes are "feasibility" (reject), "heuristic" (score), and "off" (skip).
 # Loaders and reach stackers use ground access. RTG service bypasses these checks.
 # Allow reach stackers to serve 20 ft containers from the left or right.
@@ -43,6 +49,8 @@ scan_order = "slot_wise"
 # Each block controls stacking-start scoring in Block settings. See block_settings.csv.
 # Score multiplier at stacking_safety_maxima. Range: 0 to 1.
 stacking_safety_limit_multiplier = 0.5
+# Score multiplier (0 to 1) for placing a heavy container above the ground tier.
+heavy_container_penalty_multiplier = 0.5
 occupied_access_loss_weight = 0.1
 future_access_loss_weight = 0.5
 # Disabled factors skip scoring and contribute a neutral multiplier of 1.

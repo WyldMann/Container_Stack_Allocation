@@ -116,7 +116,7 @@ class HeuristicConfigTests(unittest.TestCase):
                     'unreachable_destination_multiplier',
                     'occupied_access_loss_weight', 'future_access_loss_weight',
                     'unsafe_stacking_multiplier', 'overcapacity_tier_multiplier',
-                    'stacking_safety_limit_multiplier',
+                    'stacking_safety_limit_multiplier', 'heavy_container_penalty_multiplier',
                     'no_delta_container_mass_value', 'heavier_container_fallback_score',
                 ):
                     values += ('0',)
@@ -133,6 +133,30 @@ class HeuristicConfigTests(unittest.TestCase):
         self.assertEqual(model.deltaContainerMass(None), 0)
         self.assertEqual(model.evaluate(None, 0), 0)
         self.assertEqual(model.deltaContainerMass(0), settings.w_delta_container_mass)
+
+    def test_heavy_container_settings_round_trip_and_validate(self):
+        settings = self.load_text('')
+        self.assertEqual(settings.feasibility.heavy_container_start_mode, 'heuristic')
+        self.assertEqual(settings.feasibility.heavy_container_20ft_threshold, 24000)
+        self.assertEqual(settings.feasibility.heavy_container_40ft_threshold, 28000)
+        self.assertEqual(settings.heuristic.heavy_container_penalty_multiplier, 0.5)
+
+        custom = self.load_text(
+            '[feasibility]\nheavy_container_start_mode = "feasibility"\n'
+            'heavy_container_20ft_threshold = 23500.5\nheavy_container_40ft_threshold = 0\n'
+            '[heuristic]\nheavy_container_penalty_multiplier = 0.25\n'
+        )
+        document = custom.to_document()
+        self.assertEqual(parse_config(document).to_document(), document)
+        for section, option, literal in (
+            ('feasibility', 'heavy_container_start_mode', '"combined"'),
+            ('feasibility', 'heavy_container_20ft_threshold', '-1'),
+            ('feasibility', 'heavy_container_20ft_threshold', 'true'),
+            ('feasibility', 'heavy_container_40ft_threshold', 'inf'),
+            ('heuristic', 'heavy_container_penalty_multiplier', '1.1'),
+        ):
+            with self.subTest(option=option, literal=literal), self.assertRaisesRegex(ConfigurationError, option):
+                self.load_text(f'[{section}]\n{option} = {literal}\n')
 
     def test_clustering_settings_use_legacy_fallbacks_only_for_omitted_values(self):
         settings = self.load_text(

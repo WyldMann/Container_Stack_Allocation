@@ -390,6 +390,58 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.equal(await advanced.isChecked(), false);
 });
 
+test("Container Weight nests weight difference and saves heavy container settings", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
+  const weight = page.getByRole("group", {name: "Container Weight", exact: true});
+  const modes = weight.getByRole("radiogroup", {name: "Heavy containers start new stack"});
+  const twenty = weight.getByRole("spinbutton", {name: "Heavy weight threshold for 20 ft containers"});
+  const forty = weight.getByRole("spinbutton", {name: "Heavy weight threshold for 40 ft containers"});
+  const penalty = weight.getByRole("spinbutton", {name: "Heavy container penalty multiplier"});
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const load = async (name, text) => {
+    await page.locator("#load-config").setInputFiles({name, mimeType: "application/toml", buffer: Buffer.from(text)});
+    await feedback(page, `Loaded ${name}.`).waitFor();
+  };
+
+  assert.equal(await weight.getByRole("group", {name: "Container weight difference", exact: true}).isVisible(), true);
+  assert.equal(await modes.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
+  assert.equal(await twenty.inputValue(), "24000");
+  assert.equal(await forty.inputValue(), "28000");
+  assert.equal(await penalty.inputValue(), "0.5");
+
+  const oldConfig = "feasibility = { stacking_safety = false }\nheuristic = { enable_delta_container_mass = true }\n";
+  await load("old-weights.toml", oldConfig);
+  assert.equal(await config(), oldConfig);
+  await twenty.fill("23500.5");
+  await forty.fill("27500");
+  await penalty.fill("0.35");
+  await penalty.press("Tab");
+  await modes.getByText("Off", {exact: true}).click();
+  assert.equal(await twenty.isDisabled(), true);
+  assert.equal(await forty.isDisabled(), true);
+  assert.equal(await penalty.isDisabled(), true);
+  await modes.getByText("Reject", {exact: true}).click();
+  assert.equal(await twenty.isEnabled(), true);
+  assert.equal(await penalty.isDisabled(), true);
+  const edited = await config();
+  assert.match(edited, /heavy_container_start_mode = "feasibility"/);
+  assert.match(edited, /heavy_container_20ft_threshold = 23500\.5/);
+  assert.match(edited, /heavy_container_40ft_threshold = 27500/);
+  assert.match(edited, /heavy_container_penalty_multiplier = 0\.35/);
+  await load("edited-weights.toml", edited);
+  assert.equal(await modes.getByRole("radio", {name: "Reject"}).isChecked(), true);
+  assert.equal(await twenty.inputValue(), "23500.5");
+  assert.equal(await forty.inputValue(), "27500");
+  assert.equal(await penalty.inputValue(), "0.35");
+  await button(page, "Generate preview").click();
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+
+  await page.setViewportSize({width: 375, height: 800});
+  assert.ok(await weight.evaluate(element => element.scrollWidth <= element.clientWidth));
+});
+
 test("scan order switch writes the selected mode into the preview TOML", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);

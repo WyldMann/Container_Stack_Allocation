@@ -26,7 +26,7 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
             ]
         )
         self.block = self.yard.getBlockByID('A')
-        self.container = SimpleNamespace(getContSize=lambda: '20')
+        self.container = SimpleNamespace(getContSize=lambda: '20', getWeight=lambda: None)
         for row_index in range(3):
             for slot_index in range(4):
                 self.set_stack(row_index, slot_index, count=3)

@@ -33,6 +33,9 @@ class ApplicationSettings:
                 **{"stacking_safety_neighbor_" + direction: getattr(settings, "stacking_safety_neighbor_" + direction)
                    for direction in ("up", "down", "left", "right")},
                 "stack_capacity_mode": settings.stack_capacity_mode,
+                "heavy_container_start_mode": settings.heavy_container_start_mode,
+                "heavy_container_20ft_threshold": settings.heavy_container_20ft_threshold,
+                "heavy_container_40ft_threshold": settings.heavy_container_40ft_threshold,
                 **({"equipment_access_mode": settings.effective_equipment_access_mode}
                    if settings.destination_access_mode is None
                    or settings.preserve_occupied_access_mode is None else {}),
