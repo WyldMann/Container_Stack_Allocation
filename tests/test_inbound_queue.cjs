@@ -341,10 +341,10 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.equal(await advanced.isChecked(), false);
   for (const item of advancedItems) assert.equal(await item.isVisible(), false);
   for (const item of basicItems) assert.equal(await item.isVisible(), true);
-  assert.equal(await occupiedAccess.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
+  assert.equal(await occupiedAccess.getByRole("radio", {name: "Off"}).isChecked(), true);
   assert.equal(await occupiedWeight.inputValue(), "0.1");
-  assert.equal(await occupiedWeight.isEnabled(), true);
-  assert.equal(await ignorePickup.isEnabled(), true);
+  assert.equal(await occupiedWeight.isDisabled(), true);
+  assert.equal(await ignorePickup.isDisabled(), true);
   const fullWidth = (await weight.boundingBox()).width;
   assert.equal(await weightColumns(), 2);
 
@@ -354,7 +354,7 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.equal(await config(), initial);
   assert.equal(await futureAccess.getByRole("radio", {name: "Off"}).isChecked(), true);
   assert.equal(await futureWeight.isDisabled(), true);
-  assert.match(initial, /preserve_occupied_access_mode = "heuristic"/);
+  assert.match(initial, /preserve_occupied_access_mode = "off"/);
   assert.match(initial, /^occupied_access_loss_weight = 0\.1$/m);
   assert.match(initial, /preserve_future_access_mode = "off"/);
   assert.equal(await page.locator("#preview-status").textContent(), "Preview generated.");
@@ -365,11 +365,13 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   await futureAccess.getByText("Reduce score", {exact: true}).click();
   await futureWeight.fill("0.35");
   await advanced.uncheck();
+  await occupiedAccess.getByText("Reduce score", {exact: true}).click();
   await occupiedWeight.fill("0.45");
   await ignorePickup.uncheck();
   const edited = await config();
   assert.match(edited, /stack_capacity_mode = "heuristic"/);
   assert.match(edited, /future_access_loss_weight = 0\.35/);
+  assert.match(edited, /preserve_occupied_access_mode = "heuristic"/);
   assert.match(edited, /occupied_access_loss_weight = 0\.45/);
   assert.match(edited, /ignore_stacks_without_legal_next_tier = false/);
   for (const item of advancedItems) assert.equal(await item.isVisible(), false);

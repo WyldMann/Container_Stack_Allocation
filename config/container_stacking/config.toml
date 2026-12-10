@@ -1,6 +1,6 @@
 # Placement settings for main.py.
 [feasibility]
-preserve_occupied_access_mode = "heuristic"
+preserve_occupied_access_mode = "off"
 destination_access_mode = "feasibility"
 # Score height differences and reject placements beyond the maximum.
 stacking_safety_mode = "feasibility"

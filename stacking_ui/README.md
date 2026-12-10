@@ -29,7 +29,8 @@ and whether placing the container would cut off access to occupied stacks or
 future receiving locations. Loaders and reach stackers use ground access.
 When the block's RTG serves the placement, the ground-access checks are
 skipped. **Loss of access to occupied stacks** is available under **Equipment
-access** and defaults to **Reduce score** with a weight of 0.1. Turn on
+access** and defaults to **Off**. Selecting **Reduce score** enables the weight,
+which defaults to 0.1. Turn on
 **Advanced Settings** to configure **Unreachable destinations**, which checks
 access before placement, and **Loss of access to future receiving locations**,
 which defaults to **Off**. Each rule's weight is editable in **Reduce score**
