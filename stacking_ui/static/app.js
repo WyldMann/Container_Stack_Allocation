@@ -1,6 +1,8 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
+// Pointer coordinates and element bounds are scaled, while element scroll offsets use layout pixels.
+const pageScale = Number(getComputedStyle(document.body).zoom) || 1;
 const descriptions = {
   terminal_branches: ["Terminal branches", "Branch codes, IDs, and display names."],
   yard_blocks: ["Yard blocks", "Dimensions, tier limits, and block positions."],
@@ -210,6 +212,13 @@ const tomlPathParts = new RegExp(tomlKey, "g");
 let files = {};
 let busy = false;
 const previewButton = $("generate-preview");
+let previewEdited = false;
+
+async function editPreview(request) {
+  const result = await request;
+  previewEdited = true;
+  return result;
+}
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -225,6 +234,7 @@ function message(text = "", error = false) {
 
 function changed() {
   previewButton.textContent = "Generate preview";
+  $("preview-request-status").textContent = "";
   $("save-yard").hidden = true;
   previewStatus("");
   $("results").replaceChildren(el("div", "Inputs changed. Generate a new preview to review them.", "empty"));
@@ -233,7 +243,8 @@ function changed() {
 async function action(task, report = message, {keepEnabled} = {}) {
   if (busy) return;
   busy = true;
-  const controls = document.querySelectorAll("button:enabled,input:enabled,textarea:enabled,select:enabled");
+  const focused = document.activeElement;
+  const controls = document.querySelectorAll("button:enabled:not(.simulation-more),input:enabled,textarea:enabled,select:enabled");
   controls.forEach(node => {
     if (node !== keepEnabled) node.disabled = true;
   });
@@ -248,6 +259,9 @@ async function action(task, report = message, {keepEnabled} = {}) {
     updateRuleControls(ruleControls, placementRows);
     updatePlacementDependencies(placementRows);
     Object.keys(tomlEditors).forEach(updateTomlSave);
+    if (document.activeElement === document.body && focused?.isConnected && focused.matches(":enabled")) {
+      focused.focus({preventScroll: true});
+    }
   }
 }
 
@@ -1542,7 +1556,7 @@ function showDatasets() {
   if (useBundled) {
     description.textContent = "Using the CSVs included in this package, including saved block settings.";
   } else if (useFolder) {
-    description.textContent = "Use the prefilled CSV paths or edit them below. Relative paths start in config/container_stacking. Keep the quotes around each path.";
+    description.textContent = "The project CSVs are preselected. Open Dataset files to review or edit their paths.";
   } else {
     const individualHelp = standalone
       ? "Choose individual UTF-8 CSVs to replace bundled files."
@@ -1554,7 +1568,7 @@ function showDatasets() {
   $("choose-csv-folder").hidden = useFolder;
   $("bundled-inputs").hidden = !useBundled;
   $("stacking-inputs").hidden = useBundled;
-  grid.hidden = useBundled;
+  $("dataset-options").hidden = useBundled;
   grid.replaceChildren();
   if (useBundled) return;
   for (const [name, [title, description]] of Object.entries(descriptions)) {
@@ -1962,13 +1976,19 @@ function editInboundContainer(panel, row, queue, onSave, onSaved) {
   (row.dummy ? size : identifier).focus();
 }
 
-function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, onMove} = {}) {
+function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, onMove, onSkip} = {}) {
   const panel = el("div", undefined, "inbound-queue");
   const title = el("h3", "Inbound queue");
   title.tabIndex = -1;
   const header = el("div", undefined, "inbound-queue-header");
   header.append(title);
   panel.append(header);
+  if (onSkip) {
+    const skip = el("button", "Skip to simulation controls", "secondary inbound-skip");
+    skip.type = "button";
+    skip.addEventListener("click", onSkip);
+    header.append(skip);
+  }
   if (onAdd) {
     const add = el("button", "Add container");
     add.type = "button";
@@ -1984,7 +2004,9 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   panel.append(summary);
   const track = el("ol", undefined, "inbound-track");
   track.setAttribute("aria-label", "Incoming containers in processing order");
+  track.setAttribute("aria-description", "Use Left and Right Arrow to browse the queue, and Home or End to jump to either end.");
   let cards = [];
+  let tabStop;
   const cardAt = index => cards[index];
   function firstMovablePosition() {
     let first = firstPendingPosition?.() ?? Infinity;
@@ -2039,7 +2061,7 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   }
   function createCard() {
     const card = el("li");
-    card.tabIndex = 0;
+    card.tabIndex = -1;
     card.setAttribute("aria-controls", details.id);
     return card;
   }
@@ -2073,12 +2095,37 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
       groupCards.append(card);
     }
     track.replaceChildren(list);
+    setTabStop(cards.includes(tabStop) ? tabStop : cards[0]);
   }
   renderQueue();
   let inspectedCard;
   let inspectedInputPosition;
   const feedback = el("p", undefined, "inbound-feedback");
   feedback.setAttribute("role", "status");
+  const searchForm = el("form", undefined, "inbound-search");
+  searchForm.setAttribute("role", "search");
+  searchForm.setAttribute("aria-label", "Inbound queue");
+  const searchLabel = el("label", "Find by container ID");
+  const search = el("input");
+  search.type = "search";
+  search.required = true;
+  searchLabel.append(search);
+  const find = el("button", "Find container", "secondary");
+  find.type = "submit";
+  searchForm.append(searchLabel, find);
+  searchForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const query = search.value.trim().toUpperCase();
+    if (!query) return;
+    const matchesId = row => row.container_id?.toUpperCase();
+    let index = branch.queue.findIndex(row => matchesId(row) === query);
+    if (index === -1) index = branch.queue.findIndex(row => matchesId(row)?.includes(query));
+    if (index === -1) report("No inbound container matches that ID.");
+    else {
+      focusCard(cardAt(index));
+      report("Found " + branch.queue[index].container_id + " at position " + (index + 1) + ".");
+    }
+  });
 
   function updateCount() {
     const total = branch.queue.length;
@@ -2148,6 +2195,12 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
     else card.focus();
   }
 
+  function setTabStop(card) {
+    if (tabStop) tabStop.tabIndex = -1;
+    tabStop = card;
+    if (tabStop) tabStop.tabIndex = 0;
+  }
+
   function focusAfterRemoval(position) {
     const card = cardAt(position - 1) ?? cards.at(-1);
     if (card) focusCard(card);
@@ -2190,10 +2243,20 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
 
   track.addEventListener("focusin", event => {
     const card = event.target.closest(".inbound-card");
-    if (card) inspectCard(card);
+    if (!card) return;
+    setTabStop(card);
+    inspectCard(card);
+  });
+  track.addEventListener("keydown", event => {
+    const card = event.target.closest(".inbound-card");
+    if (!card || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const next = {ArrowLeft: card.value - 2, ArrowRight: card.value, Home: 0, End: cards.length - 1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    if (cards[next]) focusCard(cards[next]);
   });
   updateCount();
-  panel.append(track, details, feedback);
+  panel.append(searchForm, feedback, track, details);
   return {panel, summary, track, cardAt, firstMovablePosition, focusCard, focusAfterRemoval, refreshDetails,
     removeCard, insertCard, replacePending, report};
 }
@@ -2239,7 +2302,7 @@ async function previewOverview(branches, simulation, sharedIssues) {
       const canRepair = simulation && !runs.get(branch)?.processed &&
         typeof globalThis.repairStackingTierGaps === "function";
       const repair = canRepair ? () => action(async () => {
-        const repaired = await globalThis.repairStackingTierGaps({id: simulation.id, branch: branch.branch_code});
+        const repaired = await editPreview(globalThis.repairStackingTierGaps({id: simulation.id, branch: branch.branch_code}));
         Object.assign(branch, repaired);
         runs.delete(branch);
         await showBranch(branch);
@@ -2249,9 +2312,9 @@ async function previewOverview(branches, simulation, sharedIssues) {
       gapPanel.replaceChildren(...(panel ? [panel] : []));
     }
     const editStack = edit => simulation && typeof edit === "function" ? async location => {
-      const result = await edit({
+      const result = await editPreview(edit({
         id: simulation.id, branch: branch.branch_code, ...location
-      });
+      }));
       Object.assign(branch.summary, result.counts);
       branch.tier_gaps = result.tier_gaps;
       renderGaps();
@@ -2282,15 +2345,15 @@ async function previewOverview(branches, simulation, sharedIssues) {
     const map = createYardMap(branch, branches, {
       editable: Boolean(simulation && typeof globalThis.updateStackingBlockAccess === "function"),
       ...stackOptions,
-      onChange: (block, side, value) => globalThis.updateStackingBlockAccess({
+      onChange: (block, side, value) => editPreview(globalThis.updateStackingBlockAccess({
         id: simulation.id, branch: branch.branch_code,
         policies: [{block_id: block.id, ...block.border_access, [side]: value}]
-      }),
+      })),
       onStackingStart: simulation && globalThis.updateStackingBlockStart ? (block, preference) =>
-        globalThis.updateStackingBlockStart({id: simulation.id, branch: branch.branch_code, block_id: block.id, preference}) : null,
+        editPreview(globalThis.updateStackingBlockStart({id: simulation.id, branch: branch.branch_code, block_id: block.id, preference})) : null,
       onPriorityMultiplier: simulation && globalThis.updateStackingBlockPriorityMultiplier ? (block, multiplier) =>
-        globalThis.updateStackingBlockPriorityMultiplier({id: simulation.id, branch: branch.branch_code,
-          block_id: block.id, block_priority_multiplier: multiplier}) : null,
+        editPreview(globalThis.updateStackingBlockPriorityMultiplier({id: simulation.id, branch: branch.branch_code,
+          block_id: block.id, block_priority_multiplier: multiplier})) : null,
       onSave: simulation && globalThis.saveStackingBlockSettings ? block =>
         globalThis.saveStackingBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
     });
@@ -2325,10 +2388,9 @@ async function showPreview(result, simulation) {
     throw new Error("The preview response has an unexpected format.");
   }
 
-  const heading = result.ready ? "Scenario ready" : "Review the issues below";
-  const content = [
-    el("h3", heading, result.ready ? "ready" : "not-ready"),
-  ];
+  const heading = el("h3", result.ready ? "Scenario ready" : "Review the issues below", result.ready ? "ready" : "not-ready");
+  heading.tabIndex = -1;
+  const content = [heading];
   if (result.branches.length) {
     content.push(await previewOverview(result.branches, simulation, result.issues));
   } else {
@@ -2362,13 +2424,17 @@ async function showPreview(result, simulation) {
   $("save-yard").hidden = typeof globalThis.saveStackingYard !== "function" ||
     !result.branches.some(branch => branch.yard_map?.blocks.length);
   previewButton.textContent = "Reset simulator";
+  previewEdited = false;
   previewStatus("Preview generated.");
+  heading.focus();
+  heading.scrollIntoView({block: "start"});
 }
 
 $("advanced-settings").addEventListener("change", updateAdvancedSettings);
 for (const source of ["folder", "upload"]) {
   $("source-" + source).addEventListener("change", () => {
     showDatasets();
+    $("dataset-options").open = source === "upload";
     changed();
     message();
   });
@@ -2385,6 +2451,7 @@ csvFolderPicker.addEventListener("change", () => action(async () => {
   files = Object.fromEntries(selected);
   $("source-upload").checked = true;
   showDatasets();
+  $("dataset-options").open = true;
   changed();
   message("Replaced all " + selected.length + " input files with CSVs from the selected folder.");
 }));
@@ -2457,12 +2524,25 @@ if (canReadProjectTomls) action(() => refreshProjectTomls());
 const canGenerate = typeof globalThis.generateStackingPreview === "function";
 previewButton.hidden = !canGenerate;
 $("preview-launch-note").hidden = canGenerate;
-previewButton.addEventListener("click", () => action(async () => {
-  if (canReadProjectTomls && await refreshProjectTomls()) changed();
-  previewStatus("Generating preview...");
-  const {preview, simulation} = await globalThis.generateStackingPreview(buildDraft());
-  await showPreview(preview, simulation);
-}, previewStatus));
+previewButton.addEventListener("click", () => {
+  const resetting = previewButton.textContent === "Reset simulator";
+  if (resetting && previewEdited &&
+      !window.confirm("Reset the simulator? This clears simulation progress and unsaved yard and queue changes. " +
+        "The yard will be rebuilt from your current data sources and settings.")) return;
+  const status = $("preview-request-status");
+  action(async () => {
+    if (canReadProjectTomls && await refreshProjectTomls()) changed();
+    status.className = "";
+    status.textContent = resetting ? "Resetting simulator…" : "Generating preview…";
+    const {preview, simulation} = await globalThis.generateStackingPreview(buildDraft());
+    await showPreview(preview, simulation);
+    status.textContent = "";
+  }, text => {
+    status.className = "not-ready";
+    status.textContent = text;
+    status.focus();
+  });
+});
 $("save-yard").addEventListener("click", () => action(async () => {
   const path = await globalThis.saveStackingYard();
   if (path) previewStatus((standalone ? "Exported " : "Saved ") + path);

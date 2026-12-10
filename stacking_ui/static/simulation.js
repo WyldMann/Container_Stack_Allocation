@@ -1,8 +1,38 @@
 "use strict";
 
+function keepSimulatorAwake() {
+  const wakeLock = navigator.wakeLock;
+  if (!wakeLock) return;
+
+  let active = true;
+  let lock;
+  async function acquire() {
+    if (document.visibilityState !== "visible" || lock?.released === false) return;
+    try {
+      const requested = await wakeLock.request("screen");
+      // A run can end or another request can succeed while this request is pending.
+      if (!active || document.visibilityState !== "visible" || lock?.released === false) {
+        await requested.release();
+      } else {
+        lock = requested;
+      }
+    } catch {
+      // The browser or device can deny a wake lock. Continue the simulation.
+    }
+  }
+
+  document.addEventListener("visibilitychange", acquire);
+  void acquire();
+  return () => {
+    active = false;
+    document.removeEventListener("visibilitychange", acquire);
+    if (lock?.released === false) void lock.release().catch(() => {});
+  };
+}
+
 function enableQueueReordering({summary, track, cardAt, firstMovablePosition, focusCard, report}, run, id,
   blockSettingsBusy, onCurrentChange) {
-  const hint = el("span", " · Hold a dragged card near either edge to scroll. Release at the insertion marker. Use Alt + ← or → on a focused card to move it one place.");
+  const hint = el("span", " · Drag to reorder, or use Alt + ← or → on a focused card.");
   summary.append(hint);
   let dragged = null;
   let target = null;
@@ -70,7 +100,7 @@ function enableQueueReordering({summary, track, cardAt, firstMovablePosition, fo
       const [moved] = reordered.splice(from - 1, 1);
       reordered.splice(to - 1, 0, moved);
       const order = reordered.slice(run.processed).map(row => row.input_position);
-      await globalThis.reorderStackingQueue({id, branch: run.branch.branch_code, order});
+      await editPreview(globalThis.reorderStackingQueue({id, branch: run.branch.branch_code, order}));
       run.branch.queue = reordered;
       for (let position = Math.min(from, to); position <= Math.max(from, to); position++) {
         const row = reordered[position - 1];
@@ -409,6 +439,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   const queue = inboundQueue(branch, {
     firstPendingPosition: () => run.processed + 1,
     onMove: canReorder ? (from, to) => reorder.move(from, to) : null,
+    onSkip: focusControls,
     onDelete: typeof globalThis.deleteStackingQueueRow === "function" ? deleteContainer : null,
     onAdd: typeof globalThis.addStackingQueueRow === "function" ? addContainer : null,
     onEdit: typeof globalThis.editStackingQueueRow === "function" ? editContainer : null
@@ -435,21 +466,22 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       else await loadSuggestion({yardEdited: true});
     },
     onChange: async (block, side, value) => {
-      await globalThis.updateStackingBlockAccess({
+      const result = await editPreview(globalThis.updateStackingBlockAccess({
         id, branch: branch.branch_code, policies: [{block_id: block.id, ...block.border_access, [side]: value}]
-      });
+      }));
       await loadSuggestion({yardEdited: true});
+      return result;
     },
     onStackingStart: globalThis.updateStackingBlockStart ? async (block, preference) => {
-      const result = await globalThis.updateStackingBlockStart({id, branch: branch.branch_code, block_id: block.id, preference});
+      const result = await editPreview(globalThis.updateStackingBlockStart({id, branch: branch.branch_code, block_id: block.id, preference}));
       if (!finished() && (result.effective[preference.axis] || block.stacking_start.effective[preference.axis])) {
         await loadSuggestion({yardEdited: true});
       }
       return result;
     } : null,
     onPriorityMultiplier: globalThis.updateStackingBlockPriorityMultiplier ? async (block, multiplier) => {
-      const result = await globalThis.updateStackingBlockPriorityMultiplier({id, branch: branch.branch_code,
-        block_id: block.id, block_priority_multiplier: multiplier});
+      const result = await editPreview(globalThis.updateStackingBlockPriorityMultiplier({id, branch: branch.branch_code,
+        block_id: block.id, block_priority_multiplier: multiplier}));
       if (!finished()) await loadSuggestion({yardEdited: true});
       return result;
     } : null,
@@ -463,7 +495,10 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   const reorder = canReorder ?
     enableQueueReordering(queue, run, id, () => map.blockSettingsBusy(), loadSuggestion) : null;
   const controls = el("div", undefined, "simulation-controls actions");
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "Simulation controls");
   const progress = el("strong");
+  progress.tabIndex = -1;
   progress.setAttribute("aria-live", "polite");
   const placeManualLabel = "Place using manual input";
   const useEngineLabel = "Use engine recommendation";
@@ -474,10 +509,10 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   const picker = alternateLocationPicker(branch, selectAlternate, () => map.selectedLocation(), (destination, pickBest) =>
     globalThis.getStackingManualEquipment({id, branch: branch.branch_code,
       suggestion_id: run.suggestion.suggestion_id, destination, preferred_first: pickBest}));
-  const {button: runToEnd, text: runToEndText} = simulationAction(runToEndLabel, runToEndLabel, "run-to-end");
+  const {button: runToEnd, text: runToEndText} = simulationAction(runToEndLabel, runToEndLabel, "secondary");
   const viewTrace = el("button", "View trace", "secondary");
   viewTrace.type = "button";
-  const {button: runButton, text: runText} = simulationAction("Run", "Pause");
+  const {button: runButton, text: runText} = simulationAction("Run", "Pause", "secondary");
   const delay = el("input");
   delay.type = "number";
   delay.required = true;
@@ -499,7 +534,14 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   snapshotPicker.accept = ".csv";
   snapshotPicker.hidden = true;
   const buttons = el("div", undefined, "simulation-actions actions");
-  buttons.append(next, chooseAlternate, viewTrace, runControls, runToEnd, compare);
+  const more = el("button", "More actions", "simulation-more secondary");
+  more.type = "button";
+  more.setAttribute("aria-controls", "simulation-more-actions");
+  more.setAttribute("aria-expanded", "false");
+  const additional = el("div", undefined, "simulation-more-actions actions");
+  additional.id = "simulation-more-actions";
+  additional.append(chooseAlternate, viewTrace, runControls, runToEnd, compare);
+  buttons.append(next, more, additional);
   controls.append(progress, buttons);
   const outcome = el("div", undefined, "simulation-outcome");
   const traceLabel = el("label", undefined, "simulation-trace-picker");
@@ -530,6 +572,38 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   comparison.hidden = !run.comparison;
   if (run.comparison) comparisonResult.append(yardComparisonResults(run.comparison));
   root.append(queuePanel, controls, outcome, snapshotPicker, comparison, map.element);
+
+  function focusControls() {
+    (next.hidden || next.disabled ? progress : next).focus();
+  }
+
+  function toggleMore(expanded) {
+    more.setAttribute("aria-expanded", String(expanded));
+  }
+
+  more.addEventListener("click", () => toggleMore(more.getAttribute("aria-expanded") === "false"));
+  controls.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || more.getAttribute("aria-expanded") !== "true" || !more.getClientRects().length) return;
+    event.preventDefault();
+    toggleMore(false);
+    more.focus();
+  });
+  root.addEventListener("pointerdown", event => {
+    if (!controls.contains(event.target)) toggleMore(false);
+  });
+  root.addEventListener("focusin", event => {
+    const target = event.target;
+    if (controls.contains(target) || target.closest("dialog[open]")) return;
+    toggleMore(false);
+    requestAnimationFrame(() => {
+      if (target !== document.activeElement) return;
+      const bar = controls.getBoundingClientRect();
+      const focused = target.getBoundingClientRect();
+      if (focused.bottom > bar.top && focused.top < bar.bottom) {
+        window.scrollBy(0, focused.top - bar.bottom - 8);
+      }
+    });
+  });
 
   function scrollBelowControls(panel) {
     panel.style.scrollMarginTop = Math.max(92, controls.offsetHeight + 8) + "px";
@@ -670,7 +744,6 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       equipmentPicker.value = trace.forced_equipment_code ?? "";
     }
     next.hidden = !current || (!trace && !suggestionError);
-    next.classList.toggle("secondary", Boolean(manualMode || winner));
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
     for (const button of [next, runButton, runToEnd]) {
       const locked = manualIncomplete || (button === next && current && move?.deferred && !winner);
@@ -738,7 +811,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       if (!done) card.setAttribute("aria-current", "step");
       const revealCurrent = () => {
         const item = card.matches(".inbound-shift-cards > :first-child") ? card.closest(".inbound-shift-group") : card;
-        track.scrollLeft += item.getBoundingClientRect().left - track.getBoundingClientRect().left -
+        track.scrollLeft += (item.getBoundingClientRect().left - track.getBoundingClientRect().left) / pageScale -
           parseFloat(getComputedStyle(track).paddingLeft);
       };
       if (track.isConnected) revealCurrent();
@@ -780,7 +853,9 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     if (busy || map.blockSettingsBusy()) throw new Error("Wait for the current yard operation to finish.");
     let staged, failure;
     await action(async () => {
-      staged = await globalThis.stageStackingContainerShiftPlan({id, branch: branch.branch_code, plan_id: planId, deferred: true});
+      staged = await editPreview(globalThis.stageStackingContainerShiftPlan({
+        id, branch: branch.branch_code, plan_id: planId, deferred: true
+      }));
       queue.replacePending(staged.pending_queue, run.processed);
       run.suggestion = null;
       run.equipmentChoice = null;
@@ -795,7 +870,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
 
   async function addContainer(fields) {
     if (map.blockSettingsBusy()) throw new Error("Wait for the block settings change to finish.");
-    const row = await globalThis.addStackingQueueRow({id, branch: branch.branch_code, ...fields});
+    const row = await editPreview(globalThis.addStackingQueueRow({id, branch: branch.branch_code, ...fields}));
     queue.insertCard(row);
     clearComparison();
     await update();
@@ -804,7 +879,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
 
   async function editContainer(fields) {
     if (map.blockSettingsBusy()) throw new Error("Wait for the block settings change to finish.");
-    const row = await globalThis.editStackingQueueRow({id, branch: branch.branch_code, ...fields});
+    const row = await editPreview(globalThis.editStackingQueueRow({id, branch: branch.branch_code, ...fields}));
     branch.queue[row.position - 1] = row;
     if (row.position === run.processed + 1) await loadSuggestion();
     return row;
@@ -816,7 +891,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     const label = container_id ? "container " + container_id : "row #" + position;
     if (!window.confirm("Delete " + label + " from the inbound queue?")) return;
     return action(async () => {
-      await globalThis.deleteStackingQueueRow({id, branch: branch.branch_code, input_position});
+      await editPreview(globalThis.deleteStackingQueueRow({id, branch: branch.branch_code, input_position}));
       queue.removeCard(position);
       if (position === run.processed + 1) run.suggestion = null;
       await update();
@@ -834,7 +909,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     else request.suggestion_id = run.suggestion?.suggestion_id;
     let step;
     try {
-      step = await globalThis.stepStackingSimulation(request);
+      step = await editPreview(globalThis.stepStackingSimulation(request));
     } catch (error) {
       if (chooseEquipment || manualDestination !== null) run.suggestion = null;
       throw error;
@@ -934,6 +1009,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
         runText.textContent = "Pause";
       }
       if (toEnd) runToEndText.textContent = "Running…";
+      const releaseWakeLock = timed || toEnd ? keepSimulatorAwake() : undefined;
       try {
         if (toEnd) map.showTrace(null);
         while (!paused && !finished()) {
@@ -967,6 +1043,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
           delayPending = false;
         }
       } finally {
+        releaseWakeLock?.();
         track.inert = false;
         runToEndText.textContent = runToEndLabel;
         if (timed) {

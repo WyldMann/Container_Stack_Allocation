@@ -125,23 +125,111 @@ const button = (page, name) => page.getByRole("button", {name, exact: true});
 const cardIds = page => page.locator(".inbound-card strong");
 const feedback = (page, text) => page.getByText(text, {exact: true});
 const runEquipmentDialog = page => page.getByRole("dialog", {name: "Equipment for this run"});
+const openPlacementSettings = page => page.locator("#placement-settings > summary").click();
 
 test("the preview button resets the active simulation and returns to Generate preview after input edits", async t => {
   const page = await openPreview(t, 2);
   const reset = button(page, "Reset simulator");
+  const preview = page.getByRole("region", {name: "Yard preview and simulation"});
   await reset.waitFor();
+  assert.equal(await button(preview, "Reset simulator").count(), 1);
+  await page.getByRole("link", {name: "Go to yard preview"}).click();
+  assert.equal(await preview.getByRole("heading", {name: "Yard preview and simulation"}).evaluate(
+    heading => document.activeElement === heading
+  ), true);
+  const originalInputs = await page.evaluate(() => buildDraft());
   await button(page, "Place container").click();
   await feedback(page, "1 of 2 processed · 1 placed").waitFor();
 
+  page.once("dialog", dialog => dialog.dismiss());
+  await reset.click();
+  await feedback(page, "1 of 2 processed · 1 placed").waitFor();
+  page.once("dialog", async dialog => {
+    assert.match(dialog.message(), /clears simulation progress/);
+    await dialog.accept();
+  });
   await reset.click();
   await feedback(page, "0 of 2 processed · 0 placed").waitFor();
   assert.equal(await reset.isEnabled(), true);
+  assert.deepEqual(await page.evaluate(() => buildDraft()), originalInputs);
 
+  await openPlacementSettings(page);
   const scanOrder = page.getByRole("radiogroup", {name: "Scan order"});
   await scanOrder.getByText("Row-wise", {exact: true}).click();
-  const generate = button(page, "Generate preview");
+  const generate = button(preview, "Generate preview");
   await generate.click();
   await reset.waitFor();
+});
+
+test("the preview heading receives focus and the queue can be searched or skipped by keyboard", async t => {
+  const page = await openPreview(t, 12, {width: 390, height: 844});
+  await page.waitForFunction(() => document.activeElement.textContent === "Scenario ready");
+  assert.equal(await page.locator("#placement-settings").getAttribute("open"), null);
+  assert.equal(await page.locator("#dataset-options").getAttribute("open"), null);
+  const cards = page.locator(".inbound-card");
+  assert.equal(await cards.and(page.locator('[tabindex="0"]')).count(), 1);
+  await cards.first().focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await cards.nth(1).evaluate(card => card === document.activeElement), true);
+  await page.keyboard.press("End");
+  assert.equal(await cards.last().evaluate(card => card === document.activeElement), true);
+  await page.keyboard.press("Tab");
+  assert.equal(await button(page, "Move to front").evaluate(control => control === document.activeElement), true);
+
+  const search = page.getByRole("searchbox", {name: "Find by container ID"});
+  await search.fill("new08");
+  await search.press("Enter");
+  assert.equal(await cards.nth(7).evaluate(card => card === document.activeElement && card.tabIndex === 0), true);
+  const skip = button(page, "Skip to simulation controls");
+  assert.ok((await skip.boundingBox()).height <= 1);
+  await page.getByRole("heading", {name: "Inbound queue"}).focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await skip.evaluate(control => control === document.activeElement), true);
+  assert.ok(await skip.evaluate(control => Math.round(parseFloat(getComputedStyle(control).height)) >= 44));
+  await page.keyboard.press("Enter");
+  assert.equal(await button(page, "Place container").evaluate(control => control === document.activeElement), true);
+});
+
+test("mobile simulation actions stay compact and map zoom remains reachable", async t => {
+  const page = await openPreview(t, 2, {width: 320, height: 800});
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).zoom), "0.9");
+  const more = button(page, "More actions");
+  await more.waitFor();
+  assert.equal(await button(page, "Run").count(), 0);
+  assert.ok((await page.locator(".simulation-controls").boundingBox()).height < 100);
+  await more.click();
+  await button(page, "Run").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+  const zoom = page.getByRole("slider", {name: "Yard map zoom"});
+  await zoom.evaluate(control => control.scrollIntoView({block: "start"}));
+  await zoom.focus();
+  await page.waitForFunction(() => {
+    const control = document.activeElement;
+    const bar = document.querySelector(".simulation-controls");
+    return control.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom;
+  });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const map = page.getByRole("region", {name: "Top-down yard map"});
+  await map.hover();
+  const level = page.locator(".yard-map-zoom-level");
+  const originalZoom = await level.textContent();
+  await page.mouse.wheel(0, 200);
+  await map.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  assert.equal(await level.textContent(), originalZoom);
+  await page.getByRole("button", {name: "Zoom in", exact: true}).click();
+  assert.notEqual(await level.textContent(), originalZoom);
+
+  await more.click();
+  await page.getByRole("spinbutton", {name: "Delay (s)"}).fill("60");
+  await button(page, "Run").click();
+  await button(runEquipmentDialog(page), "Start run").click();
+  await feedback(page, "1 of 2 processed · 1 placed").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+  await more.click();
+  await button(page, "Pause").click();
+  await button(page, "Run").waitFor();
 });
 
 test("yard tiles, stripes, and parameter headings use pastels with the original label colors", async t => {
@@ -212,6 +300,7 @@ test("the desktop worker queues pickup checks alongside placement suggestions", 
 test("Advanced Settings defaults off and toggles visibility without changing placement settings", async t => {
   const page = await openPreview(t, 1);
   await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
   const advanced = page.getByRole("switch", {name: "Advanced Settings", exact: true});
   const group = name => page.getByRole("group", {name, exact: true});
   const safety = group("Stacking safety");
@@ -286,7 +375,7 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   for (const item of advancedItems) assert.equal(await item.isVisible(), false);
   for (const item of basicItems) assert.equal(await item.isVisible(), true);
   assert.equal(await config(), edited);
-  assert.equal((await weight.boundingBox()).width, fullWidth);
+  assert.ok(Math.abs((await weight.boundingBox()).width - fullWidth) < 0.5);
   await page.setViewportSize({width: 390, height: 840});
   assert.equal(await weightColumns(), 1);
   await advanced.check();
@@ -295,12 +384,14 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.equal(await occupiedWeight.inputValue(), "0.45");
   assert.equal(await ignorePickup.isChecked(), false);
   await page.reload();
+  await openPlacementSettings(page);
   assert.equal(await advanced.isChecked(), false);
 });
 
 test("scan order switch writes the selected mode into the preview TOML", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
+  await openPlacementSettings(page);
   await page.getByRole("switch", {name: "Advanced Settings", exact: true}).check();
   const switchGroup = page.getByRole("radiogroup", {name: "Scan order"});
   const rowWise = switchGroup.getByRole("radio", {name: "Row-wise"});
@@ -411,7 +502,7 @@ test("block settings grey inactive preferences and lock the full settings group 
   const settingsFields = a.getByRole("group", {name: "Block settings controls", exact: true});
   const lockNotice = a.locator(".yard-block-settings-lock-notice");
   const lockIcon = a.locator(".yard-access-lock");
-  const enabled = group => group.getByRole("switch", {name: "Enable"});
+  const enabled = group => group.getByRole("switch", {name: "Enable", exact: true});
   const heatmap = a.getByRole("table", {name: "Combined score multiplier"});
   const heatmapCell = (row, slot) => heatmap.locator("tbody tr").nth(row - 1).getByRole("cell").nth(slot - 1);
   const heatmapValue = (row, slot) => heatmapCell(row, slot).textContent();
@@ -541,6 +632,7 @@ test("block settings grey inactive preferences and lock the full settings group 
 test("equipment access controls can edit a TOML with legacy loader keys", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
+  await openPlacementSettings(page);
   await page.getByRole("switch", {name: "Advanced Settings", exact: true}).check();
   const group = page.getByRole("group", {name: "Equipment access", exact: true});
   await group.getByText(/When the block’s RTG serves the placement/).waitFor();
@@ -595,6 +687,7 @@ test("equipment access controls can edit a TOML with legacy loader keys", async 
 
 test("reach stacker side access defaults to off and updates the TOML and equipment diagram", async t => {
   const page = await openPreview(t, 1);
+  await openPlacementSettings(page);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
   const group = page.getByRole("group", {name: "Equipment access", exact: true});
   const reachStacker = group.getByRole("region", {name: "Reach stacker (RS)"});
@@ -648,6 +741,7 @@ test("reach stacker side access defaults to off and updates the TOML and equipme
 
 test("reach stacker height limits resize the dimensions and update the illustrated tiers and TOML", async t => {
   const page = await openPreview(t, 1, {width: 390, height: 844});
+  await openPlacementSettings(page);
   const access = page.getByRole("group", {name: "Equipment access", exact: true});
   const reach = access.getByRole("region", {name: "Reach stacker (RS)"});
   const x = reach.getByRole("spinbutton", {name: "Maximum tiers below target", exact: true});
@@ -1071,7 +1165,7 @@ test("the shift plan displays lift order without staging destinations or equipme
   await button(page, "Block A settings").click();
   const settings = page.getByRole("dialog", {name: "Block A settings"});
   const rowSettings = settings.getByRole("group", {name: "Row", exact: true});
-  await rowSettings.getByRole("switch", {name: "Enable"}).check();
+  await rowSettings.getByRole("switch", {name: "Enable", exact: true}).check();
   await rowSettings.getByText(/Active preference/).waitFor();
   await button(settings, "Close").click();
   await panel.getByText("Choose Start planning to calculate the lift order.").waitFor();
@@ -1129,8 +1223,26 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   await page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/}).click();
   await button(page.locator(".yard-tier-table"), "OLD").click();
   await button(page, "Add to shift plan").click();
-  await button(panel, "Start planning").click();
-  await button(panel, "Stage shift plan").click();
+  async function actionPositions(name) {
+    const positions = [];
+    for (const width of [320, 1200]) {
+      await page.setViewportSize({width, height: 900});
+      positions.push(await button(panel, name).evaluate(control => {
+        const bounds = control.getBoundingClientRect();
+        const section = control.closest(".yard-shift-plan").getBoundingClientRect();
+        return [bounds.x - section.x, bounds.y - section.y, bounds.width, bounds.height];
+      }));
+    }
+    return positions;
+  }
+  const startPositions = await actionPositions("Start planning");
+  await button(panel, "Start planning").press("Enter");
+  const stagePlan = button(panel, "Stage shift plan");
+  await stagePlan.waitFor();
+  assert.equal(await stagePlan.evaluate(control => control === document.activeElement), true);
+  assert.equal(await button(panel, "Start planning").count(), 0);
+  assert.deepEqual(await actionPositions("Stage shift plan"), startPositions);
+  await stagePlan.click();
   const groups = queue.locator(":scope > .inbound-shift-group");
   await groups.first().waitFor();
   assert.deepEqual(await groups.locator(".inbound-shift-header strong").allTextContents(), [
@@ -1186,9 +1298,9 @@ test("simulation action buttons keep their positions when labels and visibility 
   const engine = button(page, "Use engine recommendation");
   async function actionBounds() {
     const layouts = [];
-    for (const width of [320, 390, 1200]) {
+    for (const width of [900, 1200]) {
       await page.setViewportSize({width, height: 900});
-      layouts.push(await page.locator(".simulation-actions > button, .simulation-run-controls > *").evaluateAll(controls => {
+      layouts.push(await page.locator(".simulation-actions button:not(.simulation-more), .simulation-delay").evaluateAll(controls => {
         const toolbar = controls[0].closest(".simulation-controls").getBoundingClientRect();
         return controls.map(control => {
           const bounds = control.getBoundingClientRect();
@@ -1212,7 +1324,6 @@ test("simulation action buttons keep their positions when labels and visibility 
   await manual.waitFor();
   assert.deepEqual(await actionBounds(), initial);
 
-  await page.setViewportSize({width: 390, height: 900});
   await trace.click();
   const assignments = page.getByRole("combobox", {name: "View assignment", exact: true});
   assert.equal(await assignments.evaluate(select => {
@@ -1293,6 +1404,68 @@ test("timed run focuses the next placement during the configured delay", async t
   await page.clock.runFor(250);
   await feedback(page, "Simulation complete · 4 placed · 0 unplaced · 1 invalid").waitFor();
   assert.deepEqual(await requestedSteps(), [1, 2, 3, 4, 5]);
+});
+
+test("automatic runs hold a wake lock while visible and release it when paused or completed", async t => {
+  const page = await openPreview(t, 3);
+  await page.evaluate(() => {
+    globalThis.requestedWakeLocks = [];
+    Object.defineProperty(navigator, "wakeLock", {value: {
+      async request(type) {
+        const lock = {type, released: false, async release() { this.released = true; }};
+        requestedWakeLocks.push(lock);
+        return lock;
+      }
+    }});
+  });
+  const locks = () => page.evaluate(() => requestedWakeLocks.map(({type, released}) => [type, released]));
+  const delay = page.getByRole("spinbutton", {name: "Delay (s)", exact: true});
+  await delay.fill("60");
+  await button(page, "Run").click();
+  assert.deepEqual(await locks(), []);
+  await button(runEquipmentDialog(page), "Start run").click();
+  await feedback(page, "1 of 3 processed · 1 placed").waitFor();
+  assert.deepEqual(await locks(), [["screen", false]]);
+
+  await page.evaluate(async () => {
+    const visibility = state => {
+      Object.defineProperty(document, "visibilityState", {configurable: true, value: state});
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    await requestedWakeLocks[0].release();
+    visibility("hidden");
+    visibility("visible");
+  });
+  assert.deepEqual(await locks(), [["screen", true], ["screen", false]]);
+  await button(page, "Pause").click();
+  await page.locator(".simulation-delay input:enabled").waitFor();
+  assert.deepEqual(await locks(), [["screen", true], ["screen", true]]);
+
+  await button(page, "Run to end").click();
+  await button(runEquipmentDialog(page), "Start run").click();
+  await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
+  assert.deepEqual(await locks(), [["screen", true], ["screen", true], ["screen", true]]);
+});
+
+test("a wake lock granted after a run fails is released", async t => {
+  const page = await openPreview(t, 2);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "wakeLock", {value: {
+      request() {
+        return new Promise(resolve => { globalThis.grantWakeLock = resolve; });
+      }
+    }});
+    globalThis.stepStackingSimulation = async () => { throw new Error("Simulation step failed."); };
+  });
+  await button(page, "Run to end").click();
+  await button(runEquipmentDialog(page), "Start run").click();
+  await feedback(page, "Simulation step failed.").waitFor();
+  assert.equal(await page.evaluate(async () => {
+    const lock = {released: false, async release() { this.released = true; }};
+    grantWakeLock(lock);
+    await Promise.resolve();
+    return lock.released;
+  }), true);
 });
 
 for (const mode of ["Run", "Run to end"]) {

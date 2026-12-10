@@ -227,8 +227,7 @@ installed Codex runtime when available. Each editor shows its loaded file and of
 
 1. Under **Yard and inbound data**, **Use files in the project folder** is
    selected by default. Use **Input configuration** to load another input TOML
-   or edit `branch_code`. The dataset cards show the configured CSV paths and
-   let you edit them there.
+   or edit `branch_code`. Open **Dataset files** to review or edit the configured CSV paths.
    Relative paths start in `config/container_stacking`, and the CSVs must be inside the project.
    Choose **Choose files in the browser** to select the nine UTF-8 CSVs yourself.
    Either source lets you mark a dataset explicitly empty. Open **CSV column
@@ -237,13 +236,13 @@ installed Codex runtime when available. Each editor shows its loaded file and of
 2. Under **Simulation settings**, edit the prefilled values in **Placement
    settings**. Each editor's **Save** button writes its values to the
    corresponding project TOML.
-3. Click **Generate preview**. The top-down map uses a compact schematic layout.
+3. Use **Go to yard preview**, then click **Generate preview**. The top-down map uses a compact schematic layout.
    `POS_X` and `POS_Y` determine the general arrangement, with near-aligned blocks
    grouped into rows and columns and excessive distances replaced by compact gaps.
    Blocks sharing a position form a compact cluster. Original coordinates still
    supply simulation distances, and stack tiles keep their 20 ft proportions.
-   Use the mouse wheel over the map, the zoom
-   slider, or the **−** and **+** buttons to adjust its size. Right-click and drag
+   Hold **Alt** while scrolling over the map, or use the zoom
+   slider or **−** and **+** buttons to adjust its size. Right-click and drag
    to pan the map. Select any stack to inspect
    its tiers and assigned parameters. Stack colors show
    the yard plan, and the numbers show occupied tiers over capacity. **Yard tier
@@ -261,15 +260,18 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    a real container also removes it from the exported yard CSV.
    **Remove slot** marks the selected empty stack as removed for this preview.
    Occupied stacks cannot be removed until all tiers are empty.
-   After a preview loads, click **Reset simulator** to rebuild it from the current
-   inputs and clear simulation progress. **Input and yard issues**
+   After a preview loads, **Reset simulator** appears in its header.
+   Reset rebuilds the preview using the current data sources and settings. It asks for confirmation
+   if the current run has progress or preview edits. **Input and yard issues**
    groups the other errors and warnings with their source files and row numbers.
    Skipped records appear as warnings. You can still run a branch with a usable
    yard and inbound queue.
    The initial
    yard can still be inspected when the inbound CSV is missing. The page also
    shows the incoming containers in a horizontal queue above the map. Click a card or
-   focus it with **Tab** to see its details below the queue. **Add container** appends
+   Tab into the queue and use **Left Arrow** and **Right Arrow** to browse cards.
+   **Home** and **End** jump to either end. Use **Find by container ID** to jump to a match.
+   When tabbing into the queue, **Skip to simulation controls** moves focus to the placement controls. **Add container** appends
    a row to the selected branch for this preview. Enter a container ID and select
    20 ft or 40 ft. Open **Container details (optional)** to enter the same cargo,
    routing, vessel, and move-time fields shown on a focused card. Check **Dummy
@@ -288,7 +290,8 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    follows the new order, including changes made between steps. **Save yard CSV**
    opens a Save As dialog for `containers.csv` with the yards in the preview,
    including placements completed so far.
-4. The preview shows the suggested assignment for the current container.
+4. The preview shows the suggested assignment for the current container. On a narrow screen,
+   open **More actions** to reach manual input, traces, and run controls.
    Drag another card into the first remaining position to make it current and
    see its suggestion. **Use manual input** accepts coordinates inside the
    yard grid. Select a stack on the map and click **Use selected stack**, or use
@@ -315,11 +318,12 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    the displayed assignment, then focuses the yard map on the next destination
    during the delay. The delay defaults to 1 second. Select **Pause** to stop
    before the next placement and change **Delay (s)**.
-   **Run to end** processes the queue without a delay. Each placement marks
-   the destination on the map with its tier. A 40 ft stack spans both slots
-   as one tile. Use **View assignment** to revisit completed rows or return to
-   the current suggestion. The current container's map view focuses on its
-   rank-1 candidate. Expand **Show calculation details** for the
+   **Run to end** processes the queue without a delay. Keep the simulator tab
+   visible during either run so the browser can keep the device awake. Each
+   placement marks the destination on the map with its tier. A 40 ft stack
+   spans both slots as one tile. Use **View assignment** to revisit completed
+   rows or return to the current suggestion. The current container's map view
+   focuses on its rank-1 candidate. Expand **Show calculation details** for the
    rejection reasons, parameter scores, and candidates in yard order.
    The map outlines locations that passed feasibility and parameter selection,
    with the chosen placement in purple and rank badges for the top five.

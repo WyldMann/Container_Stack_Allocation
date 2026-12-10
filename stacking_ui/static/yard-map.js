@@ -999,7 +999,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   zoomIn.textContent = "+";
   const zoomLevel = el("output", undefined, "yard-map-zoom-level");
   zoomLevel.setAttribute("aria-live", "off");
-  controls.append(zoomOut, zoomSlider, zoomIn, zoomLevel);
+  controls.append(zoomOut, zoomSlider, zoomIn, zoomLevel,
+    el("span", "Alt + scroll to zoom", "yard-map-zoom-hint"));
   toolbar.append(legend, controls);
   const traceKey = el("div", undefined, "yard-trace-key");
   traceKey.hidden = true;
@@ -1030,17 +1031,17 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     invalidateShiftPlan();
     (inspector.querySelector(".yard-tier-shift-plan") ?? viewport).focus();
   });
-  const shiftStart = button("Start planning");
-  shiftStart.textContent = "Start planning";
-  shiftStart.addEventListener("click", startShiftClearance);
-  const stagePlan = button("Stage shift plan");
-  stagePlan.textContent = "Stage shift plan";
-  stagePlan.addEventListener("click", stageShiftPlan);
+  const shiftAction = el("button", "Start planning", "yard-shift-primary");
+  shiftAction.type = "button";
+  shiftAction.addEventListener("click", () => {
+    if (canStageShift()) stageShiftPlan();
+    else startShiftClearance();
+  });
   const shiftTargets = mapOptions.shiftTargets ?? [];
   const allowMultipleShifts = mapOptions.allowMultipleShifts === true;
   const waitingForShift = () => !allowMultipleShifts && mapOptions.hasPendingShift?.();
   const shiftActions = el("div", undefined, "actions yard-shift-header-actions");
-  shiftActions.append(shiftStart, stagePlan, shiftClose);
+  shiftActions.append(shiftAction, shiftClose);
   const shiftHeader = el("div", undefined, "yard-view-heading");
   shiftHeader.append(shiftHeading, shiftActions);
   const idleShiftStatus = "Select a container and choose Add to shift plan.";
@@ -1142,13 +1143,15 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     markers.push({tile, marker});
   }
 
+  function canStageShift() {
+    return Boolean(mapOptions.onStageShiftPlan && shiftPlan?.clearance?.plan_id);
+  }
+
   function renderShiftQueue() {
-    const waiting = waitingForShift();
-    shiftStart.disabled = shiftBusy || waiting || !shiftTargets.length;
-    const clearance = shiftPlan?.clearance;
-    stagePlan.hidden = !mapOptions.onStageShiftPlan || !clearance?.plan_id;
-    stagePlan.disabled = shiftBusy || waiting;
-    stagePlan.dataset.accessLocked = String(shiftBusy || waiting);
+    const label = canStageShift() ? "Stage shift plan" : "Start planning";
+    if (shiftAction.textContent !== label) shiftAction.textContent = label;
+    shiftAction.disabled = shiftBusy || waitingForShift() || !shiftTargets.length;
+    shiftAction.dataset.accessLocked = String(shiftAction.disabled);
     shiftClose.hidden = !shiftTargets.length;
     const trigger = inspector.querySelector(".yard-tier-shift-plan");
     if (trigger) trigger.disabled = shiftBusy || shiftTargets.some(item => item.container_id === inspectedContainerId);
@@ -1182,7 +1185,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     if (!allowMultipleShifts) shiftTargets.length = 0;
     shiftTargets.push({container_id: containerId, size, source});
     invalidateShiftPlan();
-    (shiftStart.disabled ? shiftHeading : shiftStart).focus({preventScroll: true});
+    (shiftAction.disabled ? shiftHeading : shiftAction).focus({preventScroll: true});
     shiftPlanPanel.scrollIntoView({block: "nearest"});
   }
 
@@ -1216,7 +1219,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   async function startShiftClearance() {
-    if (!shiftTargets.length || shiftBusy || waitingForShift()) return;
+    if (busy || !shiftTargets.length || shiftBusy || waitingForShift()) return;
+    const restoreFocus = document.activeElement === shiftAction;
     const targets = shiftTargets.map(({container_id}) => ({container_id}));
     const request = {targets, clearance: null};
     shiftPlan = request;
@@ -1236,6 +1240,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       if (shiftPlan === request && root.isConnected) {
         shiftBusy = false;
         renderShiftQueue();
+        if (restoreFocus && document.activeElement === document.body) shiftAction.focus({preventScroll: true});
       }
     }
   }
@@ -1492,12 +1497,15 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   function paintZoom(nextScale, keepCenter = false, pointer = null) {
     const frame = viewport.getBoundingClientRect();
     const oldExtent = extent.getBoundingClientRect();
-    const targetX = pointer?.x ?? frame.left + viewport.clientWidth / 2;
-    const targetY = pointer?.y ?? frame.top + viewport.clientHeight / 2;
-    const anchorX = !pointer && oldExtent.width <= viewport.clientWidth ? width / 2 :
-      Math.max(0, Math.min(width, (targetX - oldExtent.left) / scale));
-    const anchorY = !pointer && oldExtent.height <= viewport.clientHeight ? height / 2 :
-      Math.max(0, Math.min(height, (targetY - oldExtent.top) / scale));
+    const frameWidth = viewport.clientWidth * pageScale;
+    const frameHeight = viewport.clientHeight * pageScale;
+    const targetX = pointer?.x ?? frame.left + frameWidth / 2;
+    const targetY = pointer?.y ?? frame.top + frameHeight / 2;
+    const currentScale = scale * pageScale;
+    const anchorX = !pointer && oldExtent.width <= frameWidth ? width / 2 :
+      Math.max(0, Math.min(width, (targetX - oldExtent.left) / currentScale));
+    const anchorY = !pointer && oldExtent.height <= frameHeight ? height / 2 :
+      Math.max(0, Math.min(height, (targetY - oldExtent.top) / currentScale));
     const minScale = fitScale / 10;
     scale = Math.max(minScale, Math.min(2, nextScale));
     stage.style.transform = "scale(" + scale + ")";
@@ -1511,8 +1519,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     zoomIn.disabled = scale >= 2;
     if (keepCenter) {
       const newExtent = extent.getBoundingClientRect();
-      viewport.scrollLeft += newExtent.left + anchorX * scale - targetX;
-      viewport.scrollTop += newExtent.top + anchorY * scale - targetY;
+      viewport.scrollLeft += (newExtent.left - targetX) / pageScale + anchorX * scale;
+      viewport.scrollTop += (newExtent.top - targetY) / pageScale + anchorY * scale;
     }
   }
   function resizeMap() {
@@ -1526,7 +1534,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   zoomIn.addEventListener("click", () => paintZoom(scale * 1.25, true));
   zoomSlider.addEventListener("input", () => paintZoom(Number(zoomSlider.value) / 100, true));
   viewport.addEventListener("wheel", event => {
-    if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (!event.altKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     event.preventDefault();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
     paintZoom(scale * Math.exp(-delta * 0.0015), true, {x: event.clientX, y: event.clientY});
@@ -1543,8 +1551,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   viewport.addEventListener("pointermove", event => {
     if (event.pointerId !== pan?.id) return;
     event.preventDefault();
-    viewport.scrollLeft = pan.left - (event.clientX - pan.x);
-    viewport.scrollTop = pan.top - (event.clientY - pan.y);
+    viewport.scrollLeft = pan.left - (event.clientX - pan.x) / pageScale;
+    viewport.scrollTop = pan.top - (event.clientY - pan.y) / pageScale;
   });
   function stopPan(event) {
     if (event.pointerId !== pan?.id) return;
@@ -1559,8 +1567,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   function centerSelection() {
     const tile = selection.view.tiles[selection.index].getBoundingClientRect();
     const frame = viewport.getBoundingClientRect();
-    viewport.scrollLeft += tile.left - frame.left + (tile.width - viewport.clientWidth) / 2;
-    viewport.scrollTop += tile.top - frame.top + (tile.height - viewport.clientHeight) / 2;
+    viewport.scrollLeft += (tile.left - frame.left + tile.width / 2) / pageScale - viewport.clientWidth / 2;
+    viewport.scrollTop += (tile.top - frame.top + tile.height / 2) / pageScale - viewport.clientHeight / 2;
   }
   if (typeof ResizeObserver === "function") {
     const observer = new ResizeObserver(() => {
