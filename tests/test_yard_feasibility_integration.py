@@ -62,6 +62,23 @@ class YardFeasibilityIntegrationTests(unittest.TestCase):
         self.assertEqual(best.stacking_start_multiplier, 1)
         self.assertAlmostEqual(other.stacking_start_multiplier, 2 ** -0.5)
 
+    def test_stacking_start_distance_pattern_scores_recovery_and_uses_nearest_40_foot_slot(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='4',
+                     row_count='1', max_tier='1', pos_x='0', pos_y='0')
+        pattern = {"enabled": True, "intervals": [{"length": 1, "rate": 1}, {"length": 3, "rate": -1}]}
+        yard = Yard([block], heuristic_settings=HeuristicSettings(
+            enable_delta_container_mass=False, enable_equipment_distance=False, enable_size_cluster=False,
+        ), stacking_start_by_block={'A': StackingStartPreference('slot', 1, enabled=True, distance_pattern=pattern)})
+        twenty_foot = yard.assignContainer(make_container(container_size='20'))
+        by_slot = {candidate.coordinates[2]: candidate.stacking_start_multiplier
+                   for candidate in twenty_foot.sorted_candidate_evaluations}
+        self.assertAlmostEqual(by_slot[2], 2 ** -1.5)
+        self.assertEqual(by_slot[3], 0.5)
+        forty_foot = yard.assignContainer(make_container(container_size='40'))
+        by_slot = {candidate.coordinates[2]: candidate.stacking_start_multiplier
+                   for candidate in forty_foot.sorted_candidate_evaluations}
+        self.assertAlmostEqual(by_slot[3], 2 ** -1.5)
+
     def test_candidate_selection_applies_feasibility(self):
         yard = Yard(
             yard_blocks_input=[

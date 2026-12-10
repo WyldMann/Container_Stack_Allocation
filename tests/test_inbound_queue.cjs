@@ -629,6 +629,83 @@ test("block settings grey inactive preferences and lock the full settings group 
   assert.equal(await enabled(aSlot).isChecked(), true);
 });
 
+test("distance patterns can be edited, reordered, and previewed independently on both axes", async t => {
+  const page = await openPreview(t, 2, {width: 1440, height: 900}, {
+    configToml: '[stacking_start_by_block."JKT74"."10"]\n' +
+      'row = {position = 1, enabled = true}\nslot = {position = 1, enabled = true}\n',
+    onSaveBlockSettings: () => undefined,
+  });
+  await button(page, "Block A settings").click();
+  const dialog = page.getByRole("dialog", {name: "Block A settings"});
+  const row = dialog.getByRole("group", {name: "Row", exact: true});
+  const slot = dialog.getByRole("group", {name: "Slot", exact: true});
+  const patternToggle = group => group.getByRole("switch", {name: "Enable distance pattern"});
+  const disclosure = group => group.locator(".yard-distance-pattern details");
+  const rate = (group, index) => group.getByRole("spinbutton", {name: "Interval " + index + " rate"});
+  const chartIntervals = group => group.getByRole("list", {name: "Distance pattern", exact: true});
+  const cell = (row, slot) => dialog.getByRole("table", {name: "Combined score multiplier"})
+    .locator("tbody tr").nth(row - 1).getByRole("cell").nth(slot - 1);
+  const waitForValue = (row, slot, value) => cell(row, slot).and(dialog.getByRole("cell", {name: value, exact: true})).waitFor();
+  assert.ok((await dialog.boundingBox()).width >= 1200);
+  assert.equal(await disclosure(slot).getAttribute("open"), null);
+  assert.equal(await patternToggle(slot).isChecked(), false);
+  assert.equal(await cell(2, 4).textContent(), "0.25");
+  await patternToggle(slot).check();
+  await button(slot, "Add interval").click();
+  await rate(slot, 2).fill("-1");
+  await chartIntervals(slot).getByText("2 steps · Rate -1", {exact: true}).waitFor();
+  assert.equal(await cell(1, 3).textContent(), "0.50");
+  await rate(slot, 2).press("Tab");
+  await waitForValue(1, 3, "0.25");
+  const intervals = slot.locator(".yard-distance-interval");
+  await intervals.nth(1).locator(".yard-distance-drag").dragTo(intervals.nth(0));
+  await waitForValue(1, 3, "0.50");
+  assert.equal(await rate(slot, 1).inputValue(), "-1");
+  await button(slot, "Move down interval 1").click();
+  await waitForValue(1, 3, "0.25");
+  assert.equal(await rate(slot, 2).inputValue(), "-1");
+  assert.equal(await patternToggle(row).isChecked(), false);
+
+  await patternToggle(row).check();
+  await rate(row, 1).fill("0");
+  await chartIntervals(row).getByText("2 steps · Rate 0", {exact: true}).waitFor();
+  const rowChart = row.locator(".placement-graph");
+  const dropsToOriginal = await rowChart.locator("svg").evaluate(svg => {
+    const original = Array.from(svg.querySelector(".original-decay").points);
+    const patterned = Array.from(svg.querySelector(".distance-pattern").points);
+    const drops = patterned.slice(1).filter(({x, y}, index) => x === patterned[index].x && y > patterned[index].y);
+    return drops.length > 1 && drops.every(({x, y}) => original.some(point => point.x === x && point.y === y));
+  });
+  assert.equal(dropsToOriginal, true);
+  const rowLength = row.getByRole("spinbutton", {name: "Interval 1 length"});
+  await rate(row, 1).press("Tab");
+  await waitForValue(2, 3, "0.25");
+  await rowLength.fill("9");
+  await chartIntervals(row).getByText("9 steps · Rate 0", {exact: true}).waitFor();
+  await rowChart.getByText(/Pattern repeats every 9 steps/).waitFor();
+  await rowLength.press("Tab");
+  await patternToggle(slot).uncheck();
+  await waitForValue(2, 3, "0.50");
+  await patternToggle(slot).check();
+  await waitForValue(2, 3, "0.25");
+  assert.equal(await rate(slot, 2).inputValue(), "-1");
+  await button(dialog, "Save block settings").click();
+  await dialog.getByText("Saved settings for block A.", {exact: true}).waitFor();
+  await button(dialog, "Close").click();
+  await button(page, "Place container").click();
+  await page.getByText(/1 of 2 processed/).waitFor();
+  await button(page, "Block A settings").click();
+  assert.equal(await disclosure(slot).getAttribute("open"), null);
+  assert.equal(await patternToggle(slot).isChecked(), true);
+  assert.equal(await patternToggle(slot).isDisabled(), true);
+  await disclosure(slot).locator("summary").click();
+  assert.equal(await rate(slot, 2).isDisabled(), true);
+  assert.equal(await rate(slot, 2).inputValue(), "-1");
+  await page.setViewportSize({width: 390, height: 800});
+  assert.ok((await slot.boundingBox()).y > (await row.boundingBox()).y);
+  assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth));
+});
+
 test("equipment access controls can edit a TOML with legacy loader keys", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);

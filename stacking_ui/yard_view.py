@@ -115,11 +115,11 @@ def block_dead_space(yard, block):
 
 def stacking_start_view(yard, block):
     override = yard.stacking_start_by_block.get(block.getId())
-    effective = asdict(yard.stackingStartForBlock(block))
+    effective = yard.stackingStartForBlock(block).to_document()
     for preference in effective.values():
         if preference is not None and preference["half_distance"] is None:
             preference["half_distance"] = BLOCK_STACKING_START_HALF_DISTANCE
-    return {"override": asdict(override) if override is not None else None, "effective": effective,
+    return {"override": override.to_document() if override is not None else None, "effective": effective,
             "half_distance_if_blank": BLOCK_STACKING_START_HALF_DISTANCE,
             "error": {axis: yard.stackingStartError(block, getattr(override, axis, None))
                       for axis in STACKING_START_AXES}}

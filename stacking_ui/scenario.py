@@ -390,7 +390,7 @@ def public_branch(branch):
             if settings is not None:
                 block["saved_border_access"] = asdict(settings.border_access)
                 override = settings.stacking_start
-                block["saved_stacking_start"] = asdict(override) if override is not None else None
+                block["saved_stacking_start"] = override.to_document() if override is not None else None
                 block["saved_block_priority_multiplier"] = settings.block_priority_multiplier
     entry["ready"] = (yard is not None and branch["inbound_available"]
                       and not any(item["severity"] == "error" for item in branch["issues"]))

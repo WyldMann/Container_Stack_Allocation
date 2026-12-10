@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
+from config.application.config_loader import parse_config
+from config.application.heuristic_settings import BlockStackingStart, DistancePattern, StackingStartPreference
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from repository.block_settings import (
     BlockSettings, access_policies, block_settings_csv, policies_csv, read_block_settings, read_policies,
@@ -121,7 +122,9 @@ class BlockSettingsTests(unittest.TestCase):
         session.request({"op": "update_block_access", **identity, "policies": [
             dict(block_id="10", above=False, below=True, left=True, right=True),
         ]})
-        desired = {"axis": "row", "position": 2, "half_distance": 1.5, "enabled": True}
+        desired = {"axis": "row", "position": 2, "half_distance": 1.5, "enabled": True, "distance_pattern": {
+            "enabled": True, "intervals": [{"length": 2, "rate": 0}, {"length": 1, "rate": -0.5}],
+        }}
         slot = {"axis": "slot", "position": 2, "half_distance": None, "enabled": False}
         edit = {"op": "update_block_stacking_start", **identity, "block_id": "10"}
         session.request(edit | {"preference": desired})
@@ -162,6 +165,25 @@ class BlockSettingsTests(unittest.TestCase):
                 blocks = {block["id"]: block for block in branch["yard_map"]["blocks"]}
                 self.assertIsNone(blocks["10"]["stacking_start"]["override"])
                 self.assertFalse(blocks["10"]["border_access"]["above"])
+
+    def test_distance_pattern_repeats_from_original_decay_and_round_trips_toml(self):
+        intervals = [{"length": 2, "rate": 0}, {"length": 3, "rate": 0.5}, {"length": 1, "rate": -0.5}]
+        pattern = DistancePattern(True, intervals)
+        expected = [0, 0, 2, 2.5, 3, 5.5, 6, 6, 8, 8.5, 9, 11.5]
+        self.assertEqual([pattern.effective_distance(distance) for distance in range(len(expected))], expected)
+        held = DistancePattern(True, [{"length": 3, "rate": 0}])
+        self.assertEqual([held.effective_distance(distance) for distance in range(10)], [0, 0, 0, 3, 3, 3, 6, 6, 6, 9])
+        reflected = DistancePattern(True, [{"length": 2, "rate": 0}, {"length": 2, "rate": -1}])
+        self.assertEqual([reflected.effective_distance(distance) for distance in range(8)], [0, 0, 4, 3, 4, 4, 8, 7])
+        document = {"stacking_start_by_block": {"JKT74": {"10": {"row": {
+            "position": 2, "enabled": True, "distance_pattern": pattern.to_document(),
+        }}}}}
+        settings = parse_config(document)
+        round_trip = parse_config(tomllib.loads(dump_toml(settings.to_document())))
+        self.assertEqual(round_trip.stacking_start_by_block, settings.stacking_start_by_block)
+        for interval in ({"length": 0, "rate": 1}, {"length": 1.5, "rate": 1}, {"length": 1, "rate": float("inf")}):
+            with self.subTest(interval=interval), self.assertRaises(ValueError):
+                DistancePattern(True, [interval])
 
     def test_legacy_missing_optional_upload_defaults_to_open(self):
         fixture = self.fixture()

@@ -135,19 +135,191 @@ function layoutYardBlocks(blocks) {
 
 const stackingStartAxes = ["row", "slot"];
 
+function stackingStartToggle(label) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.setAttribute("role", "switch");
+  const toggle = el("span", undefined, "toml-switch");
+  const track = el("span", undefined, "toml-switch-track");
+  track.setAttribute("aria-hidden", "true");
+  toggle.append(input, track);
+  const element = el("label", label, "yard-stacking-start-toggle");
+  element.append(toggle);
+  return {element, input};
+}
+
+function blockDistancePatternEditor(onChange, onPreview) {
+  const element = el("div", undefined, "yard-distance-pattern");
+  const details = el("details");
+  const summary = el("summary", "Distance pattern");
+  const {element: toggle, input: enabled} = stackingStartToggle();
+  enabled.setAttribute("aria-label", "Enable distance pattern");
+  const intervals = el("fieldset", undefined, "yard-distance-intervals");
+  intervals.setAttribute("aria-label", "Distance pattern intervals");
+  const list = el("ol", undefined, "yard-distance-list");
+  const feedback = el("p", undefined, "yard-settings-feedback not-ready");
+  feedback.setAttribute("role", "status");
+  const add = el("button", "Add interval", "secondary");
+  add.type = "button";
+  intervals.append(el("p", "Intervals repeat in order and use the original curve at each interval’s distance. Rate 1 follows that curve, 0 holds, and a negative rate flips the interval left to right.",
+    "yard-caption"), list, feedback, add);
+  details.append(summary, intervals);
+  element.append(details, toggle);
+  let pattern;
+  let rows = [];
+  let draggedIndex = null;
+
+  function values(report = true) {
+    for (const {length, rate} of rows) {
+      const invalid = !Number.isSafeInteger(length.valueAsNumber) || !length.validity.valid ? length :
+        !Number.isFinite(rate.valueAsNumber) ? rate : null;
+      if (invalid) {
+        if (report) {
+          invalid.setAttribute("aria-invalid", "true");
+          feedback.textContent = invalid === length ? "Enter a positive whole number for the interval length." :
+            "Enter a finite number for the interval rate.";
+        }
+        return null;
+      }
+    }
+    if (report) feedback.textContent = "";
+    return rows.map(({length, rate}) => ({length: length.valueAsNumber, rate: rate.valueAsNumber}));
+  }
+
+  async function move(from, to, control) {
+    if (from === to) return;
+    const reordered = values();
+    if (!reordered) return;
+    const [interval] = reordered.splice(from, 1);
+    reordered.splice(to, 0, interval);
+    if (await onChange({...pattern, intervals: reordered}) && control) {
+      const row = rows[to];
+      (row[control].disabled ? row.length : row[control]).focus();
+    }
+  }
+
+  function intervalRow(index, count) {
+    const item = el("li", undefined, "yard-distance-interval");
+    const handle = el("span", undefined, "yard-distance-drag");
+    handle.draggable = true;
+    handle.setAttribute("aria-hidden", "true");
+    handle.title = "Drag to reorder";
+    const actions = el("div", undefined, "yard-distance-actions");
+    const makeButton = (icon, label, disabled, handler) => {
+      const button = el("button", icon, "secondary");
+      button.type = "button";
+      button.setAttribute("aria-label", label + " interval " + (index + 1));
+      button.title = label;
+      button.disabled = disabled;
+      button.addEventListener("click", handler);
+      return button;
+    };
+    const up = makeButton("↑", "Move up", index === 0, () => move(index, index - 1, "up"));
+    const down = makeButton("↓", "Move down", index === count - 1, () => move(index, index + 1, "down"));
+    const remove = makeButton("×", "Remove", count === 1, async () => {
+      const next = values();
+      if (!next) return;
+      next.splice(index, 1);
+      if (await onChange({...pattern, intervals: next})) rows[Math.min(index, rows.length - 1)].length.focus();
+    });
+    actions.append(up, down, remove);
+    const controls = {};
+    item.append(handle);
+    for (const [key, label] of [["length", "Length"], ["rate", "Rate"]]) {
+      const input = el("input");
+      input.type = "number";
+      input.required = true;
+      input.step = key === "length" ? "1" : "any";
+      if (key === "length") input.min = "1";
+      input.setAttribute("aria-label", "Interval " + (index + 1) + " " + key);
+      input.addEventListener("input", () => {
+        input.removeAttribute("aria-invalid");
+        onPreview();
+      });
+      input.addEventListener("change", async () => {
+        const next = values();
+        if (next && !await onChange({...pattern, intervals: next})) {
+          sync(pattern);
+          onPreview();
+        }
+      });
+      const field = el("label", label);
+      field.append(input);
+      item.append(field);
+      controls[key] = input;
+    }
+    item.append(actions);
+    handle.addEventListener("dragstart", event => {
+      if (add.matches(":disabled")) {
+        event.preventDefault();
+        return;
+      }
+      draggedIndex = index;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(index));
+    });
+    handle.addEventListener("dragend", () => {
+      draggedIndex = null;
+      list.querySelector(".is-drop-target")?.classList.remove("is-drop-target");
+    });
+    item.addEventListener("dragover", event => {
+      if (draggedIndex === null || draggedIndex === index || add.matches(":disabled")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      item.classList.add("is-drop-target");
+    });
+    item.addEventListener("dragleave", event => {
+      if (!item.contains(event.relatedTarget)) item.classList.remove("is-drop-target");
+    });
+    item.addEventListener("drop", event => {
+      if (draggedIndex === null || add.matches(":disabled")) return;
+      event.preventDefault();
+      item.classList.remove("is-drop-target");
+      const from = draggedIndex;
+      draggedIndex = null;
+      void move(from, index);
+    });
+    return {item, ...controls, up, down};
+  }
+
+  function sync(value) {
+    pattern = value;
+    enabled.checked = pattern?.enabled === true;
+    intervals.disabled = !enabled.checked;
+    const current = pattern?.intervals ?? [];
+    if (rows.length !== current.length) {
+      rows = current.map((_, index) => intervalRow(index, current.length));
+      list.replaceChildren(...rows.map(row => row.item));
+    }
+    current.forEach(({length, rate}, index) => {
+      rows[index].length.value = length;
+      rows[index].rate.value = rate;
+      rows[index].length.removeAttribute("aria-invalid");
+      rows[index].rate.removeAttribute("aria-invalid");
+    });
+    feedback.textContent = "";
+  }
+
+  enabled.addEventListener("change", async () => {
+    const next = {enabled: enabled.checked, intervals: pattern?.intervals ?? [{length: 2, rate: 1}]};
+    details.open = next.enabled;
+    if (!await onChange(next)) details.open = enabled.checked = pattern?.enabled === true;
+  });
+  add.addEventListener("click", async () => {
+    const next = values();
+    if (next && await onChange({...pattern, intervals: [...next, {length: 2, rate: 1}]})) rows.at(-1).length.focus();
+  });
+  return {element, sync, preview() {
+    const draft = pattern?.enabled ? values(false) : null;
+    return draft ? {...pattern, intervals: draft} : pattern;
+  }};
+}
+
 function blockStackingStartEditor(block, axis, onChange) {
   const axisLabel = axis === "row" ? "Row" : "Slot";
   const fields = el("fieldset", undefined, "yard-stacking-start-fields");
   fields.append(el("legend", axisLabel));
-  const enabled = el("input");
-  enabled.type = "checkbox";
-  enabled.setAttribute("role", "switch");
-  const toggle = el("span", undefined, "toml-switch");
-  const track = el("span", undefined, "toml-switch-track");
-  track.setAttribute("aria-hidden", "true");
-  toggle.append(enabled, track);
-  const enabledLabel = el("label", "Enable", "yard-stacking-start-toggle");
-  enabledLabel.append(toggle);
+  const {element: enabledLabel, input: enabled} = stackingStartToggle("Enable");
   fields.append(enabledLabel);
   const position = el("input");
   position.type = "number";
@@ -170,15 +342,19 @@ function blockStackingStartEditor(block, axis, onChange) {
   effectiveLabel.setAttribute("aria-live", "polite");
   const feedback = el("p", undefined, "yard-settings-feedback not-ready");
   feedback.setAttribute("role", "status");
+  const patternEditor = blockDistancePatternEditor(pattern => commit(pattern), () => graph.update());
   const graph = createPlacementGraphs(path => {
     const {override, error, half_distance_if_blank} = block.stacking_start;
     const preference = error[axis] ? null : override?.[axis];
     if (path === stackingStartAxisPath) return JSON.stringify(preference?.axis ?? "off");
     if (path === stackingStartPositionPath) return String(preference?.position);
     if (path === stackingStartHalfDistancePath) return String(preference?.half_distance ?? half_distance_if_blank);
-  }, ["stackingStart"]).stackingStart;
+  }, ["stackingStart"], {
+    readDistancePattern: patternEditor.preview,
+    maxStackingDistance: start => Math.max(start - 1, Number(position.max) - start),
+  }).stackingStart;
   graph.element.querySelector("figcaption").textContent = axisLabel + " preference score";
-  fields.append(effectiveLabel, feedback, graph.element);
+  fields.append(patternEditor.element, effectiveLabel, feedback, graph.element);
 
   function sync() {
     const {override, effective, error, half_distance_if_blank} = block.stacking_start;
@@ -188,6 +364,7 @@ function blockStackingStartEditor(block, axis, onChange) {
     position.value = preference?.position ?? 1;
     half.value = preference?.half_distance ?? "";
     half.placeholder = String(half_distance_if_blank);
+    patternEditor.sync(preference?.distance_pattern);
     options.classList.toggle("is-scoring-off", !active);
     effectiveLabel.textContent = active ? "Active preference · " + stackingStartLabel(active) :
       axisLabel + " scoring is off.";
@@ -195,28 +372,31 @@ function blockStackingStartEditor(block, axis, onChange) {
     graph.update();
   }
 
-  async function commit() {
+  async function commit(pattern = block.stacking_start.override?.[axis]?.distance_pattern) {
     if (!position.checkValidity()) {
       enabled.checked = block.stacking_start.override?.[axis]?.enabled === true;
       feedback.textContent = "Choose a whole number from 1 to " + position.max + ".";
-      return;
+      return false;
     }
     if (!half.checkValidity() || (half.value && !(half.valueAsNumber > 0))) {
       enabled.checked = block.stacking_start.override?.[axis]?.enabled === true;
       feedback.textContent = "Enter a positive half-score distance or leave it blank to use 2.";
-      return;
+      return false;
     }
     const preference = {axis, position: position.valueAsNumber,
-      half_distance: half.value ? half.valueAsNumber : null, enabled: enabled.checked};
-    await onChange(preference, sync, text => {
+      half_distance: half.value ? half.valueAsNumber : null, enabled: enabled.checked, distance_pattern: pattern};
+    let accepted = false;
+    await onChange(preference, () => {
+      accepted = true;
+      sync();
+    }, text => {
       enabled.checked = block.stacking_start.override?.[axis]?.enabled === true;
       feedback.textContent = text;
     });
+    return accepted;
   }
 
-  enabled.addEventListener("change", commit);
-  position.addEventListener("change", commit);
-  half.addEventListener("change", commit);
+  for (const input of [enabled, position, half]) input.addEventListener("change", () => commit());
   sync();
   return {fields, graph};
 }
@@ -250,12 +430,13 @@ function blockMultiplierHeatmap(block) {
   table.append(el("caption", "Combined score multiplier"), head, body);
   viewport.append(table);
   element.append(viewport, el("p",
-    "Row preference × slot preference × block priority. For a 40 ft container, use the higher value of its two slots.",
+    "Row preference × slot preference × block priority. For a 40 ft container, read the slot closest to the preferred slot.",
     "yard-caption"));
 
   function multipliers(count, preference) {
-    return Array.from({length: count}, (_, index) => preference ?
-      halfScoreMultiplier(Math.abs(index + 1 - preference.position), preference.half_distance) : 1);
+    if (!preference) return Array(count).fill(1);
+    return Array.from({length: count}, (_, index) =>
+      stackingPreferenceMultiplier(Math.abs(index + 1 - preference.position), preference));
   }
 
   function update(blockPriority = block.block_priority_multiplier) {
@@ -468,7 +649,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
         const current = start?.[axis];
         const saved = savedStart?.[axis];
         return current?.position !== saved?.position || current?.half_distance !== saved?.half_distance ||
-          current?.enabled !== saved?.enabled;
+          current?.enabled !== saved?.enabled ||
+          JSON.stringify(current?.distance_pattern) !== JSON.stringify(saved?.distance_pattern);
       });
   }
   function syncBlockSettingsControls() {

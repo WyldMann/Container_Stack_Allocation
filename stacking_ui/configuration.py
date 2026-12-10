@@ -42,6 +42,8 @@ def dump_toml(document):
             return str(value)
         if isinstance(value, list):
             return "[" + ", ".join(scalar(item) for item in value) + "]"
+        if isinstance(value, dict):
+            return "{ " + ", ".join(f"{json.dumps(key)} = {scalar(item)}" for key, item in value.items()) + " }"
         raise ConfigurationError(f"Unsupported TOML value: {type(value).__name__}.")
 
     lines = []

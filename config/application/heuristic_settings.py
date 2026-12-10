@@ -6,11 +6,55 @@ STACKING_START_AXES = ("row", "slot")
 
 
 @dataclass(frozen=True)
+class DistanceInterval:
+    length: int
+    rate: float
+
+    def __post_init__(self) -> None:
+        if type(self.length) is not int or not 1 <= self.length <= 2**53 - 1:
+            raise ValueError("Distance pattern length must be a positive whole number in the supported range.")
+        if type(self.rate) not in (int, float) or not math.isfinite(self.rate):
+            raise ValueError("Distance pattern rate must be a finite number.")
+
+
+@dataclass(frozen=True)
+class DistancePattern:
+    enabled: bool
+    intervals: tuple[DistanceInterval, ...]
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise TypeError("Distance pattern enabled must be a boolean.")
+        if not isinstance(self.intervals, (list, tuple)) or not self.intervals:
+            raise ValueError("A distance pattern needs at least one interval.")
+        object.__setattr__(self, "intervals", tuple(
+            item if isinstance(item, DistanceInterval) else DistanceInterval(**item) for item in self.intervals
+        ))
+
+    def to_document(self) -> dict:
+        return {"enabled": self.enabled, "intervals": [
+            {"length": interval.length, "rate": interval.rate} for interval in self.intervals
+        ]}
+
+    def effective_distance(self, distance: int) -> float:
+        cycle_length = sum(interval.length for interval in self.intervals)
+        offset = distance % cycle_length
+        for interval in self.intervals:
+            if offset < interval.length:
+                # Start from the original decay curve at the interval's actual distance.
+                # A negative rate traverses that same segment from its far end.
+                steps = interval.length - offset if interval.rate < 0 else offset
+                return (distance - offset) + steps * abs(float(interval.rate))
+            offset -= interval.length
+
+
+@dataclass(frozen=True)
 class StackingStartPreference:
     axis: str
     position: int | None = None
     half_distance: float | None = None
     enabled: bool = False
+    distance_pattern: DistancePattern | None = None
 
     def __post_init__(self) -> None:
         if type(self.enabled) is not bool:
@@ -22,6 +66,8 @@ class StackingStartPreference:
                 raise ValueError("Choose a row or slot before enabling stacking start.")
             if self.position is not None or self.half_distance is not None:
                 raise ValueError("A stacking start set to off cannot have a position or half-score distance.")
+            if self.distance_pattern is not None:
+                raise ValueError("Choose a row or slot to configure a distance pattern.")
             return
         if type(self.position) is not int or self.position < 1:
             raise ValueError("Stacking start position must be a positive integer.")
@@ -29,6 +75,17 @@ class StackingStartPreference:
             if (type(self.half_distance) not in (int, float) or self.half_distance <= 0
                     or not math.isfinite(self.half_distance)):
                 raise ValueError("Stacking start half-score distance must be a positive finite number.")
+        if self.distance_pattern is not None and not isinstance(self.distance_pattern, DistancePattern):
+            if not isinstance(self.distance_pattern, dict):
+                raise TypeError("Distance pattern must contain an enable setting and intervals.")
+            object.__setattr__(self, "distance_pattern", DistancePattern(**self.distance_pattern))
+
+    def to_document(self) -> dict:
+        preference = {"axis": self.axis, "position": self.position,
+                      "half_distance": self.half_distance, "enabled": self.enabled}
+        if self.distance_pattern is not None:
+            preference["distance_pattern"] = self.distance_pattern.to_document()
+        return preference
 
 
 STACKING_START_OFF = StackingStartPreference("off")
@@ -38,6 +95,10 @@ STACKING_START_OFF = StackingStartPreference("off")
 class BlockStackingStart:
     row: StackingStartPreference | None = None
     slot: StackingStartPreference | None = None
+
+    def to_document(self) -> dict:
+        return {axis: preference.to_document() if (preference := getattr(self, axis)) is not None else None
+                for axis in STACKING_START_AXES}
 
     @classmethod
     def from_preference(cls, preference: StackingStartPreference) -> "BlockStackingStart":

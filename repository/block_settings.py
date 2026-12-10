@@ -1,6 +1,7 @@
 """Validate and serialize block border access and scoring settings."""
 
 import csv
+import json
 from dataclasses import dataclass, replace
 from io import StringIO
 from math import isfinite
@@ -9,6 +10,7 @@ from typing import Literal
 from config.application.heuristic_settings import BlockStackingStart, StackingStartPreference
 from config.csv_import.mapping_settings import (
     BLOCK_PRIORITY_MULTIPLIER_COLUMN, BLOCK_SETTINGS_SCHEMA, LEGACY_STACKING_START_COLUMNS, STACKING_START_AXIS_COLUMNS,
+    STACKING_START_DISTANCE_PATTERN_COLUMNS,
 )
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from utils import strGeneralize
@@ -20,6 +22,7 @@ BLOCK_PRIORITY_MULTIPLIER_HEADER = BLOCK_PRIORITY_MULTIPLIER_COLUMN.upper()
 STACKING_START_EXPORT_HEADERS = ("STACKING_START_AXIS",) + tuple(
     field.upper() for columns in STACKING_START_AXIS_COLUMNS.values() for field in columns
 )
+DISTANCE_PATTERN_HEADERS = tuple(column.upper() for column in STACKING_START_DISTANCE_PATTERN_COLUMNS.values())
 
 
 @dataclass(frozen=True)
@@ -58,9 +61,12 @@ def _read_stacking_start(row):
             raise ValueError(f"{column.upper()} must be TRUE or FALSE.")
         return setting == "true"
 
-    def preference(axis, position, half_distance, flag):
+    def preference(axis, position, half_distance, flag, pattern=""):
+        distance_pattern = json.loads(pattern) if pattern else None
+        if pattern and not isinstance(distance_pattern, dict):
+            raise ValueError("Distance pattern must contain an enable setting and intervals.")
         return StackingStartPreference(axis, int(position) if position else None,
-                                       float(half_distance) if half_distance else None, enabled(flag))
+                                       float(half_distance) if half_distance else None, enabled(flag), distance_pattern)
 
     axis, position, half_distance, flag = LEGACY_STACKING_START_COLUMNS
     legacy_axis = value(axis).lower()
@@ -71,11 +77,11 @@ def _read_stacking_start(row):
             legacy = BlockStackingStart.from_preference(preference(legacy_axis, value(position), value(half_distance), flag))
     else:
         legacy = None
-    axes = {
-        axis: preference(axis, value(position), value(half_distance), flag)
-        for axis, (position, half_distance, flag) in STACKING_START_AXIS_COLUMNS.items()
-        if any(value(column) for column in (position, half_distance, flag))
-    }
+    axes = {}
+    for axis, (position, half_distance, flag) in STACKING_START_AXIS_COLUMNS.items():
+        pattern = value(STACKING_START_DISTANCE_PATTERN_COLUMNS[axis])
+        if pattern or any(value(column) for column in (position, half_distance, flag)):
+            axes[axis] = preference(axis, value(position), value(half_distance), flag, pattern)
     if not axes:
         return legacy
     return replace(legacy, **axes) if isinstance(legacy, BlockStackingStart) else BlockStackingStart(**axes)
@@ -134,8 +140,13 @@ def block_settings_csv(settings):
     stream = StringIO(newline="")
     writer = csv.writer(stream)
     include_start = any(block.stacking_start is not None for block in settings.values())
+    include_pattern = any(
+        preference.distance_pattern is not None
+        for block in settings.values() for axis in STACKING_START_AXIS_COLUMNS
+        if (preference := getattr(block.stacking_start, axis, None)) is not None
+    )
     headers = HEADERS + (STACKING_START_EXPORT_HEADERS if include_start else ())
-    writer.writerow(headers + (BLOCK_PRIORITY_MULTIPLIER_HEADER,))
+    writer.writerow(headers + (BLOCK_PRIORITY_MULTIPLIER_HEADER,) + (DISTANCE_PATTERN_HEADERS if include_pattern else ()))
     for block_id, block in sorted(settings.items()):
         row = [block_id, *(str(getattr(block.border_access, side)).upper() for side in SIDES)]
         if include_start:
@@ -149,6 +160,11 @@ def block_settings_csv(settings):
                 row.extend((preference.position, preference.half_distance, str(preference.enabled).upper())
                            if preference is not None else (None, None, None))
         row.append(block.block_priority_multiplier)
+        if include_pattern:
+            for axis in STACKING_START_AXIS_COLUMNS:
+                preference = getattr(block.stacking_start, axis, None)
+                pattern = preference.distance_pattern if preference is not None else None
+                row.append(json.dumps(pattern.to_document(), separators=(",", ":")) if pattern is not None else None)
         writer.writerow(row)
     return stream.getvalue()
 

@@ -52,9 +52,11 @@ stacking_start_enabled = "STACKING_START_ENABLED"
 stacking_start_row_position = "STACKING_START_ROW_POSITION"
 stacking_start_row_half_distance = "STACKING_START_ROW_HALF_DISTANCE"
 stacking_start_row_enabled = "STACKING_START_ROW_ENABLED"
+stacking_start_row_distance_pattern = "STACKING_START_ROW_DISTANCE_PATTERN"
 stacking_start_slot_position = "STACKING_START_SLOT_POSITION"
 stacking_start_slot_half_distance = "STACKING_START_SLOT_HALF_DISTANCE"
 stacking_start_slot_enabled = "STACKING_START_SLOT_ENABLED"
+stacking_start_slot_distance_pattern = "STACKING_START_SLOT_DISTANCE_PATTERN"
 block_priority_multiplier = "BLOCK_PRIORITY_MULTIPLIER"
 
 

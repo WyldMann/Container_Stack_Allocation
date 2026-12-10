@@ -52,6 +52,8 @@ class HeuristicModel:
             distance = abs(proposal.row_index - start_index)
         else:
             distance = min(abs(slot - start_index) for _, _, slot in proposal.footprint)
+        if start.distance_pattern is not None and start.distance_pattern.enabled:
+            distance = start.distance_pattern.effective_distance(distance)
         return 2 ** (-distance / (start.half_distance or BLOCK_STACKING_START_HALF_DISTANCE))
 
     def stackingSafetyMultiplier(self, difference: int, penalty_start: int, maxima: int) -> float:

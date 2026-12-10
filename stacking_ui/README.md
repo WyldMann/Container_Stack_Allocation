@@ -68,6 +68,17 @@ distance uses two rows or slots. When both switches are on, the placement score 
 multiplied by both factors. The slot factor uses the nearer slot of a 40 ft pair.
 The heatmap below **Row** and **Slot** multiplies the row preference, slot
 preference, and block priority at each position.
+
+Enable **Distance pattern** under Row or Slot to set how its score changes as
+distance increases. Enter each interval's length in rows or slots and its
+rate. A rate of `1` follows the original decay curve, `0.5` decays at half speed
+within the interval, `0` holds the score, and a negative rate flips the interval
+left to right. Each interval uses the original curve at its own distance from
+the preferred row or slot. The interval sequence repeats for the whole block.
+Drag an interval or use its arrows to reorder it. The preference charts compare
+the original curve in black with the pattern in red. The heatmap shows the
+applied multiplier.
+
 Block settings lock after the branch processes its first inbound row.
 
 **Block priority multiplier** scales the final heuristic score of each eligible
@@ -93,6 +104,9 @@ border. `BLOCK_ID` must match the current `yard_block.csv`. The optional
 `STACKING_START_ROW_ENABLED` columns store the row preference. `STACKING_START_SLOT_`
 columns store the slot preference using the same names. A missing switch value is
 off. Legacy `STACKING_START_AXIS` records load into the specified row or slot.
+The optional `STACKING_START_ROW_DISTANCE_PATTERN` and
+`STACKING_START_SLOT_DISTANCE_PATTERN` columns store each pattern as JSON with
+its `enabled` flag and ordered `intervals`.
 An axis of `inherit` clears a legacy TOML preference for that block. Older
 configurations and CSV folders may still use the `block_accessibility` name.
 The optional `BLOCK_PRIORITY_MULTIPLIER` column defaults to `1` when omitted or blank.

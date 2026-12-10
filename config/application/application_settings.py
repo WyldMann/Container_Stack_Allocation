@@ -14,7 +14,8 @@ class ApplicationSettings:
         return {
             branch: {
                 block_id: {
-                    axis: {key: value for key, value in asdict(preference).items() if key != "axis" and value is not None}
+                    axis: {key: value for key, value in preference.to_document().items()
+                           if key != "axis" and value is not None}
                     for axis in STACKING_START_AXES if (preference := getattr(start, axis)) is not None
                 }
                 for block_id, start in blocks.items()
