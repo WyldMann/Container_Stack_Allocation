@@ -31,7 +31,17 @@ const reachStackerHeightSettings = {
   extra: {path: "feasibility.reach_stacker_jump_max_height_difference", minimum: 0n, defaultValue: "1"}
 };
 const tomlInteger = /^[+-]?(?:0|[1-9](?:_?\d)*)$|^0x[\da-fA-F](?:_?[\da-fA-F])*$|^0o[0-7](?:_?[0-7])*$|^0b[01](?:_?[01])*$/;
-const ruleModes = ["off", "heuristic", "feasibility"];
+const ruleModeChoices = [["off", "Off"], ["heuristic", "Reduce score"], ["feasibility", "Reject"]];
+const heavyContainerModePath = "feasibility.heavy_container_start_mode";
+const heavyContainerThresholds = {
+  "feasibility.heavy_container_20ft_threshold": "24000",
+  "feasibility.heavy_container_40ft_threshold": "28000"
+};
+const heavyContainerScoringOption = {key: "heavy_container_penalty_multiplier", defaultValue: "0.5",
+  label: "Heavy container penalty multiplier",
+  description: "Multiply the score by this value (0–1) for placing a heavy container above ground."};
+const heavyContainerPenaltyPath = "heuristic." + heavyContainerScoringOption.key;
+const heavyContainerPaths = new Set([heavyContainerModePath, heavyContainerPenaltyPath, ...Object.keys(heavyContainerThresholds)]);
 const accessModeKeys = ["destination_access_mode", "preserve_occupied_access_mode", "preserve_future_access_mode"];
 const ruleModeKeys = ["stacking_safety_mode", "stack_capacity_mode", ...accessModeKeys];
 // Match the aliases accepted by config/application/config_loader.py.
@@ -72,6 +82,7 @@ const clusterSearchPaths = {
   reward: {radius: "heuristic.size_cluster_reward_radius", cutoff: "heuristic.enable_size_cluster_reward_cutoff", inputMode: "decimal"},
   penalty: {radius: "heuristic.size_cluster_penalty_radius", cutoff: "heuristic.enable_size_cluster_penalty_cutoff", inputMode: "numeric"},
 };
+const clusterSizeMultipliers = [20, 40].map(size => ({size, path: `heuristic.size_cluster_${size}ft_multiplier`}));
 const placementGroups = [
   {title: "Candidate selection", options: {
     [scanOrderPath]: ["Scan order",
@@ -130,7 +141,15 @@ const placementGroups = [
     ...Object.fromEntries(accessScoringOptions.map(({key, label, description}) =>
       ["heuristic." + key, [label, description]]))
   }},
-  {title: "Container weight difference", graph: "weight", sideBySide: true, toggle: "heuristic.enable_delta_container_mass", options: {
+  {title: "Container Weight", sideBySide: true, options: {
+    [heavyContainerModePath]: ["Heavy containers start new stack",
+      "Off skips the rule. Reduce score penalizes placements above ground. Reject allows heavy containers only on the ground tier."],
+    "feasibility.heavy_container_20ft_threshold": ["Heavy weight threshold for 20 ft containers",
+      "At or above this weight, a 20 ft container is heavy. Uses the CSV weight units."],
+    "feasibility.heavy_container_40ft_threshold": ["Heavy weight threshold for 40 ft containers",
+      "At or above this weight, a 40 ft container is heavy. Uses the CSV weight units."],
+    [heavyContainerPenaltyPath]: [heavyContainerScoringOption.label, heavyContainerScoringOption.description]
+  }, subsection: {title: "Container weight difference", graph: "weight", toggle: "heuristic.enable_delta_container_mass", options: {
     "heuristic.enable_delta_container_mass": ["Score container weight difference",
       "Subtract the incoming container's weight from the weight of the container directly beneath it to score the placement."],
     "heuristic.w_delta_container_mass": ["Maximum weight score",
@@ -141,7 +160,7 @@ const placementGroups = [
       "Use this score when either container's weight is unavailable."],
     "heuristic.heavier_container_fallback_score": ["Heavier incoming container score",
       "Use this score when the incoming container is heavier than the one beneath it."]
-  }},
+  }}},
   {title: "Equipment distance", graph: "equipment", advanced: true, sideBySide: true, toggle: "heuristic.enable_equipment_distance", options: {
     "heuristic.enable_equipment_distance": ["Score equipment distance",
       "Use the distance from the serving equipment to rank placements."],
@@ -153,8 +172,8 @@ const placementGroups = [
       "Use this score when the serving equipment is outside the block."]
   }},
   {title: "Container size clustering", graph: "cluster",
-  description: "Encourages compact groups of same-size containers and separation between different sizes.",
-  formulaText: "Clustering multiplier = same-size reward × different-size penalty",
+  description: "Set the strength for each incoming size. Use 0 to turn clustering off, 1 for standard strength, or positive values below or above 1 for weaker or stronger clustering.",
+  formulaText: "Clustering multiplier = (same-size reward × different-size penalty) raised to the size multiplier",
   sections: [
     {title: "Same-size reward", style: "reward", formula: "bₛ · S / (S + pₛ)",
       description: "Favors placements on or near same-size stacks.",
@@ -171,6 +190,7 @@ const placementGroups = [
         "heuristic.hl_size_cluster_penalty_distance",
         "heuristic.size_cluster_penalty_bias", "heuristic.size_cluster_penalty_prior"]}
   ], options: {
+    ...Object.fromEntries(clusterSizeMultipliers.map(({size, path}) => [path, [`${size} ft multiplier`]])),
     "heuristic.enable_size_cluster_reward": ["Enable same-size reward",
       "Reward matching stacks below or nearby. Off gives a neutral reward of 1× and keeps these settings for later."],
     "heuristic.enable_size_cluster_penalty": ["Enable different-size penalty",
@@ -197,7 +217,7 @@ const placementGroups = [
       "Positive denominator offset for different-size evidence. Higher values make the penalty build more slowly."]
   }}
 ];
-const placementOptions = Object.assign({}, ...placementGroups.map(group => group.options));
+const placementOptions = Object.assign({}, ...placementGroups.map(group => ({...group.options, ...group.subsection?.options})));
 const standalone = globalThis.stackingStandalone === true;
 const canReadProjectTomls = typeof globalThis.readStackingTomls === "function";
 const bundledTomls = typeof TOML_DEFAULTS === "undefined" ? {} : TOML_DEFAULTS;
@@ -330,12 +350,15 @@ function omittedTomlPath(kind, [root, key]) {
 function addPlacementOption(rows, path, row, control) {
   const [label, description] = placementOptions[path];
   const options = rows.get(path) ?? [];
-  const help = el("p", description, "placement-help");
-  help.id = "placement-" + path.replace(".", "-") + "-" + options.length;
   row.firstElementChild.textContent = label;
-  control.setAttribute("aria-describedby", help.id);
   const option = el("div", undefined, "placement-option");
-  option.append(row, help);
+  option.append(row);
+  if (description) {
+    const help = el("p", description, "placement-help");
+    help.id = "placement-" + path.replace(".", "-") + "-" + options.length;
+    control.setAttribute("aria-describedby", help.id);
+    option.append(help);
+  }
   options.push(option);
   rows.set(path, options);
   return option;
@@ -350,7 +373,7 @@ function showPlacementGroups(editor, rows, graphs) {
   const groups = el("div", undefined, "placement-groups");
   const weightAndDistance = el("div", undefined, "placement-weight-distance");
   for (const {title, description, formulaText, options, optionRows, sideBySide, toggle, graph,
-    sections, neighborSwitches, diagram, advanced, basicOptions} of placementGroups) {
+    sections, subsection, neighborSwitches, diagram, advanced, basicOptions} of placementGroups) {
     const sectionPaths = new Set(sections?.flatMap(section => section.paths));
     if (neighborSwitches) for (const path of stackingNeighborPaths) sectionPaths.add(path);
     const group = el("fieldset", undefined, "placement-group");
@@ -386,6 +409,18 @@ function showPlacementGroups(editor, rows, graphs) {
         list.append(neighbors);
       }
       group.append(list);
+    }
+    if (subsection) {
+      const term = el("fieldset", undefined, "placement-subsection");
+      const list = el("div", undefined, "placement-options");
+      for (const path of Object.keys(subsection.options)) {
+        for (const option of rows.get(path) ?? []) {
+          if (path === subsection.toggle) option.classList.add("placement-option-wide");
+          list.append(option);
+        }
+      }
+      term.append(el("legend", subsection.title), list, graphs[subsection.graph].element);
+      group.append(term);
     }
     if (sections) {
       const terms = el("div", undefined, "cluster-terms");
@@ -673,8 +708,9 @@ function stackingStartLabel(preference) {
 function updatePlacementDependencies(rows) {
   const inline = tomlDocuments.config.inlinePlacement;
   const isOff = (path, fallback) => (placementGraphValue(rows, inline, path) ?? fallback) === "false";
-  for (const {toggle, options, sections} of placementGroups) {
-    const dependencies = toggle ? [{toggle, paths: Object.keys(options)}] : sections ?? [];
+  for (const {toggle, options, sections, subsection} of placementGroups) {
+    const dependencies = subsection ? [{toggle: subsection.toggle, paths: Object.keys(subsection.options)}] :
+      toggle ? [{toggle, paths: Object.keys(options)}] : sections ?? [];
     for (const {toggle, paths, style} of dependencies) {
       if (!toggle) continue;
       const inactive = isOff(toggle, sections ? inline.get("heuristic.enable_size_cluster") : undefined);
@@ -685,6 +721,13 @@ function updatePlacementDependencies(rows) {
         for (const option of rows.get(path) ?? []) setPlacementInactive(option, disabled);
       }
     }
+  }
+  const heavyMode = placementGraphValue(rows, inline, heavyContainerModePath);
+  for (const path of Object.keys(heavyContainerThresholds)) {
+    for (const option of rows.get(path) ?? []) setPlacementInactive(option, heavyMode === '"off"');
+  }
+  for (const option of rows.get(heavyContainerPenaltyPath) ?? []) {
+    setPlacementInactive(option, heavyMode !== '"heuristic"');
   }
 }
 
@@ -737,14 +780,13 @@ function ruleModeSwitch(controls, rows, key, prefix, value, fallback = "feasibil
     const group = el("div", undefined, "toml-segments");
     group.setAttribute("role", "radiogroup");
     group.setAttribute("aria-labelledby", label.id);
-    for (const mode of ruleModes) {
+    for (const [mode, title] of ruleModeChoices) {
       const choice = el("input");
       choice.type = "radio";
       choice.name = modeKey;
       choice.value = mode;
       const option = el("label");
-      const labels = {off: "Off", heuristic: "Reduce score", feasibility: "Reject"};
-      option.append(choice, el("span", labels[mode]));
+      option.append(choice, el("span", title));
       group.append(option);
       control.choices.push(choice);
       choice.addEventListener("change", () => {
@@ -799,7 +841,7 @@ function updateRuleControls(controls, rows) {
   }
 }
 
-function addBoundedRuleWeight(rows, fields, start, end, value, {key, defaultValue, label, previousValue}, prefix = "") {
+function addBoundedRuleWeight(rows, fields, start, end, value, {key, defaultValue, label, previousValue}, prefix = "", suffix = "\n") {
   const slider = el("input");
   slider.type = "range";
   slider.min = "0";
@@ -874,11 +916,71 @@ function addBoundedRuleWeight(rows, fields, start, end, value, {key, defaultValu
     event.preventDefault();
     commitNumber();
   });
-  fields.push({start, end, input: slider, format: current => {
+  fields.push({start, end, input: slider, joinInline: value === null && suffix === "", format: current => {
     if (!edited) return value ?? "";
     if (value !== null) return current;
-    return current === defaultValue ? "" : prefix + current + "\n";
+    return current === defaultValue ? "" : prefix + current + suffix;
   }});
+}
+
+function addHeavyContainerSettings(rows, fields, sources, feasibility, heuristic) {
+  const modeDefault = '"heuristic"';
+  const modeSource = sources.get(heavyContainerModePath);
+  const mode = addCandidateChoice(rows, heavyContainerModePath, modeSource?.value ?? modeDefault, ruleModeChoices);
+  const {start, prefix, suffix, qualified} = feasibility;
+  const addFeasibilityField = (path, input, defaultValue, formatValue = value => value) => {
+    const source = sources.get(path);
+    const key = qualified ? path : path.split(".")[1];
+    if (source) fields.push({...source, input, format: formatValue});
+    else fields.push({start, end: start, input, joinInline: suffix === "", format: value => {
+      const literal = formatValue(value);
+      return literal === defaultValue ? "" : prefix + key + " = " + literal + suffix;
+    }});
+  };
+  addFeasibilityField(heavyContainerModePath, mode, modeDefault);
+
+  for (const [path, defaultValue] of Object.entries(heavyContainerThresholds)) {
+    const literal = sources.get(path)?.value ?? defaultValue;
+    const parsed = Number(literal.replaceAll("_", ""));
+    const input = el("input");
+    input.type = "number";
+    input.inputMode = "decimal";
+    input.min = "0";
+    input.step = "any";
+    input.required = true;
+    input.value = Number.isFinite(parsed) ? String(parsed) : "";
+    const row = el("label", undefined, "toml-setting");
+    row.append(el("span"), input);
+    const option = addPlacementOption(rows, path, row, input);
+    const warning = el("p", "Enter a finite weight of zero or greater.", "placement-help error");
+    warning.id = input.getAttribute("aria-describedby") + "-error";
+    warning.setAttribute("aria-live", "polite");
+    input.setAttribute("aria-describedby", input.getAttribute("aria-describedby") + " " + warning.id);
+    option.append(warning);
+
+    let edited = false;
+    function validate() {
+      const valid = input.validity.valid && Number.isFinite(input.valueAsNumber);
+      input.setAttribute("aria-invalid", String(!valid));
+      warning.hidden = valid;
+    }
+    validate();
+    input.addEventListener("input", () => {
+      edited = true;
+      validate();
+      updateTomlSave("config");
+      changed();
+    });
+    addFeasibilityField(path, input, defaultValue, value => {
+      if (!edited) return literal;
+      return Number.isFinite(input.valueAsNumber) ? String(input.valueAsNumber) : value;
+    });
+  }
+
+  const penalty = sources.get(heavyContainerPenaltyPath);
+  const penaltyKey = heuristic.qualified ? heavyContainerPenaltyPath : heavyContainerScoringOption.key;
+  addBoundedRuleWeight(rows, fields, penalty?.start ?? heuristic.start, penalty?.end ?? heuristic.start,
+    penalty?.value ?? null, heavyContainerScoringOption, heuristic.prefix + penaltyKey + " = ", heuristic.suffix);
 }
 
 function addMissingHeuristicScores(rows, fields, source, offset, legacyFallbackScore, inline) {
@@ -1107,12 +1209,15 @@ function addReachStackerHeightSettings(rows, fields, sources, {start, prefix, su
   }
 }
 
-function addClusterSearchSettings(rows, fields, sources, inline, {start, prefix, suffix, qualified}) {
+function addClusterSettings(rows, fields, sources, inline, {start, prefix, suffix, qualified}) {
   const defaultRadius = inline.get("heuristic.size_cluster_radius") ?? "3";
-  const settings = Object.values(clusterSearchPaths).flatMap(({radius, cutoff, inputMode}) => [
-    {path: radius, defaultValue: defaultRadius, inputMode},
-    {path: cutoff, defaultValue: "true", boolean: true},
-  ]);
+  const settings = [
+    ...clusterSizeMultipliers.map(({path}) => ({path, defaultValue: "1.0", inputMode: "decimal"})),
+    ...Object.values(clusterSearchPaths).flatMap(({radius, cutoff, inputMode}) => [
+      {path: radius, defaultValue: defaultRadius, inputMode},
+      {path: cutoff, defaultValue: "true", boolean: true},
+    ])
+  ];
   for (const {path, defaultValue, boolean, inputMode} of settings) {
     if (rows.has(path)) continue;
     const source = sources.get(path);
@@ -1187,7 +1292,8 @@ function showToml(kind, text, loadedFrom) {
   let heuristicStart = 0;
   let scanOrderSource;
   const inlineInsertions = new Map();
-  const clusterSearchSources = new Map();
+  const clusterSources = new Map();
+  const heavyContainerSources = new Map();
   let sideAccessSource;
   const reachHeightSources = new Map();
   const reachHeightPaths = Object.values(reachStackerHeightSettings).map(({path}) => path);
@@ -1271,6 +1377,16 @@ function showToml(kind, text, loadedFrom) {
         }
         if (knownOption && optionPath === scanOrderPath) {
           scanOrderSource = {start, end: start + value.length, value};
+          offset = statementStart = lineEnd + 1;
+          continue;
+        }
+        if (knownOption && heavyContainerPaths.has(optionPath)) {
+          heavyContainerSources.set(optionPath, {start, end: start + value.length, value});
+          offset = statementStart = lineEnd + 1;
+          continue;
+        }
+        if (knownOption && clusterSizeMultipliers.some(({path}) => path === optionPath)) {
+          clusterSources.set(optionPath, {start, end: start + value.length, value});
           offset = statementStart = lineEnd + 1;
           continue;
         }
@@ -1361,10 +1477,12 @@ function showToml(kind, text, loadedFrom) {
         }
         readInlinePlacementOptions(inlinePlacement, root, literal, start, (path, range) => {
           if (path === scanOrderPath) scanOrderSource = range;
+          if (heavyContainerPaths.has(path)) heavyContainerSources.set(path, range);
           if (path === reachStackerSideAccessPath) sideAccessSource = range;
           if (reachHeightPaths.includes(path)) reachHeightSources.set(path, range);
-          if (Object.values(clusterSearchPaths).some(({radius, cutoff}) => path === radius || path === cutoff)) {
-            clusterSearchSources.set(path, range);
+          if (clusterSizeMultipliers.some(setting => path === setting.path) ||
+              Object.values(clusterSearchPaths).some(({radius, cutoff}) => path === radius || path === cutoff)) {
+            clusterSources.set(path, range);
           }
         });
       }
@@ -1402,8 +1520,9 @@ function showToml(kind, text, loadedFrom) {
       start: heuristicStart, prefix: separator, suffix: "\n", qualified: !heuristicStart
     };
     addCandidateSelection(placementRows, fields, scanOrderSource, heuristicInsertion);
+    addHeavyContainerSettings(placementRows, fields, heavyContainerSources, feasibilityInsertion, heuristicInsertion);
     if (!inlineHeuristic) addMissingHeuristicScores(placementRows, fields, source, heuristicStart, legacyFallbackScore, inlinePlacement);
-    addClusterSearchSettings(placementRows, fields, clusterSearchSources, inlinePlacement, heuristicInsertion);
+    addClusterSettings(placementRows, fields, clusterSources, inlinePlacement, heuristicInsertion);
     fields.sort((a, b) => a.start - b.start || a.end - b.end);
     updateRuleControls(ruleControls, placementRows);
     updatePlacementDependencies(placementRows);

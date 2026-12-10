@@ -574,6 +574,13 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
   font-weight: 650;
   color: var(--green);
 }
+.placement-subsection {
+  min-inline-size: 0;
+  margin: 16px 0 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
 .placement-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

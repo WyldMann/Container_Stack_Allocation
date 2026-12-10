@@ -1226,6 +1226,7 @@ const traceNumberFormat = new Intl.NumberFormat(undefined, {maximumSignificantDi
 const traceNumber = value => value == null ? "—" : traceNumberFormat.format(value);
 const multiplierLabels = {
   mass_multiplier: "Mass multiplier",
+  heavy_container_multiplier: "Heavy container multiplier",
   distance_multiplier: "Equipment distance multiplier",
   cluster_multiplier: "Size cluster multiplier",
   destination_access_multiplier: "Destination reachability multiplier",
@@ -1292,6 +1293,7 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
     partner_tier_mismatch: "Partner slot has no matching tier",
     anomalous_stack: "Tier gap in the footprint",
     unsafe_stacking: "Stacking safety limit",
+    heavy_container_requires_new_stack: "Heavy container requires a new stack",
     destination_inaccessible: "Equipment cannot reach the destination",
     occupied_access_blocked: "Placement would block access to existing containers",
     future_access_blocked: "Placement would block access to future receiving locations"
