@@ -24,6 +24,70 @@ class EquipmentAccessRule:
     def __init__(self, *, allow_overcapacity: bool = False) -> None:
         self.allow_overcapacity = allow_overcapacity
 
+    def inaccessible_tiers(
+        self, block: Block, policy: BlockBorderAccessPolicy,
+        *, overhead: bool = False, twenty_foot_side_access: bool = False,
+        reach_stacker_jump_limits: tuple[int, int] | None = None,
+    ) -> int:
+        """Count vacant tier positions a machine cannot fill from the current layout."""
+        rows = block.getSlots()
+        vacancies = sum(
+            stack.getContainers()[:stack.getMaxTier()].count(None) for row in rows for stack in row
+        )
+        if not vacancies:
+            return 0
+
+        ground = self._ground_positions(block) if not overhead else frozenset()
+        row_lengths = tuple(map(len, rows))
+        reachable = self._search_ground(row_lengths, ground, policy)
+        fillable: dict[Position, int] = {}
+        for location in self._receiving_locations(block):
+            row, slot = location.row_index, location.slot_index
+            footprint = ((row, slot),) if location.container_size == "20" else ((row, slot - 1), (row, slot))
+            height = rows[row][slot].occupiedHeight()
+            capacity = min(rows[r][s].getMaxTier() for r, s in footprint)
+            if height >= capacity:
+                continue
+            limit = capacity if overhead else self._receiving_tier_limit(
+                block, location, policy, ground, reachable, row_lengths, footprint, height, capacity,
+                twenty_foot_side_access=twenty_foot_side_access,
+                reach_stacker_jump_limits=reach_stacker_jump_limits,
+            )
+            for position in footprint:
+                # An empty slot can be reachable as part of either size footprint.
+                fillable[position] = max(fillable.get(position, 0), limit - height)
+        return vacancies - sum(fillable.values())
+
+    def _receiving_tier_limit(
+        self, block, location, policy, ground, reachable, row_lengths, footprint, height, capacity,
+        *, twenty_foot_side_access, reach_stacker_jump_limits,
+    ) -> int:
+        access = {"twenty_foot_side_access": twenty_foot_side_access, "receiving": True}
+        if self._can_serve(block, location, frozenset(), policy, **access):
+            return capacity
+        if not self._can_serve(block, location, reachable, policy, **access,
+                               reach_stacker_jump_limits=reach_stacker_jump_limits):
+            return height
+        if height + 1 == capacity:
+            return capacity
+
+        first_placement = None
+        if height == 0:
+            # Once the first tier is filled, the footprint stops being drivable ground.
+            reachable = self._search_ground(row_lengths, ground, policy, frozenset(footprint))
+            first_placement = PlacementProposal(
+                block.getId(), location.row_index, location.slot_index, 0, location.container_size,
+            )
+        if self._can_serve(block, location, reachable, policy, **access):
+            return capacity
+        if reach_stacker_jump_limits is None or (first_placement is not None and not self._can_serve(
+            block, location, reachable, policy, **access, proposal=first_placement,
+            reach_stacker_jump_limits=reach_stacker_jump_limits,
+        )):
+            return height + 1
+        # The jump's clearance improves as the target grows, up to the support height limit.
+        return min(capacity, reach_stacker_jump_limits[0] + 1)
+
     def prepare_context(
         self, block: Block, policy: BlockBorderAccessPolicy,
         *, twenty_foot_side_access: bool = False,
@@ -33,12 +97,7 @@ class EquipmentAccessRule:
         """Prepare baseline data; reuse only while the block remains unchanged."""
         rows = block.getSlots()
         row_lengths = tuple(len(slots) for slots in rows)
-        ground = frozenset(
-            (row_index, slot_index)
-            for row_index, slots in enumerate(rows)
-            for slot_index in range(len(slots))
-            if self._is_ground(block, row_index, slot_index, None)
-        )
+        ground = self._ground_positions(block)
         children: dict[Position, set[Position]] = {}
         reachable = self._search_ground(row_lengths, ground, policy, children=children)
         receiving = frozenset(self._receiving_locations(block))
@@ -276,14 +335,19 @@ class EquipmentAccessRule:
         proposal: PlacementProposal | None = None,
     ) -> set[Position]:
         """Calculate standalone reachability, also used by diagnostic callers."""
-        rows = block.getSlots()
-        ground = frozenset(
+        return set(self._search_ground(
+            tuple(map(len, block.getSlots())), self._ground_positions(block, proposal), policy,
+        ))
+
+    def _ground_positions(
+        self, block: Block, proposal: PlacementProposal | None = None,
+    ) -> frozenset[Position]:
+        return frozenset(
             (row_index, slot_index)
-            for row_index, slots in enumerate(rows)
+            for row_index, slots in enumerate(block.getSlots())
             for slot_index in range(len(slots))
             if self._is_ground(block, row_index, slot_index, proposal)
         )
-        return set(self._search_ground(tuple(map(len, rows)), ground, policy))
 
     def _stack_state(
         self, block: Block, row_index: int, slot_index: int, proposal: PlacementProposal | None,

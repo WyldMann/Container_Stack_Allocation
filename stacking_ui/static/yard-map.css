@@ -97,7 +97,7 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   border-radius: 8px;
   background: #fff;
 }
-.yard-block-heading { height: 94px; }
+.yard-block-heading { height: 128px; }
 .yard-block-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .yard-block-settings-trigger { font-size: 11px; line-height: 1.2; padding: 3px 8px; flex: none; }
 .yard-block-settings {
@@ -253,6 +253,13 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.yard-block-heading .yard-dead-space:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  max-height: 36px;
+  overflow: auto;
 }
 .yard-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .yard-legend > div { display: flex; align-items: center; gap: 7px; font-size: 12px; }

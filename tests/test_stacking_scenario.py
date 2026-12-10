@@ -1726,6 +1726,8 @@ class ScenarioTests(unittest.TestCase):
         source, destination = branch["yard_map"]["blocks"]
         self.assertEqual(source["equipment_codes"], ["RTG1", "SL1", "SL2"])
         self.assertEqual(destination["equipment_codes"], [])
+        self.assertEqual(source["dead_space"], {"RTG": 0, "SL": 0})
+        self.assertEqual(destination["dead_space"], {"SL": 0})
 
         simulation = Simulation(scenario)
         step = simulation.step(simulation.id, "JKT74", 1)
@@ -1735,6 +1737,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(step["placement"]["equipment_updates"], {
             "10": [code for code in source["equipment_codes"] if code != moved], "11": [moved],
         })
+        self.assertEqual(step["placement"]["dead_space"], {"SL": 0})
 
     def test_missing_equipment_uses_null_and_keeps_distance_disabled(self):
         self.rows["master_equipment"] = []

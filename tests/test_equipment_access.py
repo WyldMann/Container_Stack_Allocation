@@ -47,6 +47,27 @@ class EquipmentAccessTests(unittest.TestCase):
             **capabilities,
         )
 
+    def test_dead_space_counts_unreachable_tiers_in_both_slots_of_a_pair(self):
+        for slot in (0, 1):
+            self.set_stack(0, slot, count=2)
+            self.set_stack(1, slot, '40', count=1)
+
+        self.assertEqual(self.rule.inaccessible_tiers(self.block, self.policy), 4)
+        self.assertEqual(self.rule.inaccessible_tiers(
+            self.block, self.policy, reach_stacker_jump_limits=(1, 1),
+        ), 2)
+        self.assertEqual(self.rule.inaccessible_tiers(self.block, self.policy, overhead=True), 0)
+
+    def test_dead_space_counts_tiers_above_a_placement_that_closes_its_own_approach(self):
+        self.set_stack(0, 1)
+        self.block.getStack(0, 0).makeVoid()
+        self.block.getStack(1, 1).makeVoid()
+        policy = BlockBorderAccessPolicy(above=False, below=False, right=False)
+
+        self.assertTrue(self.can_serve(0, 1, policy=policy, receiving=True))
+        self.assertEqual(self.rule.inaccessible_tiers(self.block, policy), 2)
+        self.assertEqual(self.rule.inaccessible_tiers(self.block, policy, twenty_foot_side_access=True), 0)
+
     def test_closing_final_row_approach_rejects_placement(self):
         self.set_stack(0, 1)
         self.set_stack(1, 1, count=1)

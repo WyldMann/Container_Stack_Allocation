@@ -30,7 +30,7 @@ from .comparison import compare_yard
 from .configuration import PROJECT_ROOT, read_project_tomls, save_project_toml, validate_project_toml
 from .scenario import prepare_scenario, public_branch, public_preview, tier_gap_view
 from .simulation import Simulation, SimulationError, export_yard_csv, save_yard_csv
-from .yard_view import location_view, stack_view, stacking_start_view
+from .yard_view import block_dead_space, location_view, stack_view, stacking_start_view
 
 
 def prepare_draft(draft):
@@ -351,11 +351,15 @@ class SimulationSession:
         if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
             raise SimulationError("Supply block border access records.")
         policies = access_policies(records)
-        if set(policies) - set(branch["yard"].blocks_by_id):
+        yard = branch["yard"]
+        if set(policies) - set(yard.blocks_by_id):
             raise SimulationError("Block border access refers to an unknown block in this branch.")
-        branch["yard"].border_access_policies.update(policies)
+        yard.border_access_policies.update(policies)
         simulation.invalidate_suggestion(code)
-        return {block_id: asdict(policy) for block_id, policy in policies.items()}
+        return {
+            block_id: {**asdict(policy), "dead_space": block_dead_space(yard, yard.getBlockByID(block_id))}
+            for block_id, policy in policies.items()
+        }
 
     def _editable_block(self, request, setting):
         simulation = self.simulation
@@ -544,7 +548,8 @@ class SimulationSession:
         counts, gaps = tier_gap_view(yard)
         stacks = [stack_view(stack, row, stack.getCoords()[2] + 1) for stack in footprint]
         return {
-            "placement": {"block": block_code, "row": row, "slot": stacks[-1]["slot"], "stacks": stacks, **edit},
+            "placement": {"block": block_code, "row": row, "slot": stacks[-1]["slot"], "stacks": stacks,
+                          "dead_space": block_dead_space(yard, block), **edit},
             "counts": counts, "tier_gaps": gaps,
             **({"row": queued} if queued is not None else {}),
         }

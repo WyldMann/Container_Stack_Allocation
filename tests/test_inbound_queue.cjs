@@ -822,6 +822,22 @@ test("reach stacker height limits resize the dimensions and update the illustrat
   assert.equal(await placement.locator('[data-reach-limit="support"]').textContent(), "12 tiers");
 });
 
+test("block dead space uses the yard's loaders and updates with border access", async t => {
+  const page = await openPreview(t, 1, undefined, {equipmentChoices: "target_pickup"});
+  const block = page.locator(".yard-block").filter({has: page.getByRole("heading", {name: "Block A", exact: true})});
+  const counts = block.locator(".yard-dead-space");
+  const above = block.getByRole("switch", {name: "Block A above border access"});
+  await counts.getByText("Dead Space (SL) 2", {exact: true}).waitFor();
+  assert.deepEqual(await counts.locator("span").allTextContents(), [
+    "Dead Space (RS) 0", "Dead Space (RTG) 0", "Dead Space (SL) 2"
+  ]);
+  await above.click();
+  await counts.getByText("Dead Space (SL) 22", {exact: true}).waitFor();
+  assert.deepEqual(await counts.locator("span").allTextContents(), [
+    "Dead Space (RS) 22", "Dead Space (RTG) 0", "Dead Space (SL) 22"
+  ]);
+});
+
 test("block access switches show locks once the first inbound row is processed", async t => {
   const page = await openPreview(t, 2);
   const switches = page.getByRole("switch", {name: /border access/});
@@ -1474,6 +1490,11 @@ for (const mode of ["Run", "Run to end"]) {
     const run = button(page, mode);
     const dialog = runEquipmentDialog(page);
     const equipment = dialog.getByRole("combobox", {name: "Equipment", exact: true});
+    const block = page.locator(".yard-block").filter({has: page.getByRole("heading", {name: "Block B", exact: true})});
+    const deadSpace = block.locator(".yard-dead-space span");
+    const expectedCounts = ["Dead Space (RS) 0", "Dead Space (RTG) 0", "Dead Space (SL) 0"];
+    await block.getByText("Equipment: RTG2", {exact: true}).waitFor();
+    assert.deepEqual(await deadSpace.allTextContents(), expectedCounts);
     await run.click();
     assert.equal(await equipment.locator("option:checked").textContent(), "Use engine-recommended equipment");
     await equipment.selectOption("RTG2");
@@ -1498,6 +1519,7 @@ for (const mode of ["Run", "Run to end"]) {
     if (mode === "Run") {
       const suggestedEquipment = page.getByRole("combobox", {name: "Suggested assignment equipment", exact: true});
       await suggestedEquipment.locator("option:checked").filter({hasText: /^RTG2$/}).waitFor({state: "attached"});
+      assert.deepEqual(await deadSpace.allTextContents(), expectedCounts);
       await button(page, "Pause").click();
       await suggestedEquipment.locator('option:checked[value=""]').waitFor({state: "attached"});
       await delay.fill("0");
@@ -1508,6 +1530,7 @@ for (const mode of ["Run", "Run to end"]) {
     await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
     assert.deepEqual(await page.evaluate(() => globalThis.batchPlacements),
       Array.from({length: 3}, () => ["RTG2", "RTG2", "B"]));
+    assert.deepEqual(await deadSpace.allTextContents(), expectedCounts);
   });
 }
 

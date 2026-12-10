@@ -92,6 +92,27 @@ def block_equipment_codes(block):
     return codes
 
 
+def block_dead_space(yard, block):
+    """Report inaccessible vacant tiers for the yard's mobile loaders and the block's RTG."""
+    equipment_types = {
+        loader.equipment_type or "Loader" for loader in yard.master_loaders
+        if loader.canWorkInBranch(block.getBranch())
+    }
+    if block.getRTG() is not None:
+        equipment_types.add("RTG")
+    settings = yard.feasibility.settings
+    rule = yard.feasibility.equipment_access
+    policy = yard.border_access_policies.get(block.getId(), BlockBorderAccessPolicy())
+    return {
+        kind: rule.inaccessible_tiers(
+            block, policy, overhead=kind == "RTG",
+            twenty_foot_side_access=kind == "RS" and settings.reach_stacker_20ft_side_access,
+            reach_stacker_jump_limits=settings.reach_stacker_jump_limits if kind == "RS" else None,
+        )
+        for kind in sorted(equipment_types)
+    }
+
+
 def stacking_start_view(yard, block):
     override = yard.stacking_start_by_block.get(block.getId())
     effective = asdict(yard.stackingStartForBlock(block))
@@ -136,6 +157,7 @@ def yard_view(yard):
             "tier_capacity": sum(stack["capacity"] for stack in stacks),
             "container_count": len(containers),
             "parameter_compliance": block.parameterCompliance(),
+            "dead_space": block_dead_space(yard, block),
             "stacks": stacks,
         })
     return {"blocks": blocks, "parameters": parameters,

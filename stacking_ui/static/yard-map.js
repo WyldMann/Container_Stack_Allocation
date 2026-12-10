@@ -12,7 +12,7 @@ function layoutYardBlocks(blocks) {
     const group = groups.get(key);
     // Each 20 ft slot is 90 × 36 px (20:8), with a 3 px grid gap.
     const width = Math.max(270, 144 + block.slots * 93);
-    const height = 224 + block.rows * 39;
+    const height = 258 + block.rows * 39;
     group.blocks.push({block, width, height});
   }
 
@@ -537,9 +537,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       if (!blockSettingsEditable) return;
       return changeBlockSettings(async () => {
         const next = !block.border_access[side];
-        await mapOptions.onChange(block, side, next);
+        const updated = await mapOptions.onChange(block, side, next);
         invalidateShiftPlan();
         block.border_access[side] = next;
+        updateBlockDeadSpace(views.find(view => view.block === block), updated?.[block.id]?.dead_space);
         borderControls.get(block.id).forEach(control => control.paint());
         activeSettings?.paintBorders();
         if (selection?.view.block === block && inspectedContainerId) selectStack(selection.view, selection.index);
@@ -1410,6 +1411,13 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     equipment.title = equipment.textContent;
   }
 
+  function updateBlockDeadSpace({block, deadSpace}, counts = block.dead_space) {
+    block.dead_space = counts;
+    const entries = Object.entries(counts ?? {});
+    deadSpace.replaceChildren(...entries.map(([kind, count]) => el("span", "Dead Space (" + kind + ") " + count)));
+    deadSpace.hidden = !entries.length;
+  }
+
   function updateBlockSummary({block, summary, occupancy, compliance}) {
     summary.textContent = block.rows + " rows × " + block.slots + " slots · " + block.tier_limit + " tiers · " +
       block.container_count + " containers · " + block.occupied_tiers + "/" + block.tier_capacity +
@@ -1431,6 +1439,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const summary = el("p", undefined, "yard-caption");
     const occupancy = el("p", undefined, "yard-caption");
     const compliance = el("p", undefined, "yard-caption");
+    const deadSpace = el("div", undefined, "yard-caption yard-dead-space");
     const equipment = el("p", undefined, "yard-caption");
     block.border_access ??= {above: true, below: true, left: true, right: true};
     block.saved_border_access ??= {...block.border_access};
@@ -1443,7 +1452,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     settings.setAttribute("aria-haspopup", "dialog");
     settings.addEventListener("click", () => { if (!busy && !blockSettingsPending) openBlockSettings(block); });
     titleRow.append(el("h4", "Block " + block.code), settings);
-    heading.append(titleRow, equipment, summary, occupancy, compliance);
+    heading.append(titleRow, equipment, summary, occupancy, compliance, deadSpace);
     const grid = el("table", undefined, "yard-grid");
     grid.style.setProperty("--yard-slot-count", block.slots);
     grid.setAttribute("aria-label", "Stack grid for block " + block.code);
@@ -1458,9 +1467,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
     head.append(columns);
 
-    const view = {block, equipment, summary, occupancy, compliance, tiles: [], focusIndex: 0};
+    const view = {block, equipment, summary, occupancy, compliance, deadSpace, tiles: [], focusIndex: 0};
     updateBlockEquipment(view);
     updateBlockSummary(view);
+    updateBlockDeadSpace(view);
     const rows = el("tbody");
     for (let row = 0; row < block.rows; row++) {
       const line = el("tr");
@@ -1709,6 +1719,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       affected.block.equipment_codes = codes;
       updateBlockEquipment(affected);
     }
+    if (placed.dead_space) updateBlockDeadSpace(view, placed.dead_space);
     for (const stack of placed.updated_stacks ?? placed.stacks) {
       const index = (stack.row - 1) * block.slots + stack.slot - 1;
       block.occupied_tiers += stack.tiers.length - block.stacks[index].tiers.length;

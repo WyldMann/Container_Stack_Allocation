@@ -22,7 +22,7 @@ from repository.branch_repository import BranchDirectory
 from utils import parse_optional_finite_float, strGeneralize
 
 from .scenario import inbound_queue_row
-from .yard_view import block_equipment_codes, location_view, stack_view, stacking_start_view
+from .yard_view import block_dead_space, block_equipment_codes, location_view, stack_view, stacking_start_view
 
 USE_CURRENT_SUGGESTION = object()
 
@@ -125,6 +125,7 @@ def _apply_shift_order(yard, container_id, order):
     source_placement = {**source, "stacks": [stack_view(stack, row + 1, stack.getCoords()[2] + 1)
                                              for stack in footprint],
                         "removed": True, "container_id": container_id,
+                        "dead_space": block_dead_space(yard, source_block),
                         "parameter_compliance": source_block.parameterCompliance()}
     placement = _placement_view(yard, container, proposal, equipment)
     if equipment_block is not block:
@@ -279,6 +280,7 @@ def _placement_view(yard, container, proposal, equipment):
         "container_id": container.getId(),
         "equipment": equipment.getCode() if equipment is not None else None,
         "parameter_compliance": block.parameterCompliance(),
+        "dead_space": block_dead_space(yard, block),
         "stacks": [
             stack_view(yard.getStack(block_id, row, slot), row + 1, slot + 1)
             for block_id, row, slot in proposal.footprint
