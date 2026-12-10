@@ -82,6 +82,7 @@ const clusterSearchPaths = {
   reward: {radius: "heuristic.size_cluster_reward_radius", cutoff: "heuristic.enable_size_cluster_reward_cutoff", inputMode: "decimal"},
   penalty: {radius: "heuristic.size_cluster_penalty_radius", cutoff: "heuristic.enable_size_cluster_penalty_cutoff", inputMode: "numeric"},
 };
+const clusterSizeMultipliers = [20, 40].map(size => ({size, path: `heuristic.size_cluster_${size}ft_multiplier`}));
 const placementGroups = [
   {title: "Candidate selection", options: {
     [scanOrderPath]: ["Scan order",
@@ -171,8 +172,8 @@ const placementGroups = [
       "Use this score when the serving equipment is outside the block."]
   }},
   {title: "Container size clustering", graph: "cluster",
-  description: "Encourages compact groups of same-size containers and separation between different sizes.",
-  formulaText: "Clustering multiplier = same-size reward × different-size penalty",
+  description: "Set the strength for each incoming size. Use 0 to turn clustering off, 1 for standard strength, or positive values below or above 1 for weaker or stronger clustering.",
+  formulaText: "Clustering multiplier = (same-size reward × different-size penalty) raised to the size multiplier",
   sections: [
     {title: "Same-size reward", style: "reward", formula: "bₛ · S / (S + pₛ)",
       description: "Favors placements on or near same-size stacks.",
@@ -189,6 +190,7 @@ const placementGroups = [
         "heuristic.hl_size_cluster_penalty_distance",
         "heuristic.size_cluster_penalty_bias", "heuristic.size_cluster_penalty_prior"]}
   ], options: {
+    ...Object.fromEntries(clusterSizeMultipliers.map(({size, path}) => [path, [`${size} ft multiplier`]])),
     "heuristic.enable_size_cluster_reward": ["Enable same-size reward",
       "Reward matching stacks below or nearby. Off gives a neutral reward of 1× and keeps these settings for later."],
     "heuristic.enable_size_cluster_penalty": ["Enable different-size penalty",
@@ -348,12 +350,15 @@ function omittedTomlPath(kind, [root, key]) {
 function addPlacementOption(rows, path, row, control) {
   const [label, description] = placementOptions[path];
   const options = rows.get(path) ?? [];
-  const help = el("p", description, "placement-help");
-  help.id = "placement-" + path.replace(".", "-") + "-" + options.length;
   row.firstElementChild.textContent = label;
-  control.setAttribute("aria-describedby", help.id);
   const option = el("div", undefined, "placement-option");
-  option.append(row, help);
+  option.append(row);
+  if (description) {
+    const help = el("p", description, "placement-help");
+    help.id = "placement-" + path.replace(".", "-") + "-" + options.length;
+    control.setAttribute("aria-describedby", help.id);
+    option.append(help);
+  }
   options.push(option);
   rows.set(path, options);
   return option;
@@ -1204,12 +1209,15 @@ function addReachStackerHeightSettings(rows, fields, sources, {start, prefix, su
   }
 }
 
-function addClusterSearchSettings(rows, fields, sources, inline, {start, prefix, suffix, qualified}) {
+function addClusterSettings(rows, fields, sources, inline, {start, prefix, suffix, qualified}) {
   const defaultRadius = inline.get("heuristic.size_cluster_radius") ?? "3";
-  const settings = Object.values(clusterSearchPaths).flatMap(({radius, cutoff, inputMode}) => [
-    {path: radius, defaultValue: defaultRadius, inputMode},
-    {path: cutoff, defaultValue: "true", boolean: true},
-  ]);
+  const settings = [
+    ...clusterSizeMultipliers.map(({path}) => ({path, defaultValue: "1.0", inputMode: "decimal"})),
+    ...Object.values(clusterSearchPaths).flatMap(({radius, cutoff, inputMode}) => [
+      {path: radius, defaultValue: defaultRadius, inputMode},
+      {path: cutoff, defaultValue: "true", boolean: true},
+    ])
+  ];
   for (const {path, defaultValue, boolean, inputMode} of settings) {
     if (rows.has(path)) continue;
     const source = sources.get(path);
@@ -1284,7 +1292,7 @@ function showToml(kind, text, loadedFrom) {
   let heuristicStart = 0;
   let scanOrderSource;
   const inlineInsertions = new Map();
-  const clusterSearchSources = new Map();
+  const clusterSources = new Map();
   const heavyContainerSources = new Map();
   let sideAccessSource;
   const reachHeightSources = new Map();
@@ -1374,6 +1382,11 @@ function showToml(kind, text, loadedFrom) {
         }
         if (knownOption && heavyContainerPaths.has(optionPath)) {
           heavyContainerSources.set(optionPath, {start, end: start + value.length, value});
+          offset = statementStart = lineEnd + 1;
+          continue;
+        }
+        if (knownOption && clusterSizeMultipliers.some(({path}) => path === optionPath)) {
+          clusterSources.set(optionPath, {start, end: start + value.length, value});
           offset = statementStart = lineEnd + 1;
           continue;
         }
@@ -1467,8 +1480,9 @@ function showToml(kind, text, loadedFrom) {
           if (heavyContainerPaths.has(path)) heavyContainerSources.set(path, range);
           if (path === reachStackerSideAccessPath) sideAccessSource = range;
           if (reachHeightPaths.includes(path)) reachHeightSources.set(path, range);
-          if (Object.values(clusterSearchPaths).some(({radius, cutoff}) => path === radius || path === cutoff)) {
-            clusterSearchSources.set(path, range);
+          if (clusterSizeMultipliers.some(setting => path === setting.path) ||
+              Object.values(clusterSearchPaths).some(({radius, cutoff}) => path === radius || path === cutoff)) {
+            clusterSources.set(path, range);
           }
         });
       }
@@ -1508,7 +1522,7 @@ function showToml(kind, text, loadedFrom) {
     addCandidateSelection(placementRows, fields, scanOrderSource, heuristicInsertion);
     addHeavyContainerSettings(placementRows, fields, heavyContainerSources, feasibilityInsertion, heuristicInsertion);
     if (!inlineHeuristic) addMissingHeuristicScores(placementRows, fields, source, heuristicStart, legacyFallbackScore, inlinePlacement);
-    addClusterSearchSettings(placementRows, fields, clusterSearchSources, inlinePlacement, heuristicInsertion);
+    addClusterSettings(placementRows, fields, clusterSources, inlinePlacement, heuristicInsertion);
     fields.sort((a, b) => a.start - b.start || a.end - b.end);
     updateRuleControls(ruleControls, placementRows);
     updatePlacementDependencies(placementRows);

@@ -64,6 +64,27 @@ class SizeClusteringTests(unittest.TestCase):
         evidence = 2 ** (-2 / 1.5)
         self.assertAlmostEqual(multiplier, 2 ** (evidence / (evidence + 2)))
 
+    def test_incoming_size_multiplier_scales_each_clustering_term(self):
+        self.occupy(1, 3, '20')
+        self.occupy(3, 3, '40')
+        coordinate = ('A', 2, 3, 0)
+        for reward, penalty in ((True, False), (False, True), (True, True)):
+            terms = dict(enable_size_cluster_reward=reward, enable_size_cluster_penalty=penalty)
+            for size, weight in (('20', 2.0), ('40', 0.5)):
+                with self.subTest(size=size, reward=reward, penalty=penalty):
+                    container = self.container(size)
+                    self.yard.model = HeuristicModel(HeuristicSettings(**terms))
+                    standard = self.cluster(container, coordinate)
+                    self.assertNotEqual(standard, 1.0)
+                    self.yard.model = HeuristicModel(HeuristicSettings(
+                        **terms, size_cluster_20ft_multiplier=2.0, size_cluster_40ft_multiplier=0.5,
+                    ))
+                    self.assertAlmostEqual(self.cluster(container, coordinate), standard ** weight)
+                    self.yard.model = HeuristicModel(HeuristicSettings(
+                        **terms, **{f'size_cluster_{size}ft_multiplier': 0},
+                    ))
+                    self.assertEqual(self.cluster(container, coordinate), 1.0)
+
     def test_forty_foot_reward_favors_aligned_rows_at_equal_footprint_gap(self):
         for row, anchor, center_distance in ((1, 3, 1), (3, 3, 1), (2, 1, 2), (2, 5, 2)):
             with self.subTest(row=row, anchor=anchor):

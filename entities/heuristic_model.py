@@ -80,7 +80,7 @@ class HeuristicModel:
 
     def sizeCluster(self, container: Container, block: Block,
                     coordinate: tuple[str,int,int,int]) -> float:
-        """Multiply independent same-size reward and different-size penalty.
+        """Apply the incoming size's weight to the combined clustering exponent.
 
         Count stacks independently of height and paired 40-ft slots only once.
         Apply search radii to the closest footprint cells and decay to the centers.
@@ -89,9 +89,14 @@ class HeuristicModel:
         if not self.enable_size_cluster:
             return 1.0
 
+        container_size = container.getContSize()
+        size_multiplier = (self.settings.size_cluster_40ft_multiplier if container_size == '40'
+                           else self.settings.size_cluster_20ft_multiplier)
+        if size_multiplier == 0:
+            return 1.0
+
         rows = block.getSlots()
         _, candidate_row, candidate_slot, tier = coordinate
-        container_size = container.getContSize()
         candidate_slots = (candidate_slot - 1, candidate_slot) if container_size == '40' else (candidate_slot,)
         candidate_center = (candidate_slots[0] + candidate_slots[-1]) / 2
         reward_radius = self.size_cluster_reward_radius if self.settings.enable_size_cluster_reward_cutoff else None
@@ -148,7 +153,7 @@ class HeuristicModel:
         reward_exponent = self.size_cluster_reward_bias * (same / (same + self.size_cluster_reward_prior))
         penalty_exponent = self.size_cluster_penalty_bias * (other / (other + self.size_cluster_penalty_prior))
         # Combining exponents avoids overflow in large, offsetting terms.
-        return 2 ** (reward_exponent - penalty_exponent)
+        return 2 ** ((reward_exponent - penalty_exponent) * size_multiplier)
 
     @staticmethod
     def decayFormula(lambda_: float, variable:float) -> float:

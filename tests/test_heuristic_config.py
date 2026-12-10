@@ -66,6 +66,10 @@ class HeuristicConfigTests(unittest.TestCase):
         self.assertTrue(settings.enable_size_cluster_reward_cutoff)
         self.assertFalse(settings.enable_size_cluster_penalty)
         self.assertFalse(settings.enable_size_cluster_penalty_cutoff)
+        for size in (20, 40):
+            name = f'size_cluster_{size}ft_multiplier'
+            self.assertEqual(document[name], 1.0)
+            self.assertEqual(getattr(settings, name), 1.0)
 
     def test_unknown_options_and_wrong_section_type_are_rejected(self):
         for text in ('[heuristic]\nunknown = 1\n', 'heuristic = false\n'):
@@ -113,6 +117,7 @@ class HeuristicConfigTests(unittest.TestCase):
                 if field.name not in (
                     'size_cluster_reward_radius',
                     'size_cluster_bias', 'size_cluster_reward_bias', 'size_cluster_penalty_bias',
+                    'size_cluster_20ft_multiplier', 'size_cluster_40ft_multiplier',
                     'unreachable_destination_multiplier',
                     'occupied_access_loss_weight', 'future_access_loss_weight',
                     'unsafe_stacking_multiplier', 'overcapacity_tier_multiplier',

@@ -442,6 +442,52 @@ test("Container Weight nests weight difference and saves heavy container setting
   assert.ok(await weight.evaluate(element => element.scrollWidth <= element.clientWidth));
 });
 
+test("container size clustering edits and previews independent size multipliers", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
+  const cluster = page.getByRole("group", {name: "Container size clustering", exact: true});
+  const twenty = cluster.getByRole("textbox", {name: "20 ft multiplier"});
+  const forty = cluster.getByRole("textbox", {name: "40 ft multiplier"});
+  const size = cluster.getByRole("combobox", {name: "Incoming size"});
+  const graph = cluster.locator(".placement-graph-note");
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const load = async (name, text) => {
+    await page.locator("#load-config").setInputFiles({name, mimeType: "application/toml", buffer: Buffer.from(text)});
+    await feedback(page, `Loaded ${name}.`).waitFor();
+  };
+
+  assert.equal(await twenty.inputValue(), "1.0");
+  assert.equal(await forty.inputValue(), "1.0");
+  await forty.fill("2.0");
+  await graph.getByText(/Matching support at distance 0 · 1\.587×/).waitFor();
+  await size.selectOption("20");
+  await graph.getByText(/Matching support at distance 0 · 1\.26×/).waitFor();
+  await twenty.fill("0");
+  await graph.getByText("Clustering is off for 20 ft containers · 1× for any neighbor.").waitFor();
+  const edited = await config();
+  assert.match(edited, /^size_cluster_20ft_multiplier = 0$/m);
+  assert.match(edited, /^size_cluster_40ft_multiplier = 2\.0$/m);
+  await load("edited-clustering.toml", edited);
+  assert.equal(await twenty.inputValue(), "0");
+  assert.equal(await forty.inputValue(), "2.0");
+
+  const legacy = "heuristic = {}\n";
+  await load("legacy-clustering.toml", legacy);
+  assert.equal(await config(), legacy);
+  await twenty.fill("0.5");
+  await forty.fill("1.25");
+  const inline = "heuristic = {size_cluster_20ft_multiplier = 0.5, size_cluster_40ft_multiplier = 1.25}\n";
+  assert.equal(await config(), inline);
+  await load("inline-clustering.toml", inline);
+  assert.equal(await twenty.inputValue(), "0.5");
+  assert.equal(await forty.inputValue(), "1.25");
+  await button(page, "Generate preview").click();
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await page.setViewportSize({width: 375, height: 800});
+  assert.ok(await cluster.evaluate(element => element.scrollWidth <= element.clientWidth));
+});
+
 test("scan order switch writes the selected mode into the preview TOML", async t => {
   const page = await openPreview(t, 1);
   await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);

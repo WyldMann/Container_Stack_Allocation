@@ -153,7 +153,11 @@ the selected sides for later.
 - Same-size reward: `2 ** (size_cluster_reward_bias * S / (S + size_cluster_reward_prior))`.
 - Different-size penalty: `2 ** (-size_cluster_penalty_bias * O / (O + size_cluster_penalty_prior))`.
 
-The clustering multiplier is reward × penalty. `S` sums
+The clustering multiplier is `(reward * penalty) ** size_multiplier`. Set
+`size_cluster_20ft_multiplier` and `size_cluster_40ft_multiplier` to control
+clustering strength for each incoming size. Both default to `1`. Use `0` to
+turn clustering off for that size, a value between `0` and `1` to weaken it,
+or a value above `1` to strengthen it. `S` sums
 `2 ** (-distance / hl_size_cluster_reward_distance)` for occupied matching
 stacks within `size_cluster_reward_radius`. `O` sums
 `2 ** (-distance / hl_size_cluster_penalty_distance)` for occupied
@@ -173,7 +177,8 @@ to apply that term's distance decay throughout the block.
 Each distance half-influence value must be positive.
 The green reward panel and brown penalty panel have separate controls and
 formula labels, with both effects shown in the shared graph below.
-The graph puts footprint gaps and cutoffs on the horizontal axis. A single
+Choose the incoming size in the graph to preview its weighted reward and
+penalty. The graph puts footprint gaps and cutoffs on the horizontal axis. A single
 positive cutoff is centered on the axis. The curves use
 center-distance weights for stacks aligned across rows. Dots mark aligned
 examples at gaps of one and two where those gaps are in range. The notes

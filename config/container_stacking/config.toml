@@ -81,6 +81,11 @@ min_value = 0.001
 # Mass-compatibility score when either container's mass is unknown.
 no_delta_container_mass_value = 0.1
 
+# Clustering multiplier = (same-size reward * different-size penalty) ** size multiplier.
+# Use the incoming container's size. Zero turns clustering off for that size.
+size_cluster_20ft_multiplier = 1.0
+size_cluster_40ft_multiplier = 1.0
+
 # Same-size reward = 2 ** (bias * S / (S + prior)).
 # S is the distance-weighted total of occupied same-size stacks.
 # A same-size container directly underneath contributes once at distance 0.
@@ -111,4 +116,3 @@ hl_size_cluster_penalty_distance = 0.5
 size_cluster_penalty_prior = 0.5
 # Penalty approaches 2 ** (-bias). Zero disables only the penalty.
 size_cluster_penalty_bias = 1.0
-# Clustering multiplier = same-size reward * different-size penalty.

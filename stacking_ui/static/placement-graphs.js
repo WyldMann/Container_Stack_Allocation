@@ -225,8 +225,9 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
         specials: [["Outside block", number("equipment_outside_block_fallback_score", fallback)]],
         note: "Zero distance " + score(peak) + " · Half-score distance " + score(peak / 2)};
     }},
-    cluster: {axis: "Closest-footprint gap to one stack (yard grid units)", calculate() {
+    cluster: {title: "Clustering", axis: "Closest-footprint gap to one stack (yard grid units)", calculate(size) {
       const legacyOn = flag("heuristic.enable_size_cluster", true);
+      const weight = number(`size_cluster_${size}ft_multiplier`, 1, 0);
       const neighbors = [
         {term: "reward", name: "Same-size reward", sign: 1, style: ""},
         {term: "penalty", name: "Different-size penalty", sign: -1, style: "other"}
@@ -241,7 +242,7 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
           half: on ? number("hl_size_cluster_" + term + "_distance", () => number("hl_size_cluster_distance", 1.5)) : 1,
           prior: on ? number("size_cluster_" + term + "_prior", () => number("size_cluster_prior", 2)) : 1};
       });
-      const active = neighbors.filter(neighbor => neighbor.bias > 0);
+      const active = neighbors.filter(neighbor => weight > 0 && neighbor.bias > 0);
       const cutoffs = active.filter(({cutoff}) => cutoff).sort((a, b) => a.radius - b.radius);
       const [firstCutoff, secondCutoff] = cutoffs;
       const lastRadius = cutoffs.at(-1)?.radius ?? 0;
@@ -255,14 +256,15 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
       const base = {start: 0, end, ticks};
       const neutralKey = ["Neutral · 1×", "neutral"];
       if (!active.length) {
-        const state = neighbors.every(neighbor => !neighbor.on) ? "Reward and penalty switches are off" :
-          "Reward and penalty effects are off";
+        const state = weight === 0 ? `Clustering is off for ${size} ft containers` :
+          neighbors.every(neighbor => !neighbor.on) ? "Reward and penalty switches are off" :
+            "Reward and penalty effects are off";
         return {...base, lines: [series([[0, 1], [end, 1]], "neutral")], keys: [neutralKey],
           note: state + " · 1× for any neighbor."};
       }
       const factor = (distance, {bias, half, prior, sign}) => {
         const evidence = 2 ** (-distance / half);
-        return 2 ** (sign * bias * (evidence / (evidence + prior)));
+        return 2 ** (sign * bias * (evidence / (evidence + prior)) * weight);
       };
       const reward = neighbors[0];
       const supportReward = factor(0, reward);
@@ -288,7 +290,7 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
         if (term === "reward" && curveStart === 1) {
           points.unshift(...sample(0, 1, at, 20).slice(0, -1));
         }
-        const alignment = term === "reward" ? "Aligned 40 ft" : "Aligned 20 and 40 ft";
+        const alignment = term === "reward" ? `Aligned ${size} ft` : "Aligned 20 and 40 ft";
         for (const gap of [1, 2]) {
           if (gap > curveEnd) continue;
           const value = at(gap);
@@ -314,7 +316,7 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
           notes.push(cutoffLabel);
           continue;
         }
-        const examples = term === "reward" ? [["aligned 40 ft", 1], ["side-by-side 40 ft", 2]] :
+        const examples = term === "reward" ? [[`aligned ${size} ft`, 1], [`side-by-side ${size} ft`, size === "40" ? 2 : 1]] :
           [["aligned 20 and 40 ft", Math.hypot(1, 0.5)], ["side-by-side 20 and 40 ft", 1.5]];
         const scores = examples.map(([description, distance]) => description + " " + score(factor(distance, neighbor)));
         notes.push([cutoffLabel, ...scores].join(" · "));
@@ -326,6 +328,19 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
   function create(model) {
     const element = el("figure", undefined, "placement-graph");
     element.append(el("figcaption", model.title ? model.title + " score" : "Score model"));
+    const sizeSelect = model === models.cluster ? el("select") : null;
+    if (sizeSelect) {
+      for (const size of ["20", "40"]) {
+        const option = el("option", `${size} ft`);
+        option.value = size;
+        sizeSelect.append(option);
+      }
+      sizeSelect.value = "40";
+      sizeSelect.addEventListener("change", update);
+      const sizeLabel = el("label", "Incoming size ");
+      sizeLabel.append(sizeSelect);
+      element.append(sizeLabel);
+    }
     const axis = el("div", model.axis, "placement-graph-axis");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("role", "img");
@@ -343,7 +358,7 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
 
     function update() {
       try {
-        const next = model.calculate();
+        const next = model.calculate(sizeSelect?.value);
         const values = [...next.lines.flatMap(line => line.points), ...(next.markers ?? []), ...(next.specials ?? [])];
         if (values.some(([, value]) => !Number.isFinite(value))) throw new Error("These settings exceed the chart’s numeric range.");
         data = next;

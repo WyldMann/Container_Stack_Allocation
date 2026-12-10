@@ -151,6 +151,8 @@ class HeuristicSettings:
     enable_size_cluster_penalty_cutoff: bool = True
     enable_size_cluster_reward_cutoff: bool = True
     heavy_container_penalty_multiplier: float = 0.5
+    size_cluster_20ft_multiplier: float = 1.0
+    size_cluster_40ft_multiplier: float = 1.0
 
     def __post_init__(self) -> None:
         if self.stacking_safety_limit_multiplier is None:
@@ -220,6 +222,7 @@ class HeuristicSettings:
                     raise ValueError(f"{name} must be between 0 and 1.")
             elif name in (
                 "size_cluster_bias", "size_cluster_reward_bias", "size_cluster_penalty_bias",
+                "size_cluster_20ft_multiplier", "size_cluster_40ft_multiplier",
                 "occupied_access_loss_weight",
                 "future_access_loss_weight", "no_delta_container_mass_value",
                 "heavier_container_fallback_score",
