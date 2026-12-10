@@ -139,7 +139,9 @@ def plan_container_shift(
         if move_id == container_id or move_id not in yard.containers or type(occurrence) is not int or occurrence < 1:
             raise ValueError("Choose equipment for a valid shift move.")
         equipment = yard._resolve_forced_equipment(code)
-        if yard.getBlockByID(equipment.getCoords()[0]).getBranch() != block.getBranch():
+        source_id = equipment.getCoords()[0]
+        branch_id = yard.getBlockByID(source_id).getBranch() if source_id else equipment.yard_branch
+        if branch_id != block.getBranch():
             raise ValueError("Shift equipment must be in the target container's branch.")
         overrides[move_id, occurrence] = equipment
 
@@ -198,7 +200,7 @@ def _make_plan(
 
 
 def shift_equipment_for_block(yard: Yard, block: Block) -> list[Equipment]:
-    """List located equipment that can work in the block, before checking a specific pickup."""
+    """List equipment that can work in the block, before checking a specific pickup."""
     policy = yard.border_access_policies.get(block.getId(), BlockBorderAccessPolicy())
     has_ground_entry = policy.above or policy.below or policy.left or policy.right
     candidates = []
@@ -207,9 +209,12 @@ def shift_equipment_for_block(yard: Yard, block: Block) -> list[Equipment]:
         candidates.append(rtg)
     if has_ground_entry:
         for loader in yard.master_loaders:
-            source = yard.blocks_by_id.get(loader.getCoords()[0])
-            if source is not None and source.getBranch() == block.getBranch() and source.getLoaders().count(loader) == 1:
+            source_id = loader.getCoords()[0]
+            if not source_id and loader.yard_branch == block.getBranch():
                 candidates.append(loader)
+            elif source := yard.blocks_by_id.get(source_id):
+                if source.getBranch() == block.getBranch() and source.getLoaders().count(loader) == 1:
+                    candidates.append(loader)
     return candidates
 
 
@@ -222,8 +227,10 @@ def _preferred_equipment(block: Block, candidates: list[Equipment]) -> list[Equi
             profile = "reach_stacker" if machine.is_reach_stacker else "loader"
             # Equipment with the same capabilities can use the same modeled routes.
             prior = profiles.get(profile)
-            key = (machine.getCoords()[0] != block.getId(), machine.getCode())
-            if prior is None or key < (prior.getCoords()[0] != block.getId(), prior.getCode()):
+            source_id = machine.getCoords()[0]
+            key = (source_id != block.getId(), not source_id, machine.getCode())
+            prior_source_id = prior.getCoords()[0] if prior is not None else ""
+            if prior is None or key < (prior_source_id != block.getId(), not prior_source_id, prior.getCode()):
                 profiles[profile] = machine
     return list(profiles.values())
 
@@ -278,8 +285,11 @@ class _ShiftPlanner:
         self.assignment_yard.blocks_by_code = {
             (block.getBranch(), block.getCode()): block for block in self.blocks.values()
         }
+        branch_id = self.blocks[self.target.block_id].getBranch()
         self.assignment_yard.master_loaders = [
-            loader for loader in self.yard.master_loaders if loader.getCoords()[0] in self.blocks
+            loader for loader in self.yard.master_loaders
+            if loader.getCoords()[0] in self.blocks
+            or (not loader.getCoords()[0] and loader.yard_branch == branch_id)
         ]
         self.target_stacks = self._footprint(self.target)
         self.layout_detached = True

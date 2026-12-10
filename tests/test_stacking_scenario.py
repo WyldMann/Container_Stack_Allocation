@@ -1659,9 +1659,10 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(assigned["counts"]["master_equipment"], 2)
         self.assertEqual(assigned["yard_map"]["equipment_codes"], ["RTG1", "SPARE"])
         self.assertEqual(assigned["yard_map"]["blocks"][0]["equipment_codes"], ["RTG1"])
-        self.assertEqual(assigned["yard_map"]["ground_equipment_codes"], [])
+        self.assertEqual(assigned["yard_map"]["ground_equipment_codes"], ["SPARE"])
         self.assertEqual(other["counts"]["master_equipment"], 0)
         self.assertEqual(other["yard_map"]["equipment_codes"], [])
+        self.assertEqual(other["yard_map"]["ground_equipment_codes"], [])
         self.assertEqual(other["yard_map"]["blocks"][0]["equipment_codes"], [])
 
     def test_shared_master_equipment_does_not_warn_for_other_branches(self):

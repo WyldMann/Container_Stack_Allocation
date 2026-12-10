@@ -268,7 +268,7 @@ class BadYardData:
         loader_selected: bool = False,
         loader: Loader | None = None,
         forced_loader: Loader | None = None,
-        twenty_foot_side_access: bool = False,
+        master_loaders=(),
     ) -> PlacementProposal:
         self.validateInboundContainer(container, registered_containers)
         try:
@@ -291,7 +291,10 @@ class BadYardData:
             loader_selected=loader_selected,
             loader=loader,
             forced_loader=forced_loader,
-            twenty_foot_side_access=twenty_foot_side_access,
+            twenty_foot_side_access=any(
+                item.twenty_foot_side_access and item.canWorkInBranch(block.getBranch())
+                for item in master_loaders
+            ),
         )
         if not result.feasible:
             raise PlacementRejected(
@@ -324,14 +327,15 @@ class BadYardData:
         *,
         blocks_by_id,
         master_loaders,
-    ) -> tuple[Block, Block]:
+    ) -> tuple[Block | None, Block]:
         if not isinstance(equipment, (RTG, Loader)):
             raise TypeError("Unsupported equipment type.")
         block_id, row_index, slot_index = coordinates
         if type(row_index) is not int or type(slot_index) is not int:
             raise ValueError("Equipment row and slot must be integers.")
 
-        source = blocks_by_id[equipment.getCoords()[0]]
+        source_id = equipment.getCoords()[0]
+        source = blocks_by_id[source_id] if source_id or isinstance(equipment, RTG) else None
         destination = blocks_by_id[block_id]
         if isinstance(equipment, RTG):
             if source.getRTG() is not equipment:
@@ -341,7 +345,12 @@ class BadYardData:
         else:
             if equipment not in master_loaders:
                 raise ValueError("Loader is not registered in this yard.")
-            if source.getLoaders().count(equipment) != 1:
+            if not equipment.canWorkInBranch(destination.getBranch()):
+                raise ValueError("Yard equipment can only work in its assigned branch.")
+            if source is None:
+                if any(equipment in block.getLoaders() for block in blocks_by_id.values()):
+                    raise ValueError("Loader source-block registration is inconsistent.")
+            elif source.getLoaders().count(equipment) != 1:
                 raise ValueError("Loader source-block registration is inconsistent.")
             if source is not destination and equipment in destination.getLoaders():
                 raise ValueError(
@@ -373,7 +382,7 @@ class BadYardData:
             loader_selected=loader is not None,
             loader=loader,
             forced_loader=loader if equipment_only else None,
-            twenty_foot_side_access=any(item.twenty_foot_side_access for item in master_loaders),
+            master_loaders=master_loaders,
         )
         if equipment is None:
             if master_loaders or any(block.getRTG() is not None for block in blocks_by_id.values()):

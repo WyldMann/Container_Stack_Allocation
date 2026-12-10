@@ -367,7 +367,9 @@ for the current preview. Generating a fresh preview restores CSV order.
 Inbound records without branch coordinates
 are included in each selected branch, matching the current importer. An
 equipment-free yard can run with null equipment and a neutral equipment-distance
-multiplier; no equipment is moved. Blocks without equipment are flagged in the
+multiplier. Mobile equipment assigned to the yard is available before it has a
+block location. Its first completed move sets its location in the simulation.
+Blocks without equipment are flagged in the
 preview. Existing import warnings and errors appear there too.
 
 "Source rows" counts the uploaded records. "Loaded records" counts the result

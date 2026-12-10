@@ -154,14 +154,38 @@ class EquipmentMovementTests(unittest.TestCase):
                 if trace is not None:
                     self.assertEqual(trace["rejections"]["no_available_equipment"], 6)
 
-    def test_unknown_or_unlocated_forced_equipment_rejects_assignment(self):
-        self.yard.inputEquipment([dict(equipment_code="UNLOCATED", equipment_type="SL", branch_id="BR")], {})
-        for code in ("UNKNOWN", "UNLOCATED"):
-            with self.subTest(code=code):
-                with self.assertRaisesRegex(PlacementRejected, "not registered in this yard"):
-                    self.yard.assign_and_place(make_container(container_size="20"), forced_equipment_code=code)
-                self.assertEqual(self.yard.containers, {})
-                self.assertEqual(self.loader.getCoords(), ("A", 0, 0))
+    def test_unknown_forced_equipment_rejects_assignment(self):
+        with self.assertRaisesRegex(PlacementRejected, "not registered in this yard"):
+            self.yard.assign_and_place(make_container(container_size="20"), forced_equipment_code="UNKNOWN")
+        self.assertEqual(self.yard.containers, {})
+        self.assertEqual(self.loader.getCoords(), ("A", 0, 0))
+
+    def test_yard_equipment_gets_a_location_on_first_placement(self):
+        block = dict(block_id="A", block_code="A", row_count="2", slot_count="3",
+                     max_tier="3", pos_x="0", pos_y="0")
+        yard = Yard(
+            [block | dict(branch_id="BR"), block | dict(branch_id="OTHER", block_id="B")],
+            equipment_input=[dict(equipment_code=kind, equipment_type=kind, branch_id="BR")
+                             for kind in ("RS", "SL", "RTG")],
+        )
+        destination = yard.getBlockByID("A")
+        self.assertEqual(destination.getLoaders(), [])
+        self.assertIsNone(destination.getRTG())
+        self.assertFalse(yard.canServeBlock(yard.getBlockByID("B")))
+
+        container = make_container(container_size="20")
+        recommended = yard.assignContainer(container)
+        self.assertEqual(recommended.getBestCoordinate()[0], "A")
+        self.assertEqual(recommended.getBestEquipment().getCode(), "RS")
+        result = yard.assignContainer(container, forced_equipment_code="SL")
+        loader = result.getBestEquipment()
+        self.assertEqual(loader.getCoords(), ("", -1, -1))
+        self.assertEqual(destination.getLoaders(), [])
+        yard.placeContainerWithAssignResult(result)
+        self.assertEqual(loader.getCoords(), result.getBestCoordinate()[:3])
+        self.assertEqual(destination.getLoaders(), [loader])
+        with self.assertRaisesRegex(ValueError, "assigned branch"):
+            yard.moveEquipment(loader, ("B", 0, 0))
 
 
 if __name__ == "__main__":

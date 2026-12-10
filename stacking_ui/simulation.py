@@ -105,7 +105,7 @@ def _apply_shift_order(yard, container_id, order):
     coordinates = (block.getId(), location["row"] - 1, location["slot"] - 1, location["tier"] - 1)
     from_proposal = PlacementProposal(source_block.getId(), row, slot, tier, container.getContSize())
     proposal = PlacementProposal(*coordinates, container.getContSize())
-    equipment_block = yard.getBlockByID(equipment.getCoords()[0])
+    equipment_block = yard.blocks_by_id.get(equipment.getCoords()[0])
     stacks = [yard.getStack(*position) for position in (*from_proposal.footprint, *proposal.footprint)]
     try:
         with yard._placementTransaction(container, stacks, (equipment, equipment_block, block)):
@@ -114,7 +114,7 @@ def _apply_shift_order(yard, container_id, order):
                 container, block, proposal.row_index, proposal.slot_index,
                 border_policy=yard.border_access_policies.get(block.getId()),
                 loader=loader, forced_loader=loader if equipment_only else None,
-                twenty_foot_side_access=yard.hasReachStacker(), require_destination_access=True,
+                twenty_foot_side_access=yard.hasReachStacker(block), require_destination_access=True,
             )
             if feasible.coordinates != coordinates:
                 raise SimulationError(f"{container_id} can no longer use its planned staging slot.")
@@ -128,7 +128,9 @@ def _apply_shift_order(yard, container_id, order):
                         "parameter_compliance": source_block.parameterCompliance()}
     placement = _placement_view(yard, container, proposal, equipment)
     if equipment_block is not block:
-        placement["equipment_updates"] = {item.getId(): block_equipment_codes(item) for item in (equipment_block, block)}
+        placement["equipment_updates"] = {
+            item.getId(): block_equipment_codes(item) for item in (equipment_block, block) if item is not None
+        }
     return source_placement, placement
 
 
@@ -890,7 +892,7 @@ class Simulation:
         if source_id is not None and outcome["placement"] is not None and source_id != proposal.block_id:
             outcome["placement"]["equipment_updates"] = {
                 block_id: block_equipment_codes(yard.getBlockByID(block_id))
-                for block_id in (source_id, proposal.block_id)
+                for block_id in (source_id, proposal.block_id) if block_id
             }
         self.last_steps[branch_code] = outcome
         self.invalidate_suggestion(branch_code)

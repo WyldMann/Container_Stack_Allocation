@@ -23,9 +23,16 @@ class RTG(Equipment):
         super().__init__(equipment_code,coordinates)
 
 class Loader(Equipment):
-    def __init__(self,equipment_code:str,coordinates:tuple[str,int,int], *, equipment_type: str = "") -> None:
+    def __init__(
+        self, equipment_code: str, coordinates: tuple[str, int, int] = ("", -1, -1), *,
+        equipment_type: str = "", yard_branch: str = "",
+    ) -> None:
         super().__init__(equipment_code,coordinates)
         self.equipment_type = equipment_type.strip().upper()
+        self.yard_branch = yard_branch
+
+    def canWorkInBranch(self, branch_id: str) -> bool:
+        return not self.yard_branch or self.yard_branch == branch_id
 
     @property
     def is_reach_stacker(self) -> bool:

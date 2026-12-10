@@ -513,7 +513,10 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   const equipmentPicker = el("select");
   equipmentPicker.setAttribute("aria-label", "Suggested assignment equipment");
   equipmentPicker.hidden = true;
-  const equipmentCodes = [...new Set(branch.yard_map.blocks.flatMap(block => block.equipment_codes ?? []))].sort();
+  const equipmentCodes = [...new Set([
+    ...branch.yard_map.ground_equipment_codes,
+    ...branch.yard_map.blocks.flatMap(block => block.equipment_codes ?? [])
+  ])].sort();
   assignmentHeading.append(heading, equipmentPicker);
   const status = el("p");
   status.setAttribute("role", "status");
