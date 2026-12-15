@@ -23,6 +23,10 @@ FACTOR_SWITCHES = (
     'enable_delta_container_mass', 'enable_equipment_distance', 'enable_size_cluster',
     'enable_size_cluster_reward', 'enable_size_cluster_penalty', 'enable_block_stacking_start',
     'enable_size_cluster_penalty_cutoff', 'enable_size_cluster_reward_cutoff',
+    'enable_size_cluster_reward_row', 'enable_size_cluster_reward_slot',
+    'enable_size_cluster_penalty_row', 'enable_size_cluster_penalty_slot',
+    'enable_size_cluster_reward_row_cutoff', 'enable_size_cluster_reward_slot_cutoff',
+    'enable_size_cluster_penalty_row_cutoff', 'enable_size_cluster_penalty_slot_cutoff',
 )
 
 
@@ -45,31 +49,39 @@ class HeuristicConfigTests(unittest.TestCase):
         self.assertEqual(result.heuristic.w_delta_container_mass, 20)
         self.assertEqual(result.heuristic.size_cluster_radius, 0)
         self.assertEqual(result.heuristic.hl_delta_container_mass, 5000)
+        self.assertEqual(result.heuristic.size_cluster_20ft_multiplier, 0.0)
+        self.assertEqual(result.heuristic.size_cluster_40ft_multiplier, 1.0)
 
     def test_project_file_configures_independent_clustering_terms(self):
         document = tomllib.loads(DEFAULT_CONFIG_FILE.read_text(encoding='utf-8'))['heuristic']
         settings = load_config(DEFAULT_CONFIG_FILE).heuristic
         for term in ('reward', 'penalty'):
-            for parameter in ('radius', 'prior', 'bias'):
-                name = f'size_cluster_{term}_{parameter}'
-                self.assertIn(name, document)
-                self.assertEqual(getattr(settings, name), document[name])
-            name = f'hl_size_cluster_{term}_distance'
-            self.assertIn(name, document)
-            self.assertEqual(getattr(settings, name), document[name])
+            self.assertNotIn(f'size_cluster_{term}_radius', document)
+            self.assertNotIn(f'enable_size_cluster_{term}_cutoff', document)
+            self.assertNotIn(f'enable_size_cluster_{term}', document)
+            for axis in ('row', 'slot'):
+                for suffix in ('', '_cutoff'):
+                    name = f'enable_size_cluster_{term}_{axis}{suffix}'
+                    self.assertEqual(document[name], term == 'reward')
+                    self.assertEqual(getattr(settings, name), document[name])
+                base = f'size_cluster_{term}_{axis}'
+                for key in (f'{base}_distance', f'hl_{base}_distance', f'{base}_bias', f'{base}_prior'):
+                    self.assertIn(key, document)
+                    self.assertEqual(getattr(settings, key), document[key])
+            for key in (f'hl_size_cluster_{term}_distance', f'size_cluster_{term}_bias', f'size_cluster_{term}_prior'):
+                self.assertNotIn(key, document)
         self.assertNotIn('size_cluster_radius', document)
         self.assertNotIn('hl_size_cluster_distance', document)
         self.assertNotIn('size_cluster_prior', document)
         self.assertNotIn('size_cluster_bias', document)
         self.assertNotIn('enable_size_cluster', document)
-        self.assertTrue(settings.enable_size_cluster_reward)
-        self.assertTrue(settings.enable_size_cluster_reward_cutoff)
-        self.assertFalse(settings.enable_size_cluster_penalty)
-        self.assertFalse(settings.enable_size_cluster_penalty_cutoff)
-        for size in (20, 40):
+        model = HeuristicModel(settings)
+        self.assertTrue(model.enable_size_cluster_reward)
+        self.assertFalse(model.enable_size_cluster_penalty)
+        for size, multiplier in ((20, 0.0), (40, 1.0)):
             name = f'size_cluster_{size}ft_multiplier'
-            self.assertEqual(document[name], 1.0)
-            self.assertEqual(getattr(settings, name), 1.0)
+            self.assertEqual(document[name], multiplier)
+            self.assertEqual(getattr(settings, name), multiplier)
 
     def test_unknown_options_and_wrong_section_type_are_rejected(self):
         for text in ('[heuristic]\nunknown = 1\n', 'heuristic = false\n'):
@@ -110,13 +122,16 @@ class HeuristicConfigTests(unittest.TestCase):
             if field.name in (*FACTOR_SWITCHES, 'scan_order', 'stacking_start_axis'):
                 continue
             values = ('true', '"1"', '[]', '-1')
-            if field.name in ('size_cluster_radius', 'size_cluster_penalty_radius'):
+            if field.name in ('size_cluster_radius', 'size_cluster_penalty_radius',
+                              'size_cluster_penalty_row_distance', 'size_cluster_penalty_slot_distance'):
                 values += ('1.5',)
             else:
                 values += ('nan', 'inf', '-inf')
                 if field.name not in (
-                    'size_cluster_reward_radius',
+                    'size_cluster_reward_radius', 'size_cluster_reward_row_distance', 'size_cluster_reward_slot_distance',
                     'size_cluster_bias', 'size_cluster_reward_bias', 'size_cluster_penalty_bias',
+                    'size_cluster_reward_row_bias', 'size_cluster_reward_slot_bias',
+                    'size_cluster_penalty_row_bias', 'size_cluster_penalty_slot_bias',
                     'size_cluster_20ft_multiplier', 'size_cluster_40ft_multiplier',
                     'unreachable_destination_multiplier',
                     'occupied_access_loss_weight', 'future_access_loss_weight',
@@ -185,11 +200,38 @@ class HeuristicConfigTests(unittest.TestCase):
             '[heuristic]\nsize_cluster_reward_bias = 0\nsize_cluster_reward_prior = 0.5\n'
             'size_cluster_penalty_bias = 3\nsize_cluster_penalty_prior = 4\n'
             'size_cluster_reward_radius = 1.5\nsize_cluster_penalty_radius = 5\n'
+            'enable_size_cluster_penalty_cutoff = false\nenable_size_cluster_penalty_slot_cutoff = true\n'
+            'size_cluster_reward_slot_distance = 0\nsize_cluster_penalty_row_distance = 2\n'
             'hl_size_cluster_reward_distance = 0.25\nhl_size_cluster_penalty_distance = 2\n'
         )
         self.assertEqual(settings.heuristic.size_cluster_reward_radius, 1.5)
+        self.assertEqual(settings.heuristic.size_cluster_reward_row_distance, 1.5)
+        self.assertEqual(settings.heuristic.size_cluster_reward_slot_distance, 0)
+        self.assertEqual(settings.heuristic.size_cluster_penalty_row_distance, 2)
+        self.assertEqual(settings.heuristic.size_cluster_penalty_slot_distance, 5)
+        self.assertFalse(settings.heuristic.enable_size_cluster_penalty_row_cutoff)
+        self.assertTrue(settings.heuristic.enable_size_cluster_penalty_slot_cutoff)
         from stacking_ui.configuration import dump_toml
         self.assertEqual(self.load_text(dump_toml(settings.to_document())).heuristic, settings.heuristic)
+
+    def test_axis_scoring_overrides_legacy_term_and_shared_fallbacks(self):
+        loaded = self.load_text(
+            '[heuristic]\nsize_cluster_bias = 3\nsize_cluster_prior = 4\nhl_size_cluster_distance = 5\n'
+            'size_cluster_reward_bias = 2\nsize_cluster_penalty_prior = 1\nhl_size_cluster_reward_distance = 2\n'
+            'size_cluster_reward_slot_bias = 0\nsize_cluster_penalty_row_prior = 0.5\n'
+            'hl_size_cluster_reward_row_distance = 1.5\n'
+        )
+        settings = loaded.heuristic
+        self.assertEqual(settings.size_cluster_reward_slot_bias, 0)
+        self.assertEqual(settings.size_cluster_reward_row_bias, 2)
+        self.assertEqual(settings.size_cluster_penalty_row_bias, 3)
+        self.assertEqual(settings.size_cluster_penalty_row_prior, 0.5)
+        self.assertEqual(settings.size_cluster_penalty_slot_prior, 1)
+        self.assertEqual(settings.size_cluster_reward_row_prior, 4)
+        self.assertEqual(settings.hl_size_cluster_reward_row_distance, 1.5)
+        self.assertEqual(settings.hl_size_cluster_reward_slot_distance, 2)
+        self.assertEqual(settings.hl_size_cluster_penalty_slot_distance, 5)
+        self.assertEqual(parse_config(loaded.to_document()).heuristic, settings)
 
     def test_loader_weights_allow_zero_and_limit_destination_multiplier(self):
         for name in (
@@ -224,7 +266,7 @@ class HeuristicConfigTests(unittest.TestCase):
                     with self.assertRaises(ConfigurationError):
                         self.load_text(f'[heuristic]\n{name} = {value}\n')
             invalid = (0, 1, 1.0, 'false')
-            if name not in ('enable_size_cluster_reward', 'enable_size_cluster_penalty'):
+            if HeuristicSettings.__dataclass_fields__[name].type is bool:
                 invalid += (None,)
             for value in invalid:
                 with self.subTest(name=name, direct_value=value):
@@ -243,6 +285,18 @@ class HeuristicConfigTests(unittest.TestCase):
                     self.assertEqual(getattr(settings.heuristic, f'enable_size_cluster_{term}'), not legacy)
                     self.assertEqual(getattr(settings.heuristic, f'enable_size_cluster_{other}'), legacy)
                     self.assertEqual(parse_config(settings.to_document()).heuristic, settings.heuristic)
+
+    def test_axis_switches_override_only_their_legacy_default(self):
+        loaded = self.load_text(
+            '[heuristic]\nenable_size_cluster = false\nenable_size_cluster_reward = true\n'
+            'enable_size_cluster_reward_slot = false\nenable_size_cluster_penalty_slot = true\n'
+        )
+        settings = loaded.heuristic
+        self.assertTrue(settings.enable_size_cluster_reward_row)
+        self.assertFalse(settings.enable_size_cluster_reward_slot)
+        self.assertFalse(settings.enable_size_cluster_penalty_row)
+        self.assertTrue(settings.enable_size_cluster_penalty_slot)
+        self.assertEqual(parse_config(loaded.to_document()).heuristic, settings)
 
     def test_disabled_factors_still_validate_numeric_settings(self):
         with self.assertRaises(ConfigurationError):
@@ -411,10 +465,11 @@ class ConfiguredHeuristicModelTests(unittest.TestCase):
         coordinate = ('A', 1, 2, 0)
         model = HeuristicModel(HeuristicSettings(
             size_cluster_radius=1, hl_size_cluster_distance=1,
-            size_cluster_prior=4, size_cluster_bias=2,
+            size_cluster_prior=4, size_cluster_bias=2, size_cluster_20ft_multiplier=1.0,
         ))
         self.assertAlmostEqual(model.sizeCluster(container, block, coordinate), 2 ** (2 * 0.5 / 4.5))
-        for settings in (HeuristicSettings(size_cluster_radius=0), HeuristicSettings(size_cluster_bias=0)):
+        for controls in ({'size_cluster_radius': 0}, {'size_cluster_bias': 0}):
+            settings = HeuristicSettings(**controls, size_cluster_20ft_multiplier=1.0)
             with self.subTest(settings=settings):
                 self.assertEqual(HeuristicModel(settings).sizeCluster(container, block, coordinate), 1)
 

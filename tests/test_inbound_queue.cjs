@@ -413,6 +413,50 @@ test("Advanced Settings defaults off and toggles visibility without changing pla
   assert.equal(await advanced.isChecked(), false);
 });
 
+test("weight order filters independently of scoring and preserves fallback values", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
+  const weight = page.getByRole("group", {name: "Container weight difference", exact: true});
+  const reject = weight.getByRole("switch", {name: "Enforce supporting weight limit"});
+  const limit = weight.getByRole("spinbutton", {name: "Supporting weight limit (%)"});
+  const score = weight.getByRole("switch", {name: "Score container weight difference"});
+  const fallback = weight.getByRole("textbox", {name: "Heavier incoming container score"});
+  const peak = weight.getByRole("textbox", {name: "Maximum weight score"});
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  assert.equal(await reject.isChecked(), true);
+  assert.equal(await score.isChecked(), true);
+  assert.match(await config(), /^enable_delta_container_mass = true$/m);
+  assert.equal(await peak.isEnabled(), true);
+  assert.match(await weight.locator(".placement-graph-note").textContent(), /rejected/);
+  assert.equal(await fallback.isDisabled(), true);
+  assert.equal(await weight.locator(".rejected-zone").count(), 1);
+  assert.equal(await limit.inputValue(), "100");
+  await limit.fill("110.5");
+  assert.equal(await fallback.isEnabled(), true);
+  assert.match(await config(), /max_support_weight_percent = 110.5/);
+  assert.match(await weight.locator(".placement-graph-note").textContent(), /110.5%/);
+  await limit.fill("90");
+  assert.equal(await fallback.isDisabled(), true);
+  await reject.uncheck();
+  assert.equal(await limit.isDisabled(), true);
+  await fallback.fill("0.42");
+  assert.equal(await weight.locator(".rejected-zone").count(), 0);
+  assert.match(await config(), /reject_heavier_on_lighter = false/);
+  await reject.check();
+  assert.equal(await fallback.isDisabled(), true);
+  assert.match(await config(), /heavier_container_fallback_score = 0.42/);
+  await score.uncheck();
+  assert.equal(await peak.isDisabled(), true);
+  assert.equal(await reject.isEnabled(), true);
+  await reject.uncheck();
+  assert.equal(await fallback.isDisabled(), true);
+  await score.check();
+  assert.equal(await fallback.inputValue(), "0.42");
+  await button(page, "Generate preview").click();
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+});
+
 test("Container Weight nests weight difference and saves heavy container settings", async t => {
   const page = await openPreview(t, 1);
   await page.locator("#preview-status").getByText("Preview generated.").waitFor();
@@ -480,24 +524,28 @@ test("container size clustering edits and previews independent size multipliers"
     await feedback(page, `Loaded ${name}.`).waitFor();
   };
 
-  assert.equal(await twenty.inputValue(), "1.0");
+  assert.equal(await twenty.inputValue(), "0.0");
   assert.equal(await forty.inputValue(), "1.0");
   await forty.fill("2.0");
   await graph.getByText(/Matching support at distance 0 · 1\.587×/).waitFor();
   await size.selectOption("20");
-  await graph.getByText(/Matching support at distance 0 · 1\.26×/).waitFor();
-  await twenty.fill("0");
   await graph.getByText("Clustering is off for 20 ft containers · 1× for any neighbor.").waitFor();
+  await twenty.fill("1.0");
+  await graph.getByText(/Matching support at distance 0 · 1\.26×/).waitFor();
   const edited = await config();
-  assert.match(edited, /^size_cluster_20ft_multiplier = 0$/m);
+  assert.match(edited, /^size_cluster_20ft_multiplier = 1\.0$/m);
   assert.match(edited, /^size_cluster_40ft_multiplier = 2\.0$/m);
   await load("edited-clustering.toml", edited);
-  assert.equal(await twenty.inputValue(), "0");
+  assert.equal(await twenty.inputValue(), "1.0");
   assert.equal(await forty.inputValue(), "2.0");
 
   const legacy = "heuristic = {}\n";
   await load("legacy-clustering.toml", legacy);
   assert.equal(await config(), legacy);
+  assert.equal(await twenty.inputValue(), "0.0");
+  assert.equal(await forty.inputValue(), "1.0");
+  await size.selectOption("20");
+  await graph.getByText("Clustering is off for 20 ft containers · 1× for any neighbor.").waitFor();
   await twenty.fill("0.5");
   await forty.fill("1.25");
   const inline = "heuristic = {size_cluster_20ft_multiplier = 0.5, size_cluster_40ft_multiplier = 1.25}\n";
@@ -509,6 +557,222 @@ test("container size clustering edits and previews independent size multipliers"
   await page.locator("#preview-status").getByText("Preview generated.").waitFor();
   await page.setViewportSize({width: 375, height: 800});
   assert.ok(await cluster.evaluate(element => element.scrollWidth <= element.clientWidth));
+});
+
+test("container size clustering saves and previews row and slot limits independently", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
+  const cluster = page.getByRole("group", {name: "Container size clustering", exact: true});
+  const reward = cluster.getByRole("region", {name: "Same-size reward"});
+  const penalty = cluster.getByRole("region", {name: "Different-size penalty"});
+  const toggle = (panel, axis) => panel.getByRole("switch", {name: "Limit " + axis + "s"});
+  const distance = (panel, axis) => panel.getByRole("textbox", {name: axis === "row" ? "Row distance" : "Slot distance", exact: true});
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const load = async (name, text) => {
+    await page.locator("#load-config").setInputFiles({name, mimeType: "application/toml", buffer: Buffer.from(text)});
+    await feedback(page, `Loaded ${name}.`).waitFor();
+  };
+  for (const axis of ["row", "slot"]) {
+    assert.equal(await distance(reward, axis).inputValue(), "1");
+    assert.equal(await distance(penalty, axis).inputValue(), "5");
+    assert.ok(await toggle(penalty, axis).isDisabled());
+  }
+  assert.equal(await reward.locator(".is-inactive").count(), 0);
+  await distance(reward, "row").fill("2.5");
+  await distance(reward, "slot").fill("0");
+  await toggle(reward, "row").uncheck();
+  assert.ok(await distance(reward, "row").isDisabled());
+  assert.ok(await distance(reward, "slot").isEnabled());
+  await penalty.getByRole("switch", {name: "Enable slot penalty"}).check();
+  await toggle(penalty, "slot").check();
+  assert.ok(await distance(penalty, "row").isDisabled());
+  await distance(penalty, "slot").fill("3");
+  await cluster.getByRole("combobox", {name: "Preview direction"}).selectOption("slot");
+  const note = cluster.locator(".placement-graph-note");
+  assert.match(await note.textContent(), /along slots.*slot limit 0, gap 1 gives 1.*slot limit 3/);
+  const edited = await config();
+  assert.match(edited, /enable_size_cluster_reward_row_cutoff = false/);
+  assert.match(edited, /size_cluster_reward_slot_distance = 0/);
+  assert.match(edited, /size_cluster_penalty_slot_distance = 3/);
+  assert.doesNotMatch(edited, /_radius/);
+  await load("axis-limits.toml", edited);
+  assert.equal(await distance(reward, "row").inputValue(), "2.5");
+  assert.ok(await distance(reward, "row").isDisabled());
+  assert.ok(await distance(penalty, "slot").isEnabled());
+  assert.equal(await distance(penalty, "slot").inputValue(), "3");
+  await button(page, "Generate preview").click();
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+
+  const legacy = "heuristic = { size_cluster_reward_radius = 1.5, enable_size_cluster_reward_cutoff = false }\n";
+  await load("legacy-radius.toml", legacy);
+  assert.equal(await config(), legacy);
+  for (const axis of ["row", "slot"]) {
+    assert.equal(await distance(reward, axis).inputValue(), "1.5");
+    assert.ok(await distance(reward, axis).isDisabled());
+  }
+  await toggle(reward, "slot").check();
+  await distance(reward, "slot").fill("4");
+  await load("inline-limits.toml", await config());
+  assert.equal(await distance(reward, "slot").inputValue(), "4");
+  assert.ok(await distance(reward, "row").isDisabled());
+  assert.ok(await distance(reward, "slot").isEnabled());
+  await page.setViewportSize({width: 375, height: 800});
+  assert.ok(await cluster.evaluate(element => element.scrollWidth <= element.clientWidth));
+});
+
+test("container size clustering enables rows and slots independently and restores saved values", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
+  const cluster = page.getByRole("group", {name: "Container size clustering", exact: true});
+  const toggle = name => cluster.getByRole("switch", {name: "Enable " + name, exact: true});
+  const reward = cluster.getByRole("region", {name: "Same-size reward"});
+  const rowStrength = reward.getByRole("textbox", {name: "Row strength"});
+  const note = cluster.locator(".placement-graph-note");
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const load = async (name, text) => {
+    await page.locator("#load-config").setInputFiles({name, mimeType: "application/toml", buffer: Buffer.from(text)});
+    await feedback(page, `Loaded ${name}.`).waitFor();
+  };
+  for (const axis of ["row", "slot"]) {
+    assert.ok(await toggle(axis + " reward").isChecked());
+    assert.equal(await toggle(axis + " penalty").isChecked(), false);
+  }
+  await rowStrength.fill("2.5");
+  await toggle("row reward").uncheck();
+  for (const name of ["Row distance", "Row half-influence", "Row strength", "Row smoothing"]) {
+    assert.ok(await reward.getByRole("textbox", {name, exact: true}).isDisabled());
+  }
+  assert.ok(await reward.getByRole("switch", {name: "Limit rows"}).isDisabled());
+  assert.ok(await reward.getByRole("textbox", {name: "Slot strength"}).isEnabled());
+  assert.match(await note.textContent(), /Matching support at distance 0 .*1\.149.*row scoring off/);
+  await toggle("row penalty").check();
+  assert.match(await note.textContent(), /Penalty row limit off.*slot scoring off/);
+  const saved = await config();
+  assert.match(saved, /enable_size_cluster_reward_row = false/);
+  assert.match(saved, /enable_size_cluster_penalty_row = true/);
+  assert.doesNotMatch(saved, /enable_size_cluster_(reward|penalty) =/);
+  await load("switches.toml", saved);
+  assert.equal(await toggle("row reward").isChecked(), false);
+  assert.ok(await toggle("row penalty").isChecked());
+  await toggle("row reward").check();
+  assert.equal(await rowStrength.inputValue(), "2.5");
+  assert.ok(await reward.getByRole("switch", {name: "Limit rows"}).isChecked());
+  for (const legacy of [
+    "[heuristic]\nenable_size_cluster_reward = false\nenable_size_cluster_penalty = true\n",
+    "heuristic = { enable_size_cluster_reward = false, enable_size_cluster_penalty = true }\n",
+  ]) {
+    await load("legacy-switches.toml", legacy);
+    assert.equal(await config(), legacy);
+    assert.ok(await toggle("slot penalty").isChecked());
+    assert.equal(await toggle("slot reward").isChecked(), false);
+    await toggle("row reward").check();
+    await toggle("slot penalty").uncheck();
+    await load("mixed-switches.toml", await config());
+    assert.ok(await toggle("row reward").isChecked());
+    assert.ok(await toggle("row penalty").isChecked());
+    assert.equal(await toggle("slot reward").isChecked(), false);
+    assert.equal(await toggle("slot penalty").isChecked(), false);
+  }
+  await button(page, "Generate preview").click();
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+});
+
+test("container size clustering scores and saves directional curves including legacy TOML", async t => {
+  const page = await openPreview(t, 1);
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+  await openPlacementSettings(page);
+  const cluster = page.getByRole("group", {name: "Container size clustering", exact: true});
+  const reward = cluster.getByRole("region", {name: "Same-size reward"});
+  const penalty = cluster.getByRole("region", {name: "Different-size penalty"});
+  const field = (panel, name) => panel.getByRole("textbox", {name, exact: true});
+  const note = cluster.locator(".placement-graph-note");
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  const load = async (name, text) => {
+    await page.locator("#load-config").setInputFiles({name, mimeType: "application/toml", buffer: Buffer.from(text)});
+    await feedback(page, `Loaded ${name}.`).waitFor();
+  };
+  await field(reward, "Row half-influence").fill("1");
+  await field(reward, "Row strength").fill("2");
+  await field(reward, "Row smoothing").fill("1");
+  await field(reward, "Slot half-influence").fill("2");
+  assert.match(await note.textContent(), /row limit 1, gap 1 gives 1\.587.*slot limit 1, gap 1 gives 1\.149/);
+  await cluster.getByRole("combobox", {name: "Preview direction"}).selectOption("slot");
+  assert.match(await cluster.locator("svg .point title").allTextContents().then(items => items.join(" ")),
+    /Along slots.*gap 1.*1\.149/);
+  assert.ok(await field(penalty, "Slot strength").isDisabled());
+  await penalty.getByRole("switch", {name: "Enable slot penalty"}).check();
+  assert.ok(await field(penalty, "Slot distance").isDisabled());
+  await field(penalty, "Slot half-influence").fill("1.5");
+  await field(penalty, "Slot strength").fill("2");
+  await field(penalty, "Slot smoothing").fill("0.5");
+  assert.match(await note.textContent(), /Penalty.*slot limit off, gap 1 gives 0\.5/);
+  const edited = await config();
+  assert.match(edited, /hl_size_cluster_reward_row_distance = 1\n/);
+  assert.match(edited, /size_cluster_reward_row_prior = 1\n/);
+  assert.match(edited, /size_cluster_penalty_slot_bias = 2\n/);
+  await load("curves.toml", edited);
+  assert.equal(await field(reward, "Row strength").inputValue(), "2");
+  assert.equal(await field(penalty, "Slot half-influence").inputValue(), "1.5");
+  await button(page, "Generate preview").click();
+  await page.locator("#preview-status").getByText("Preview generated.").waitFor();
+
+  const legacy = "heuristic = { size_cluster_prior = 7, size_cluster_reward_bias = 3, hl_size_cluster_reward_distance = 1.25 }\n";
+  await load("legacy-curves.toml", legacy);
+  assert.equal(await config(), legacy);
+  for (const axis of ["Row", "Slot"]) {
+    assert.equal(await field(reward, axis + " half-influence").inputValue(), "1.25");
+    assert.equal(await field(reward, axis + " strength").inputValue(), "3");
+    assert.equal(await field(reward, axis + " smoothing").inputValue(), "7");
+  }
+  await field(reward, "Slot strength").fill("0");
+  await load("split-curves.toml", await config());
+  assert.equal(await field(reward, "Slot strength").inputValue(), "0");
+  assert.equal(await field(reward, "Row strength").inputValue(), "3");
+  await page.setViewportSize({width: 375, height: 800});
+  assert.ok(await cluster.evaluate(element => element.scrollWidth <= element.clientWidth));
+});
+
+test("slot adjacency previews decay, switches modes and preserves legacy TOML", async t => {
+  const page = await openPreview(t, 1);
+  await page.waitForFunction(() => !document.getElementById("generate-preview").disabled);
+  await openPlacementSettings(page);
+  const group = page.getByRole("group", {name: "Slot adjacency", exact: true});
+  const modes = group.getByRole("radiogroup", {name: "Gaps between stacks"});
+  const half = group.getByRole("textbox", {name: "Half-influence (rows)"});
+  const note = group.locator(".placement-graph-note");
+  const config = () => page.evaluate(() => buildDraft().config_toml);
+  assert.equal(await modes.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
+  assert.equal(await half.inputValue(), "1.0");
+  assert.match(await note.textContent(), /0\.5×.*0\.25×/);
+  await half.fill("0.5");
+  assert.match(await note.textContent(), /0\.25×.*0\.0625×/);
+  assert.match(await config(), /^hl_slot_adjacency = 0\.5$/m);
+  for (const [label, mode, pattern] of [["Reject", "feasibility", /rejection/], ["Off", "off", /full score/]]) {
+    await modes.getByText(label, {exact: true}).click();
+    assert.equal(await half.isDisabled(), true);
+    assert.match(await note.textContent(), pattern);
+    assert.ok((await config()).includes('slot_adjacency_mode = "' + mode + '"'));
+  }
+  for (const [source, label] of [
+    ["feasibility = { require_slot_adjacency = true, stacking_safety = false }\n", "Reject"],
+    ["[feasibility]\nrequire_slot_adjacency = false # saved\n", "Off"],
+    ["feasibility = { stacking_safety = false }\n", "Reduce score"]
+  ]) {
+    await page.locator("#load-config").setInputFiles({
+      name: "legacy.toml", mimeType: "application/toml", buffer: Buffer.from(source)
+    });
+    await feedback(page, "Loaded legacy.toml.").waitFor();
+    assert.equal(await modes.getByRole("radio", {name: label}).isChecked(), true);
+    assert.equal(await config(), source);
+    await modes.getByText(label === "Reduce score" ? "Off" : "Reduce score", {exact: true}).click();
+    const expected = label === "Reduce score" ? source.replace("{ ", '{ slot_adjacency_mode = "off", ') :
+      source.replace(/require_slot_adjacency = (true|false)/, 'slot_adjacency_mode = "heuristic"');
+    assert.equal(await config(), expected);
+    await modes.getByText(label, {exact: true}).click();
+    assert.equal(await config(), source);
+  }
 });
 
 test("scan order switch writes the selected mode into the preview TOML", async t => {
@@ -1852,6 +2116,21 @@ test("a manual coordinate can replace an occupied tier after confirmation", asyn
   const placed = page.locator(".yard-placed");
   assert.match(await placed.getAttribute("aria-label"), /Block A, row 1, Slot 01/i);
   await page.getByText(/placed at alternate.*Tier 1/).waitFor();
+});
+
+test("manual override warns above the weight limit and clears the warning for ground placements", async t => {
+  const page = await openPreview(t, 1, undefined, {firstWeight: "95"});
+  await button(page, "Use manual input").click();
+  const picker = page.locator("#alternate-location");
+  const select = name => picker.getByRole("combobox", {name, exact: true});
+  await select("Block").selectOption("A");
+  await select("Row").selectOption("1");
+  await select("Slot").selectOption("1");
+  const warning = picker.getByText(/Incoming weight exceeds 90%/);
+  await warning.waitFor();
+  await select("Slot").selectOption("2");
+  await warning.waitFor({state: "detached"});
+  assert.equal(await select("Tier").inputValue(), "1");
 });
 
 test("manual placement warns about a mismatched size anywhere in the footprint", async t => {

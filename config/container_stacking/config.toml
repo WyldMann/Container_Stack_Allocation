@@ -1,5 +1,13 @@
 # Placement settings for main.py.
 [feasibility]
+# When direct placement fails, try up to this many relocations. Zero disables the search.
+inbound_max_shifts = 0
+# Gaps between stacks in the same slot: "off", "heuristic" (reduce score), or "feasibility" (reject).
+slot_adjacency_mode = "heuristic"
+# Limit incoming weight to this percentage of the weight directly underneath.
+# Ground placements and unknown comparisons skip the check.
+reject_heavier_on_lighter = true
+max_support_weight_percent = 100.0
 preserve_occupied_access_mode = "off"
 destination_access_mode = "feasibility"
 # Score height differences and reject placements beyond the maximum.
@@ -20,7 +28,7 @@ stacking_safety_neighbor_right = false
 
 # Prefer ground-tier placements for incoming containers at or above these weights.
 # Modes: "off", "heuristic" (reduce score), or "feasibility" (reject).
-heavy_container_start_mode = "heuristic"
+heavy_container_start_mode = "off"
 heavy_container_20ft_threshold = 24000
 heavy_container_40ft_threshold = 28000
 
@@ -44,6 +52,8 @@ ignore_stacks_without_legal_next_tier = true
 
 
 [heuristic]
+# Number of intervening rows that halves the adjacency multiplier. Must be positive.
+hl_slot_adjacency = 1.0
 # Break placement ties by scanning each row or each slot first.
 scan_order = "slot_wise"
 # Each block controls stacking-start scoring in Block settings. See block_settings.csv.
@@ -54,7 +64,7 @@ heavy_container_penalty_multiplier = 0.5
 occupied_access_loss_weight = 0.1
 future_access_loss_weight = 0.5
 # Disabled factors skip scoring and contribute a neutral multiplier of 1.
-enable_delta_container_mass = false
+enable_delta_container_mass = true
 enable_equipment_distance = false
 
 # Maximum mass-compatibility score, reached when the incoming
@@ -83,36 +93,39 @@ no_delta_container_mass_value = 0.1
 
 # Clustering multiplier = (same-size reward * different-size penalty) ** size multiplier.
 # Use the incoming container's size. Zero turns clustering off for that size.
-size_cluster_20ft_multiplier = 1.0
+size_cluster_20ft_multiplier = 0.0
 size_cluster_40ft_multiplier = 1.0
 
-# Same-size reward = 2 ** (bias * S / (S + prior)).
-# S is the distance-weighted total of occupied same-size stacks.
-# A same-size container directly underneath contributes once at distance 0.
-enable_size_cluster_reward = true
-# Apply the radius cutoff. Off applies distance decay throughout the block.
-enable_size_cluster_reward_cutoff = true
-# Search radius in closest-footprint grid units when the cutoff is on.
-# Decimals are allowed. Zero rewards only a matching support.
-size_cluster_reward_radius = 1
-# Center-to-center distance at which matching evidence halves. Must be positive.
-hl_size_cluster_reward_distance = 0.5
-# Larger prior makes the reward build more slowly; it must be positive.
-size_cluster_reward_prior = 2.0
-# Reward approaches 2 ** bias. Zero disables only the reward.
-size_cluster_reward_bias = 1
+# Turning off a direction removes its scoring and limit but keeps the configured values.
+# Each enabled limit applies to the closest footprint cells. Off leaves that axis unrestricted.
+# Zero requires overlapping positions on that axis. Diagonals share evidence in proportion to the gaps.
+# Half-influence distance (hl) and smoothing (prior) must be positive. Strength (bias) may be zero.
+# A matching support adds one unit of evidence divided equally between rows and slots.
 
-# Different-size penalty = 2 ** (-bias * O / (O + prior)).
-# O is the distance-weighted total of occupied different-size stacks.
-enable_size_cluster_penalty = false
-# Apply the radius cutoff. Off applies distance decay throughout the block.
-enable_size_cluster_penalty_cutoff = false
-# Search radius in closest-footprint grid units when the cutoff is on.
-# Zero gives a neutral penalty when the cutoff is on.
-size_cluster_penalty_radius = 5
-# Center-to-center distance at which different-size evidence halves. Must be positive.
-hl_size_cluster_penalty_distance = 0.5
-# Larger prior makes the penalty build more slowly; it must be positive.
-size_cluster_penalty_prior = 0.5
-# Penalty approaches 2 ** (-bias). Zero disables only the penalty.
-size_cluster_penalty_bias = 1.0
+# Same-size reward. Limits accept non-negative decimals.
+enable_size_cluster_reward_row = true
+enable_size_cluster_reward_row_cutoff = true
+size_cluster_reward_row_distance = 1
+hl_size_cluster_reward_row_distance = 0.5
+size_cluster_reward_row_bias = 0.5
+size_cluster_reward_row_prior = 2.0
+enable_size_cluster_reward_slot = true
+enable_size_cluster_reward_slot_cutoff = true
+size_cluster_reward_slot_distance = 1
+hl_size_cluster_reward_slot_distance = 0.5
+size_cluster_reward_slot_bias = 1.0
+size_cluster_reward_slot_prior = 2.0
+
+# Different-size penalty. Limits require non-negative whole numbers.
+enable_size_cluster_penalty_row = false
+enable_size_cluster_penalty_row_cutoff = false
+size_cluster_penalty_row_distance = 5
+hl_size_cluster_penalty_row_distance = 0.5
+size_cluster_penalty_row_bias = 1.0
+size_cluster_penalty_row_prior = 0.5
+enable_size_cluster_penalty_slot = false
+enable_size_cluster_penalty_slot_cutoff = false
+size_cluster_penalty_slot_distance = 5
+hl_size_cluster_penalty_slot_distance = 0.5
+size_cluster_penalty_slot_bias = 1.0
+size_cluster_penalty_slot_prior = 0.5

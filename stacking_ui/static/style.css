@@ -800,13 +800,22 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
 .cluster-term h4 { margin: 0 0 8px; color: var(--green); }
 .cluster-term.penalty h4 { color: #98532f; }
 .cluster-formula { margin: 0 0 8px; font-size: 16px; }
-.cluster-term > .cluster-formula { margin-top: 8px; }
+.cluster-term > .cluster-formula { margin: 12px 0 0; }
 .cluster-formula sup { margin-left: 2px; font-size: 12px; }
 .cluster-term .placement-options { grid-template-columns: 1fr; margin-top: 14px; }
+.cluster-graph-controls { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .cluster-search-settings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-  gap: 8px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 16px;
+}
+.cluster-axis {
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 .placement-option .toml-setting {
   grid-template-columns: minmax(0, 1fr) auto;

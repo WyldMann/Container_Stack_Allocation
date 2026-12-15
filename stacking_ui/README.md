@@ -24,6 +24,33 @@ input files at once. The folder must contain all nine CSVs named in **Input
 configuration**. A missing or ambiguous file leaves the previous selection
 intact. The bundled TOML already names the standard CSV files.
 
+**Slot adjacency** defaults to **Reduce score** (`slot_adjacency_mode = "heuristic"`
+under `[feasibility]`). Empty slots, occupied stacks and the rows immediately
+beside them keep the full score. Other placements use `2 ** (-gap / hl_slot_adjacency)`,
+where the gap counts intervening rows to the nearest occupied stack in the same
+slot. Full stacks count. A 40 ft container uses the larger gap once.
+The **Half-influence (rows)** setting (`hl_slot_adjacency = 1.0` under `[heuristic]`)
+must be positive. If only row 3 is occupied, rows 2–4 score 1× and rows 1 and 5
+score 0.5× at the default. A lower score alone cannot trigger shifts in that
+parameter group. Other feasibility rules still apply.
+
+**Reject** (`"feasibility"`) disallows any gap. **Off** (`"off"`) ignores gaps.
+Older TOMLs with `require_slot_adjacency = true` retain Reject and `false` retains
+Off. Use only one of the two mode settings. Manual override remains available.
+
+In **Container Weight → Container weight difference**, **Enforce supporting
+weight limit** defaults to on (`reject_heavier_on_lighter = true` under
+`[feasibility]`). The incoming weight must be at or below **Supporting weight limit
+(%)** (`max_support_weight_percent`, default 100) of the weight directly
+underneath. Ground placements and unknown weights skip the comparison. Empties
+with blank weights use their usual estimates. Manual override warns when a
+placement exceeds the limit.
+
+**Score container weight difference** defaults to on (`enable_delta_container_mass = true`
+under `[heuristic]`). It ranks eligible placements using the existing score.
+The heavier incoming score is editable when scoring is on and the limit is off
+or above 100%.
+
 **Equipment access** checks whether equipment can reach a proposed placement
 and whether placing the container would cut off access to occupied stacks or
 future receiving locations. Loaders and reach stackers use ground access.
@@ -156,54 +183,85 @@ must support a placement above the isolated-stack height limit. With all four
 sides off, that height limit still applies. Turning the pyramid rule off retains
 the selected sides for later.
 
-**Container size clustering** groups two independently configured terms:
+**Container size clustering** rewards same-size stacks and penalizes
+different-size stacks. Each panel has separate row and slot controls.
 
-- Same-size reward: `2 ** (size_cluster_reward_bias * S / (S + size_cluster_reward_prior))`.
-- Different-size penalty: `2 ** (-size_cluster_penalty_bias * O / (O + size_cluster_penalty_prior))`.
+| Control | Row example for reward | Slot example for reward |
+| --- | --- | --- |
+| Half-influence | `hl_size_cluster_reward_row_distance` | `hl_size_cluster_reward_slot_distance` |
+| Strength | `size_cluster_reward_row_bias` | `size_cluster_reward_slot_bias` |
+| Smoothing | `size_cluster_reward_row_prior` | `size_cluster_reward_slot_prior` |
 
-The clustering multiplier is `(reward * penalty) ** size_multiplier`. Set
-`size_cluster_20ft_multiplier` and `size_cluster_40ft_multiplier` to control
-clustering strength for each incoming size. Both default to `1`. Use `0` to
-turn clustering off for that size, a value between `0` and `1` to weaken it,
-or a value above `1` to strengthen it. `S` sums
-`2 ** (-distance / hl_size_cluster_reward_distance)` for occupied matching
-stacks within `size_cluster_reward_radius`. `O` sums
-`2 ** (-distance / hl_size_cluster_penalty_distance)` for occupied
-different-size stacks within `size_cluster_penalty_radius`. Each cutoff uses
-the closest footprint cells. Distance decay uses the centers of those
-footprints. Both distances use yard grid units. A matching container directly
-underneath the placement contributes one unit of reward evidence at distance
-zero. Each stack contributes once, including a 40 ft pair, regardless of height.
-Each prior must be positive. A larger prior makes its effect
-build more slowly. Each bias must be non-negative; zero disables that term.
-The reward radius accepts non-negative decimals. With the reward cutoff on,
-a radius of zero counts only a matching container directly underneath. The
-penalty radius uses whole numbers. With the penalty cutoff on, zero gives a
-neutral penalty. A TOML that omits a cutoff switch uses that cutoff. Turn off
-`enable_size_cluster_reward_cutoff` or `enable_size_cluster_penalty_cutoff`
-to apply that term's distance decay throughout the block.
-Each distance half-influence value must be positive.
-The green reward panel and brown penalty panel have separate controls and
-formula labels, with both effects shown in the shared graph below.
-Choose the incoming size in the graph to preview its weighted reward and
-penalty. The graph puts footprint gaps and cutoffs on the horizontal axis. A single
-positive cutoff is centered on the axis. The curves use
-center-distance weights for stacks aligned across rows. Dots mark aligned
-examples at gaps of one and two where those gaps are in range. The notes
-compare aligned and side-by-side scores at a footprint gap of one. The solid
-1× line starts at the first active cutoff and uses that term's color. Past
-both cutoffs it turns black.
-`enable_size_cluster_reward` and `enable_size_cluster_penalty` independently
-switch each term on or off. Off contributes a neutral multiplier of 1,
-disables only that panel's numeric controls, and retains its configured values.
-The project configuration enables the same-size reward and its cutoff.
-The different-size penalty starts off and uses distance decay throughout the
-block when enabled.
+Replace `reward` with `penalty` for the different-size controls. A larger
+half-influence distance makes distant stacks matter more. Strength scales the
+effect. Zero strength removes that direction's contribution. Higher smoothing
+makes the effect build more slowly. Strength must be non-negative.
+Half-influence and smoothing must be positive.
+
+For each neighbor, the closest footprint gaps determine the row and slot
+shares. A stack one row and two slots away contributes one third to rows and
+two thirds to slots. A stack in the same row contributes entirely to slots.
+Each share is multiplied by `2 ** (-center_distance / half_influence)`
+using its own half-influence and the full center-to-center distance in yard
+grid units. A matching container directly underneath contributes half a unit
+to each direction at distance zero. A 40 ft pair counts as one stack.
+
+For each term, sum the row and slot contributions separately as `R` and
+`S`. The exponent is
+`row_bias * R / (R + S + row_prior) + slot_bias * S / (R + S + slot_prior)`.
+Using the same total in both denominators preserves the previous curve
+when both directions have equal settings. The clustering multiplier is
+`2 ** ((reward_exponent - penalty_exponent) * size_multiplier)`.
+The incoming size selects `size_cluster_20ft_multiplier` (default 0) or
+`size_cluster_40ft_multiplier` (default 1). Zero turns clustering off for
+that size. Values above 1 strengthen it.
+
+Each panel has two independent limits. For example, the reward uses
+`enable_size_cluster_reward_row_cutoff` and `size_cluster_reward_row_distance`
+for rows, and `enable_size_cluster_reward_slot_cutoff` and
+`size_cluster_reward_slot_distance` for slots. Replace `reward` with
+`penalty` for the other panel. A stack must meet **both** enabled limits.
+A row limit of 1 and slot limit of 2 include a stack one row away whose
+nearest slot is two slots away. Zero rows requires the same row. Zero
+slots requires overlapping slot positions. Turning either switch off
+removes that limit and keeps its saved value. With both off, distance
+decay applies throughout the block.
+
+Use non-negative distances. Reward limits accept decimals, though footprint
+gaps are whole numbers. Penalty limits require whole numbers.
+The shared graph shows both effects.
+Choose the incoming size and preview direction in the graph. Across rows
+shows stacks with overlapping slots. Along slots shows stacks in the same
+row. The graph marks cutoffs for the selected direction. Its notes compare
+the scores at a gap of one in each direction.
+
+Each direction has an enable switch independent of its distance limit.
+
+| Direction | Same-size reward | Different-size penalty |
+| --- | --- | --- |
+| Row | `enable_size_cluster_reward_row` | `enable_size_cluster_penalty_row` |
+| Slot | `enable_size_cluster_reward_slot` | `enable_size_cluster_penalty_slot` |
+
+Turning off a direction removes its score and its distance limit while
+preserving the saved values. A diagonal neighbor contributes to a reward or penalty only when both
+directions for that term are enabled.
+Matching support contributes half a unit to each enabled reward direction.
+For example, with only the
+row reward enabled, a matching support contributes half a unit. With both
+directions off the term contributes a neutral multiplier of 1. Turning off
+only the distance limit keeps scoring active throughout that axis.
+
+The project starts with both reward directions on and both penalty directions
+off. The previous `enable_size_cluster_reward` and `enable_size_cluster_penalty`
+settings supply defaults for missing switches in their respective panels.
 
 Older TOMLs can still use `size_cluster_bias`, `size_cluster_prior`,
 `size_cluster_radius`, and `hl_size_cluster_distance` as fallbacks for
-omitted reward or penalty settings. Explicit term settings
-take precedence, including zero. Scoring always uses the new independent
+omitted reward or penalty settings. The previous per-term half-influence,
+strength, smoothing, radius and cutoff settings supply both axes of their
+respective terms. Explicit
+axis settings take precedence, including zero. These limits describe a
+rectangle, so a diagonal stack outside the old circle can now qualify. Scoring always uses the new independent
 denominators, so mixed-size neighborhoods can receive different scores
 from the former shared-denominator formula.
 The legacy `enable_size_cluster` supplies either term's switch when that

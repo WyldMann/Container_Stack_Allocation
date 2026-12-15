@@ -151,8 +151,32 @@ class HeuristicSettings:
     enable_size_cluster_penalty_cutoff: bool = True
     enable_size_cluster_reward_cutoff: bool = True
     heavy_container_penalty_multiplier: float = 0.5
-    size_cluster_20ft_multiplier: float = 1.0
+    size_cluster_20ft_multiplier: float = 0.0
     size_cluster_40ft_multiplier: float = 1.0
+    enable_size_cluster_reward_row_cutoff: bool | None = None
+    enable_size_cluster_reward_slot_cutoff: bool | None = None
+    enable_size_cluster_penalty_row_cutoff: bool | None = None
+    enable_size_cluster_penalty_slot_cutoff: bool | None = None
+    size_cluster_reward_row_distance: float | None = None
+    size_cluster_reward_slot_distance: float | None = None
+    size_cluster_penalty_row_distance: int | None = None
+    size_cluster_penalty_slot_distance: int | None = None
+    hl_size_cluster_reward_row_distance: float | None = None
+    size_cluster_reward_row_bias: float | None = None
+    size_cluster_reward_row_prior: float | None = None
+    hl_size_cluster_reward_slot_distance: float | None = None
+    size_cluster_reward_slot_bias: float | None = None
+    size_cluster_reward_slot_prior: float | None = None
+    hl_size_cluster_penalty_row_distance: float | None = None
+    size_cluster_penalty_row_bias: float | None = None
+    size_cluster_penalty_row_prior: float | None = None
+    hl_size_cluster_penalty_slot_distance: float | None = None
+    size_cluster_penalty_slot_bias: float | None = None
+    size_cluster_penalty_slot_prior: float | None = None
+    enable_size_cluster_reward_row: bool | None = None
+    enable_size_cluster_reward_slot: bool | None = None
+    enable_size_cluster_penalty_row: bool | None = None
+    enable_size_cluster_penalty_slot: bool | None = None
     hl_slot_adjacency: float = 1.0
 
     def __post_init__(self) -> None:
@@ -169,20 +193,28 @@ class HeuristicSettings:
             name = f"hl_size_cluster_{term}_distance"
             if getattr(self, name) is None:
                 object.__setattr__(self, name, self.hl_size_cluster_distance)
+            for axis in ("row", "slot"):
+                name = f"enable_size_cluster_{term}_{axis}"
+                if getattr(self, name) is None:
+                    object.__setattr__(self, name, getattr(self, f"enable_size_cluster_{term}"))
+                name = f"enable_size_cluster_{term}_{axis}_cutoff"
+                if getattr(self, name) is None:
+                    object.__setattr__(self, name, getattr(self, f"enable_size_cluster_{term}_cutoff"))
+                name = f"size_cluster_{term}_{axis}_distance"
+                if getattr(self, name) is None:
+                    object.__setattr__(self, name, getattr(self, f"size_cluster_{term}_radius"))
+                for parameter in ("bias", "prior"):
+                    name = f"size_cluster_{term}_{axis}_{parameter}"
+                    if getattr(self, name) is None:
+                        object.__setattr__(self, name, getattr(self, f"size_cluster_{term}_{parameter}"))
+                name = f"hl_size_cluster_{term}_{axis}_distance"
+                if getattr(self, name) is None:
+                    object.__setattr__(self, name, getattr(self, f"hl_size_cluster_{term}_distance"))
 
-        radius_names = ("size_cluster_radius", "size_cluster_reward_radius", "size_cluster_penalty_radius")
-        for name in radius_names:
-            radius = getattr(self, name)
-            if name == "size_cluster_reward_radius":
-                if type(radius) not in (int, float):
-                    raise TypeError(f"{name} must be numeric.")
-                if type(radius) is float and not math.isfinite(radius):
-                    raise ValueError(f"{name} must be finite.")
-            elif type(radius) is not int:
-                raise TypeError(f"{name} must be an integer.")
-            if radius < 0:
-                raise ValueError(f"{name} must be non-negative.")
-
+        whole_distances = (
+            "size_cluster_radius", "size_cluster_penalty_radius",
+            "size_cluster_penalty_row_distance", "size_cluster_penalty_slot_distance",
+        )
         for field in fields(self):
             name = field.name
             value = getattr(self, name)
@@ -200,12 +232,12 @@ class HeuristicSettings:
                 "heavier_container_fallback_score", "equipment_outside_block_fallback_score",
             ):
                 continue
-            if field.type is bool or name in ("enable_size_cluster_reward", "enable_size_cluster_penalty"):
+            if field.type in (bool, bool | None):
                 if type(value) is not bool:
                     raise TypeError(f"{name} must be a boolean.")
                 continue
-            if name in radius_names:
-                continue
+            if name in whole_distances and type(value) is not int:
+                raise TypeError(f"{name} must be an integer.")
             if type(value) not in (int, float):
                 raise TypeError(f"{name} must be numeric.")
             try:
@@ -221,8 +253,11 @@ class HeuristicSettings:
             ):
                 if not 0 <= value <= 1:
                     raise ValueError(f"{name} must be between 0 and 1.")
-            elif name in (
+            elif name in whole_distances or name in (
+                "size_cluster_reward_radius", "size_cluster_reward_row_distance", "size_cluster_reward_slot_distance",
                 "size_cluster_bias", "size_cluster_reward_bias", "size_cluster_penalty_bias",
+                "size_cluster_reward_row_bias", "size_cluster_reward_slot_bias",
+                "size_cluster_penalty_row_bias", "size_cluster_penalty_slot_bias",
                 "size_cluster_20ft_multiplier", "size_cluster_40ft_multiplier",
                 "occupied_access_loss_weight",
                 "future_access_loss_weight", "no_delta_container_mass_value",

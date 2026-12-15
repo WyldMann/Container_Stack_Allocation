@@ -10,6 +10,64 @@ from .feasibility.equipment_access import EquipmentAccessResult
 from .feasibility.placement_proposal import PlacementProposal
 from .stack import Stack
 
+class _ClusterScoring:
+    """Resolve the directional settings once for all placement candidates."""
+
+    def __init__(self, settings: HeuristicSettings, term: str):
+        self.row_enabled = getattr(settings, f"enable_size_cluster_{term}_row")
+        self.slot_enabled = getattr(settings, f"enable_size_cluster_{term}_slot")
+        self.enabled = self.row_enabled or self.slot_enabled
+        self.diagonal_enabled = self.row_enabled and self.slot_enabled
+        self.row_half = getattr(settings, f"hl_size_cluster_{term}_row_distance")
+        self.slot_half = getattr(settings, f"hl_size_cluster_{term}_slot_distance")
+        self.row_bias = getattr(settings, f"size_cluster_{term}_row_bias") if self.row_enabled else 0.0
+        self.slot_bias = getattr(settings, f"size_cluster_{term}_slot_bias") if self.slot_enabled else 0.0
+        self.row_prior = getattr(settings, f"size_cluster_{term}_row_prior")
+        self.slot_prior = getattr(settings, f"size_cluster_{term}_slot_prior")
+        self.shared = (self.row_half == self.slot_half and self.row_bias == self.slot_bias
+                       and self.row_prior == self.slot_prior)
+
+        def limit(axis, enabled):
+            if not self.enabled:
+                return -1
+            if not enabled or not getattr(settings, f"enable_size_cluster_{term}_{axis}_cutoff"):
+                return math.inf
+            return math.floor(getattr(settings, f"size_cluster_{term}_{axis}_distance"))
+
+        self.limits = limit("row", self.row_enabled), limit("slot", self.slot_enabled)
+
+
+class _ClusterEvidence:
+    """Accumulate one term's evidence, sharing each stack between its two directions."""
+
+    __slots__ = ("row", "slot", "scoring")
+
+    def __init__(self, scoring: _ClusterScoring):
+        self.scoring = scoring
+        self.row = self.slot = 0.0
+
+    def add(self, row_gap: int, slot_gap: int, distance: float) -> None:
+        scoring = self.scoring
+        if scoring.shared:
+            # Keep the original accumulation order and tie scores for equal settings.
+            self.row += 2 ** (-distance / scoring.row_half)
+            return
+        # Footprint gaps determine direction. Decay uses the full center distance.
+        gap = row_gap + slot_gap
+        row_share = row_gap / gap if gap else 0.5
+        if row_share and scoring.row_bias:
+            self.row += row_share * 2 ** (-distance / scoring.row_half)
+        if row_share < 1 and scoring.slot_bias:
+            self.slot += (1 - row_share) * 2 ** (-distance / scoring.slot_half)
+
+    def exponent(self) -> float:
+        # A shared total keeps the original saturation curve when both axes agree.
+        scoring = self.scoring
+        total = self.row + self.slot
+        return (scoring.row_bias * (self.row / (total + scoring.row_prior))
+                + scoring.slot_bias * (self.slot / (total + scoring.slot_prior)))
+
+
 class HeuristicModel:
     """Placement scoring using settings supplied at construction."""
 
@@ -18,8 +76,10 @@ class HeuristicModel:
         settings = self.settings
         self.enable_delta_container_mass = settings.enable_delta_container_mass
         self.enable_equipment_distance = settings.enable_equipment_distance
-        self.enable_size_cluster_reward = settings.enable_size_cluster_reward
-        self.enable_size_cluster_penalty = settings.enable_size_cluster_penalty
+        self.reward_scoring = _ClusterScoring(settings, "reward")
+        self.penalty_scoring = _ClusterScoring(settings, "penalty")
+        self.enable_size_cluster_reward = self.reward_scoring.enabled
+        self.enable_size_cluster_penalty = self.penalty_scoring.enabled
         self.enable_size_cluster = self.enable_size_cluster_reward or self.enable_size_cluster_penalty
         self.w_delta_container_mass = settings.w_delta_container_mass
         self.hl_delta_container_mass = settings.hl_delta_container_mass
@@ -35,14 +95,6 @@ class HeuristicModel:
             settings.equipment_outside_block_fallback_score or settings.min_value
         )
         self.no_delta_container_mass_value = settings.no_delta_container_mass_value
-        self.size_cluster_reward_radius = settings.size_cluster_reward_radius
-        self.hl_size_cluster_reward_distance = settings.hl_size_cluster_reward_distance
-        self.size_cluster_reward_prior = settings.size_cluster_reward_prior
-        self.size_cluster_reward_bias = settings.size_cluster_reward_bias
-        self.size_cluster_penalty_radius = settings.size_cluster_penalty_radius
-        self.hl_size_cluster_penalty_distance = settings.hl_size_cluster_penalty_distance
-        self.size_cluster_penalty_prior = settings.size_cluster_penalty_prior
-        self.size_cluster_penalty_bias = settings.size_cluster_penalty_bias
 
     def slotAdjacencyMultiplier(self, block: Block, proposal: PlacementProposal) -> float:
         if proposal.tier_index:
@@ -83,7 +135,7 @@ class HeuristicModel:
         """Apply the incoming size's weight to the combined clustering exponent.
 
         Count stacks independently of height and paired 40-ft slots only once.
-        Apply search radii to the closest footprint cells and decay to the centers.
+        Limit each axis by the closest footprint cells and apply decay between centers.
         A matching container directly underneath adds one unit of reward evidence.
         """
         if not self.enable_size_cluster:
@@ -99,15 +151,11 @@ class HeuristicModel:
         _, candidate_row, candidate_slot, tier = coordinate
         candidate_slots = (candidate_slot - 1, candidate_slot) if container_size == '40' else (candidate_slot,)
         candidate_center = (candidate_slots[0] + candidate_slots[-1]) / 2
-        reward_radius = self.size_cluster_reward_radius if self.settings.enable_size_cluster_reward_cutoff else None
-        penalty_radius = self.size_cluster_penalty_radius if self.settings.enable_size_cluster_penalty_cutoff else None
-        search_radii = (reward_radius if self.enable_size_cluster_reward else 0,
-                        penalty_radius if self.enable_size_cluster_penalty else 0)
-        if None in search_radii:
-            scan_radius = max(len(rows), max(map(len, rows), default=0))
-        else:
-            scan_radius = math.floor(max(search_radii))
-        same = other = 0.0
+        reward_rows, reward_slots = self.reward_scoring.limits
+        penalty_rows, penalty_slots = self.penalty_scoring.limits
+        scan_rows = min(len(rows), max(reward_rows, penalty_rows))
+        same = _ClusterEvidence(self.reward_scoring)
+        other = _ClusterEvidence(self.penalty_scoring)
         if self.enable_size_cluster_reward and tier > 0:
             for slot in candidate_slots:
                 stack = rows[candidate_row][slot]
@@ -115,12 +163,18 @@ class HeuristicModel:
                 if support is None or support.getContSize() != container_size:
                     break
             else:
-                same = 1.0
+                same.add(0, 0, 0.0)
         seen: set[tuple[int,int]] = set()
 
-        for row_index in range(max(0, candidate_row - scan_radius), min(len(rows), candidate_row + scan_radius + 1)):
-            for slot_index in range(max(0, min(candidate_slots) - scan_radius),
-                                    min(len(rows[row_index]), max(candidate_slots) + scan_radius + 1)):
+        for row_index in range(max(0, candidate_row - scan_rows), min(len(rows), candidate_row + scan_rows + 1)):
+            row_gap = abs(row_index - candidate_row)
+            # Each row only needs the wider of the two applicable slot ranges.
+            reward_limit = reward_slots if row_gap <= reward_rows else -1
+            penalty_limit = penalty_slots if row_gap <= penalty_rows else -1
+            width = len(rows[row_index])
+            scan_slots = min(width, max(reward_limit, penalty_limit))
+            for slot_index in range(max(0, candidate_slots[0] - scan_slots),
+                                    min(width, candidate_slots[-1] + scan_slots + 1)):
                 stack = rows[row_index][slot_index]
                 mode = stack.getMode()
                 if mode not in ('20', '40') or stack.occupancy() == 0:
@@ -134,26 +188,19 @@ class HeuristicModel:
                 if row_index == candidate_row and any(s in candidate_slots for s in neighbor_slots):
                     continue
                 matching = mode == container_size
-                if not (self.enable_size_cluster_reward if matching else self.enable_size_cluster_penalty):
+                slot_gap = max(candidate_slots[0] - neighbor_slots[-1],
+                               neighbor_slots[0] - candidate_slots[-1], 0)
+                if slot_gap > (reward_limit if matching else penalty_limit):
                     continue
-                row_gap = row_index - candidate_row
-                radius = reward_radius if matching else penalty_radius
-                if radius is not None:
-                    slot_gap = max(candidate_slots[0] - neighbor_slots[-1],
-                                   neighbor_slots[0] - candidate_slots[-1], 0)
-                    if math.hypot(row_gap, slot_gap) > radius:
-                        continue
+                evidence = same if matching else other
+                if row_gap and slot_gap and not evidence.scoring.diagonal_enabled:
+                    continue
                 neighbor_center = (neighbor_slots[0] + neighbor_slots[-1]) / 2
                 distance = math.hypot(row_gap, neighbor_center - candidate_center)
-                if matching:
-                    same += 2 ** (-distance / self.hl_size_cluster_reward_distance)
-                else:
-                    other += 2 ** (-distance / self.hl_size_cluster_penalty_distance)
+                evidence.add(row_gap, slot_gap, distance)
 
-        reward_exponent = self.size_cluster_reward_bias * (same / (same + self.size_cluster_reward_prior))
-        penalty_exponent = self.size_cluster_penalty_bias * (other / (other + self.size_cluster_penalty_prior))
         # Combining exponents avoids overflow in large, offsetting terms.
-        return 2 ** ((reward_exponent - penalty_exponent) * size_multiplier)
+        return 2 ** ((same.exponent() - other.exponent()) * size_multiplier)
 
     @staticmethod
     def decayFormula(lambda_: float, variable:float) -> float:
