@@ -28,7 +28,7 @@ removed_slots = "../../data_container_stacking/removed_slots.csv"
 parameters = "../../data_container_stacking/parameters.csv"
 existing_containers = "../../data_container_stacking/containers.csv"
 # Supply the current inbound export at this path.
-inbound_containers = "../../data_container_stacking/inbound.csv"
+inbound_containers = "../../data_container_stacking/inbound_95pct_discharge.csv"
 master_equipment = "../../data_container_stacking/master_equipment.csv"
 equipment_history = "../../data_container_stacking/equipment_history.csv"
 

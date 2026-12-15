@@ -261,7 +261,7 @@ const tomlPath = tomlKey + "(?:[ \\t]*\\.[ \\t]*" + tomlKey + ")*";
 const tomlAssignment = new RegExp("^([ \\t]*(" + tomlPath + ")[ \\t]*=[ \\t]*)");
 const tomlTable = new RegExp("^\\[\\[?[ \\t]*(" + tomlPath + ")[ \\t]*\\]\\]?[ \\t]*(?:#.*)?$");
 const tomlPathParts = new RegExp(tomlKey, "g");
-let files = {};
+let files = {existing_containers: {name: "existing_containers.csv", empty: true}};
 let busy = false;
 const previewButton = $("generate-preview");
 let previewEdited = false;
