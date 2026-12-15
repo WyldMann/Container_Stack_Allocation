@@ -17,7 +17,7 @@ const python = process.env.STACKING_TEST_PYTHON ??
   (existsSync(path.join(root, localPython)) ? path.join(root, localPython) : "python");
 
 function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = "", equipmentChoices = "", invalidPosition = 0,
-  shiftTarget = false, twoShiftTargets = false}) {
+  shiftTarget = false, twoShiftTargets = false, firstWeight = "", inboundShift = false}) {
   return JSON.parse(execFileSync(python, ["-B", "-c", [
     "import json, sys",
     "from tests.test_stacking_scenario import ScenarioTests",
@@ -26,6 +26,7 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = 
     "scenario.rows['inbound_containers'] = [dict(container_id=f'NEW{i:02d}', container_size='20')",
     "    for i in range(1, int(sys.argv[1]) + 1)]",
     "if sys.argv[2]: scenario.rows['inbound_containers'][0]['container_id'] = sys.argv[2]",
+    "if sys.argv[9]: scenario.rows['inbound_containers'][0]['weight'] = sys.argv[9]",
     "if scenario.rows['inbound_containers']: scenario.rows['inbound_containers'][0]['container_size'] = sys.argv[4]",
     "if sys.argv[5]: scenario.rows['inbound_containers'][0]['container_condition'] = sys.argv[5]",
     "if int(sys.argv[6]): scenario.rows['inbound_containers'][int(sys.argv[6]) - 1]['container_id'] = 'OLD'",
@@ -62,10 +63,12 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = 
     "    if sys.argv[8] == 'true':",
     "        scenario.rows['existing_containers'].extend([target | dict(container_id='OTHER', block_code='B'),",
     "            target | dict(container_id='OTHER-UP', block_code='B', tier_no='2')])",
+    "if sys.argv[10] == 'true':",
+    "    scenario.inbound_shift_fixture(((18000, 12000), (26000, 22000), (24000,)), 28000, 2, size='40')",
     "scenario.write_files()",
     "print(json.dumps(scenario.payload | {'version': 1, 'file_source': 'upload'}))"
   ].join("\n"), String(count), firstId, equipmentChoices, firstSize, firstCondition, String(invalidPosition),
-  String(shiftTarget), String(twoShiftTargets)],
+  String(shiftTarget), String(twoShiftTargets), firstWeight, String(inboundShift)],
   {cwd: root, encoding: "utf8"}));
 }
 
@@ -126,6 +129,26 @@ const cardIds = page => page.locator(".inbound-card strong");
 const feedback = (page, text) => page.getByText(text, {exact: true});
 const runEquipmentDialog = page => page.getByRole("dialog", {name: "Equipment for this run"});
 const openPlacementSettings = page => page.locator("#placement-settings > summary").click();
+
+test("blocked arrival previews, applies, and records the moves that free a stack", async t => {
+  const page = await openPreview(t, 1, undefined, {inboundShift: true});
+  await button(page, "Skip container").waitFor();
+  await openPlacementSettings(page);
+  const limit = page.getByRole("spinbutton", {name: "Maximum shifts for a blocked arrival (WIP)", exact: true});
+  assert.equal(await limit.inputValue(), "0");
+  await limit.fill("2");
+  assert.match(await page.evaluate(() => buildDraft().config_toml), /inbound_max_shifts = 2/);
+  await button(page, "Generate preview").click();
+  const place = button(page, "Shift and place");
+  await place.waitFor();
+  const shifts = page.getByRole("table", {name: "Shifts before placement"});
+  await shifts.waitFor();
+  assert.equal(await shifts.getByRole("cell", {name: "STACK1-2", exact: true}).count(), 1);
+  assert.equal(await shifts.getByRole("cell", {name: "STACK1-1", exact: true}).count(), 1);
+  await place.click();
+  await page.getByRole("combobox", {name: "View assignment"}).selectOption("0");
+  await page.getByRole("heading", {name: "Shifts completed before placement"}).waitFor();
+});
 
 test("the preview button resets the active simulation and returns to Generate preview after input edits", async t => {
   const page = await openPreview(t, 2);

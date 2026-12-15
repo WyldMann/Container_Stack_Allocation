@@ -199,6 +199,24 @@ def _make_plan(
     return ContainerShiftPlan(container_id, pickup_code, moves, None if default_move == pickup_code else default_move)
 
 
+def plan_inbound_shifts(
+    yard: Yard, container: Container, max_moves: int, *, forced_equipment_code: str | None = None,
+    parameter_score: float | None = None,
+) -> tuple[ContainerShiftMove, ...] | None:
+    """Find the fewest relocations that allow a previously unplaceable arrival."""
+    if max_moves == 0 or not yard.hasEquipment():
+        return None
+    planner = _InboundShiftSearch(deepcopy(yard), container, forced_equipment_code, parameter_score)
+    for limit in range(1, max_moves + 1):
+        planner.depth_cutoff = False
+        found = planner.search(limit, {}, False, {})
+        if found is not None:
+            return found
+        if not planner.depth_cutoff:
+            break
+    return None
+
+
 def shift_equipment_for_block(yard: Yard, block: Block) -> list[Equipment]:
     """List equipment that can work in the block, before checking a specific pickup."""
     policy = yard.border_access_policies.get(block.getId(), BlockBorderAccessPolicy())
@@ -235,41 +253,25 @@ def _preferred_equipment(block: Block, candidates: list[Equipment]) -> list[Equi
     return list(profiles.values())
 
 
-class _ShiftPlanner:
+class _RelocationSearch:
     def __init__(
-        self, yard: Yard, target_block: Block, target: PlacementProposal, container_id: str, max_states: int,
-        max_placement_checks: int, move_equipment: dict[tuple[str, int], Equipment],
-        pickup_equipment: list[Equipment], forced_equipment: Equipment | None,
+        self, yard: Yard, blocks: dict[str, Block], max_states: int, max_placement_checks: int,
+        forced_equipment: Equipment | None = None,
     ) -> None:
         self.yard = yard
-        self.target = target
-        self.target_id = container_id
+        self.blocks = blocks
         self.states_left = max_states
         self.placement_checks_left = max_placement_checks
-        self.depth_cutoff = False
-        self.move_equipment = move_equipment
-        self.equipment_only = forced_equipment is not None
-        self.pickup_equipment = pickup_equipment
-        self.required_occurrences: dict[str, int] = {}
-        for move_id, occurrence in move_equipment:
-            self.required_occurrences[move_id] = max(occurrence, self.required_occurrences.get(move_id, 0))
         self.feasibility = yard.feasibility
         self.rule = self.feasibility.equipment_access
-        self.blocks = {block.getId(): block for block in yard.blocks_by_id.values()
-                       if block.getBranch() == target_block.getBranch()}
-        self.block_order = sorted(self.blocks, key=lambda block_id: (block_id != target.block_id, block_id))
         self.available_equipment = {block_id: shift_equipment_for_block(yard, block)
-                                    for block_id, block in self.blocks.items()}
+                                    for block_id, block in blocks.items()}
         self.relocation_equipment = {
-            block_id: (_preferred_equipment(self.blocks[block_id], machines) if forced_equipment is None
+            block_id: (_preferred_equipment(blocks[block_id], machines) if forced_equipment is None
                        else [machine for machine in machines if machine is forced_equipment])
             for block_id, machines in self.available_equipment.items()
         }
         self.layout_detached = False
-        self.target_stacks = self._footprint(target)
-        self.original_locations: dict[Container, PlacementCoordinates] = {}
-        self.protected_ids: set[str] = set()
-        self.protected_pickups: dict[str, list[tuple[PlacementProposal, Equipment]]] = {}
 
     def _detach_layout(self) -> None:
         # Current-access checks only read the layout. Copy it before the first simulated lift.
@@ -285,24 +287,16 @@ class _ShiftPlanner:
         self.assignment_yard.blocks_by_code = {
             (block.getBranch(), block.getCode()): block for block in self.blocks.values()
         }
-        branch_id = self.blocks[self.target.block_id].getBranch()
+        branch_ids = {block.getBranch() for block in self.blocks.values()}
         self.assignment_yard.master_loaders = [
             loader for loader in self.yard.master_loaders
             if loader.getCoords()[0] in self.blocks
-            or (not loader.getCoords()[0] and loader.yard_branch == branch_id)
+            or (not loader.getCoords()[0] and loader.yard_branch in branch_ids)
         ]
-        self.target_stacks = self._footprint(self.target)
         self.layout_detached = True
 
     def _footprint(self, proposal: PlacementProposal) -> list[Stack]:
         return [self.blocks[block_id].getStack(row, slot) for block_id, row, slot in proposal.footprint]
-
-    def blockers(self) -> set[Container]:
-        return {
-            container for stack in self.target_stacks
-            for container in stack.getContainers()[self.target.tier_index + 1:]
-            if container is not None
-        }
 
     def _policy(self, block_id: str) -> BlockBorderAccessPolicy:
         return self.yard.border_access_policies.get(block_id, BlockBorderAccessPolicy())
@@ -319,6 +313,268 @@ class _ShiftPlanner:
             twenty_foot_side_access=machine.is_reach_stacker and settings.reach_stacker_20ft_side_access,
             reach_stacker_jump_limits=self.rule._pickup_limits(limits),
         )
+
+    def _is_top(self, container: Container, source: PlacementProposal) -> bool:
+        return all(stack.occupiedHeight() == source.tier_index + 1 and stack.getContainer(source.tier_index) is container
+                   for stack in self._footprint(source))
+
+    def _movable_tops(self, block: Block) -> Iterator[tuple[Container, PlacementProposal]]:
+        for row, slot, stack in block.iterStacks(slot_wise=False):
+            tier = stack.occupiedHeight() - 1
+            if tier < 0:
+                continue
+            container = stack.getContainerOrRaise(tier)
+            size = container.getContSize()
+            if (self.yard.containers.get(container.getId()) is not container or size not in ("20", "40")
+                    or (size == "40" and stack.getEven())):
+                continue
+            proposal = PlacementProposal(block.getId(), row, slot, tier, size)
+            if self._is_top(container, proposal):
+                yield container, proposal
+
+    def _remove(self, source: PlacementProposal) -> None:
+        for stack in self._footprint(source):
+            stack.removeContainer(source.tier_index)
+            if stack.getMode() != "X":
+                stack.setMode(self.yard._stackMode(stack.getContainers()))
+
+    @contextmanager
+    def _lift(self, container: Container, source: PlacementProposal) -> Iterator[None]:
+        stacks = self._footprint(source)
+        modes = [stack.getMode() for stack in stacks]
+        try:
+            self._remove(source)
+            yield
+        finally:
+            for stack, mode in zip(stacks, modes):
+                stack.replaceContainer(container, source.tier_index)
+                stack.setMode(mode)
+
+    def _destinations(
+        self, machine: Equipment, container: Container, source: PlacementProposal, *, equipment_only: bool,
+    ) -> Iterator[PlacementProposal]:
+        for assignment in self.assignment_yard._rankedAssignments(
+            container, forced_equipment=machine, source=source.coordinates[:3],
+            equipment_only=equipment_only, before_placement_check=self._count_placement_check,
+        ):
+            for coordinate in assignment.getCoords():
+                yield PlacementProposal(*coordinate, source.container_size)
+
+    def _count_placement_check(self) -> None:
+        if self.placement_checks_left == 0:
+            raise ShiftSearchLimitExceeded("Container shift search reached max_placement_checks.", kind="placements")
+        self.placement_checks_left -= 1
+
+    @contextmanager
+    def _stage(self, container: Container, destination: PlacementProposal) -> Iterator[None]:
+        stacks = self._footprint(destination)
+        snapshots = [(stack, stack.getContainers().copy(), stack.getMode()) for stack in stacks]
+        try:
+            for stack in stacks:
+                stack.addContainer(container, destination.tier_index,
+                                   allow_overcapacity=destination.tier_index >= stack.getMaxTier())
+            yield
+        finally:
+            for stack, contents, mode in snapshots:
+                stack.containers[:] = contents
+                stack.setMode(mode)
+
+    def _reachable_pickups(
+        self, block: Block, candidates: list[tuple[Container, PlacementProposal, list[Equipment]]],
+    ) -> Iterator[tuple[Container, PlacementProposal, list[Equipment]]]:
+        ground = None
+        for container, proposal, machines in candidates:
+            reachable = []
+            for equipment in machines:
+                if isinstance(equipment, Loader):
+                    if ground is None:
+                        ground = self.rule._reachable_ground(block, self._policy(block.getId()))
+                    if not self._ground_pickup(equipment, proposal, ground):
+                        continue
+                reachable.append(equipment)
+            if reachable:
+                yield container, proposal, reachable
+
+
+class _InboundShiftSearch(_RelocationSearch):
+    def __init__(
+        self, yard: Yard, container: Container, forced_equipment_code: str | None, parameter_score: float | None,
+    ) -> None:
+        super().__init__(yard, yard.blocks_by_id, DEFAULT_SHIFT_MAX_STATES, DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS)
+        self.assignment_yard = yard
+        self.incoming = container
+        self.parameter_score = parameter_score
+        self.inbound_equipment = yard._resolve_forced_equipment(forced_equipment_code) if forced_equipment_code else None
+        self.depth_cutoff = False
+        self.original_locations: dict[Container, PlacementCoordinates] = {}
+
+    def _pickups(self) -> Iterator[tuple[Container, PlacementProposal, list[Equipment]]]:
+        # A cheap upper bound avoids scanning every destination for a container
+        # heavier than all available supports in its branch.
+        support_limits = self._staging_support_limits() if self.feasibility.settings.reject_heavier_on_lighter else None
+        groups = []
+        for block_id, block in self.blocks.items():
+            machines = self.relocation_equipment[block_id]
+            if not machines:
+                continue
+            candidates = []
+            for container, proposal in self._movable_tops(block):
+                weight = container.getWeight()
+                if (support_limits is not None and weight is not None and
+                        weight > support_limits.get((block.getBranch(), container.getContSize()), float("-inf"))):
+                    continue
+                candidates.append((container, proposal, machines))
+            groups.extend(self._reachable_pickups(block, candidates))
+        # Prefer a lift that frees a ground position when both plans take the same number of moves.
+        yield from sorted(groups, key=lambda item: item[1].tier_index)
+
+    def _staging_support_limits(self) -> dict[tuple[str, str], float]:
+        settings = self.feasibility.settings
+        overcapacity = settings.stack_capacity_mode != "feasibility"
+        limits = {}
+        for block in self.blocks.values():
+            for _, _, stack in block.iterStacks(slot_wise=False):
+                tier = stack.availableTierInt(allow_overcapacity=overcapacity)
+                if tier is None:
+                    continue
+                mode = stack.getMode()
+                support = stack.getTopContainer() if tier else None
+                weight = support.getWeight() if support is not None else None
+                limit = float("inf") if weight is None else weight
+                if settings.max_support_weight_percent != 100:
+                    limit = limit * settings.max_support_weight_percent / 100
+                for size in ("20", "40"):
+                    if mode in ("0", size) and (size == "20" or not stack.getEven()):
+                        key = block.getBranch(), size
+                        limits[key] = max(limits.get(key, float("-inf")), limit)
+        return limits
+
+    @contextmanager
+    def _set_down(self, container: Container, destination: PlacementProposal, equipment: Equipment) -> Iterator[None]:
+        prior = equipment.getCoords()
+        prior_block = self.blocks.get(prior[0])
+        next_block = self.blocks[destination.block_id]
+        memberships = [(block, list(block.getLoaders())) for block in {prior_block, next_block} if block is not None]
+        with self._stage(container, destination):
+            try:
+                self.yard.moveEquipment(equipment, destination.coordinates[:3])
+                yield
+            finally:
+                equipment.coordinates = prior
+                for block, loaders in memberships:
+                    block.getLoaders()[:] = loaders
+
+    def _receiving_locations(
+        self, changes: dict[Container, PlacementCoordinates], loader_moved: bool,
+    ) -> dict[str, list[tuple[int, int]] | None]:
+        """Find where placement can change from the original, infeasible layout."""
+        changed = {
+            position for container, destination in changes.items()
+            for coordinates in (self.original_locations[container], destination)
+            for position in PlacementProposal(*coordinates, container.getContSize()).footprint
+        }
+        locations_by_block = {}
+        tallied = {}
+        incoming_40ft = self.incoming.getContSize() == "40"
+        for block_id, row, slot in changed:
+            block = self.blocks[block_id]
+            if isinstance(self.inbound_equipment, RTG) and block.getRTG() is not self.inbound_equipment:
+                continue
+            if block.getRTG() is None or isinstance(self.inbound_equipment, Loader):
+                locations_by_block[block_id] = None
+                continue
+            # A change can affect its receiving slot's adjacency across every row, plus the
+            # neighboring footprints that might use this stack for pyramid support.
+            stacks = block.getSlots()
+            anchor, stride = (slot | 1, 2) if incoming_40ft else (slot, 1)
+            positions = tallied.setdefault(block_id, set())
+            positions.update((r, anchor) for r, slots in enumerate(stacks) if anchor < len(slots))
+            positions.update((row, adjacent) for adjacent in (anchor - stride, anchor + stride)
+                             if 0 <= adjacent < len(stacks[row]))
+        if loader_moved and not isinstance(self.inbound_equipment, RTG):
+            for block_id, block in self.blocks.items():
+                if block.getRTG() is None or isinstance(self.inbound_equipment, Loader):
+                    locations_by_block[block_id] = None
+        slot_wise = self.yard.model.settings.scan_order == "slot_wise"
+        locations_by_block.update({
+            block_id: sorted(positions, key=lambda pair: (pair[1], pair[0]) if slot_wise else pair)
+            for block_id, positions in tallied.items()
+        })
+        return locations_by_block
+
+    def search(
+        self, remaining: int, changes: dict[Container, PlacementCoordinates], loader_moved: bool, visited: dict,
+    ) -> tuple[ContainerShiftMove, ...] | None:
+        # Loader positions can change which machine the inbound assignment selects.
+        key = frozenset(changes.items()), tuple(loader.getCoords() for loader in self.yard.master_loaders)
+        if visited.get(key, -1) >= remaining:
+            return None
+        if self.states_left == 0:
+            raise ShiftSearchLimitExceeded("Inbound shift search reached max_states.")
+        visited[key] = remaining
+        self.states_left -= 1
+        if (changes or loader_moved) and next(self.yard._rankedAssignments(
+            self.incoming, forced_equipment=self.inbound_equipment, equipment_only=self.inbound_equipment is not None,
+            before_placement_check=self._count_placement_check,
+            candidate_locations=self._receiving_locations(changes, loader_moved),
+            parameter_score=self.parameter_score,
+        ), None) is not None:
+            return ()
+        if remaining == 0:
+            self.depth_cutoff = True
+            return None
+        for container, source, machines in self._pickups():
+            original = self.original_locations.setdefault(container, source.coordinates)
+            with self._lift(container, source):
+                for machine in machines:
+                    for destination in self._destinations(machine, container, source, equipment_only=True):
+                        updated = changes.copy()
+                        if destination.coordinates == original:
+                            updated.pop(container, None)
+                        else:
+                            updated[container] = destination.coordinates
+                        with self._set_down(container, destination, machine):
+                            suffix = self.search(remaining - 1, updated, loader_moved or isinstance(machine, Loader), visited)
+                        if suffix is not None:
+                            return (ContainerShiftMove(container.getId(), source.coordinates, destination.coordinates,
+                                                       machine.getCode(), equipment_only=True), *suffix)
+        return None
+
+
+class _ShiftPlanner(_RelocationSearch):
+    def __init__(
+        self, yard: Yard, target_block: Block, target: PlacementProposal, container_id: str, max_states: int,
+        max_placement_checks: int, move_equipment: dict[tuple[str, int], Equipment],
+        pickup_equipment: list[Equipment], forced_equipment: Equipment | None,
+    ) -> None:
+        blocks = {block.getId(): block for block in yard.blocks_by_id.values()
+                  if block.getBranch() == target_block.getBranch()}
+        super().__init__(yard, blocks, max_states, max_placement_checks, forced_equipment)
+        self.target = target
+        self.target_id = container_id
+        self.depth_cutoff = False
+        self.move_equipment = move_equipment
+        self.equipment_only = forced_equipment is not None
+        self.pickup_equipment = pickup_equipment
+        self.required_occurrences: dict[str, int] = {}
+        for move_id, occurrence in move_equipment:
+            self.required_occurrences[move_id] = max(occurrence, self.required_occurrences.get(move_id, 0))
+        self.block_order = sorted(blocks, key=lambda block_id: (block_id != target.block_id, block_id))
+        self.target_stacks = self._footprint(target)
+        self.original_locations: dict[Container, PlacementCoordinates] = {}
+        self.protected_ids: set[str] = set()
+        self.protected_pickups: dict[str, list[tuple[PlacementProposal, Equipment]]] = {}
+
+    def _detach_layout(self) -> None:
+        super()._detach_layout()
+        self.target_stacks = self._footprint(self.target)
+
+    def blockers(self) -> set[Container]:
+        return {
+            container for stack in self.target_stacks
+            for container in stack.getContainers()[self.target.tier_index + 1:]
+            if container is not None
+        }
 
     def _target_pickup(self) -> Equipment | None:
         block_id = self.target.block_id
@@ -400,25 +656,16 @@ class _ShiftPlanner:
                 continue
             block = self.blocks[block_id]
             candidates = []
-            for row, slot, stack in block.iterStacks(slot_wise=False):
-                tier = stack.occupiedHeight() - 1
-                if tier < 0:
-                    continue
-                container = stack.getContainerOrRaise(tier)
-                size = container.getContSize()
+            for container, proposal in self._movable_tops(block):
                 if (container.getId() == self.target_id or container.getId() in self.protected_ids
-                        or (required is not None and container not in required)
-                        or self.yard.containers.get(container.getId()) is not container
-                        or size not in ("20", "40") or (size == "40" and stack.getEven())):
+                        or (required is not None and container not in required)):
                     continue
                 move_id = container.getId()
                 override = self.move_equipment.get((move_id, progress.get(move_id, 0) + 1))
                 machines = [override] if override is not None else default_machines
                 if not machines or (override is not None and override not in available):
                     continue
-                proposal = PlacementProposal(block_id, row, slot, tier, size)
-                if self._is_top(container, proposal):
-                    candidates.append((container, proposal, machines))
+                candidates.append((container, proposal, machines))
             if not candidates:
                 continue
 
@@ -430,40 +677,7 @@ class _ShiftPlanner:
                     item[0] not in blockers,
                     abs(item[1].row_index - self.target.row_index) + abs(item[1].slot_index - self.target.slot_index),
                 ))
-            ground = None
-            for container, proposal, machines in candidates:
-                reachable = []
-                for equipment in machines:
-                    if isinstance(equipment, Loader):
-                        if ground is None:
-                            ground = self.rule._reachable_ground(block, self._policy(block_id))
-                        if not self._ground_pickup(equipment, proposal, ground):
-                            continue
-                    reachable.append(equipment)
-                if reachable:
-                    yield container, proposal, reachable
-
-    def _is_top(self, container: Container, source: PlacementProposal) -> bool:
-        return all(stack.occupiedHeight() == source.tier_index + 1 and stack.getContainer(source.tier_index) is container
-                   for stack in self._footprint(source))
-
-    def _remove(self, source: PlacementProposal) -> None:
-        for stack in self._footprint(source):
-            stack.removeContainer(source.tier_index)
-            if stack.getMode() != "X":
-                stack.setMode(self.yard._stackMode(stack.getContainers()))
-
-    @contextmanager
-    def _lift(self, container: Container, source: PlacementProposal) -> Iterator[None]:
-        stacks = self._footprint(source)
-        modes = [stack.getMode() for stack in stacks]
-        try:
-            self._remove(source)
-            yield
-        finally:
-            for stack, mode in zip(stacks, modes):
-                stack.replaceContainer(container, source.tier_index)
-                stack.setMode(mode)
+            yield from self._reachable_pickups(block, candidates)
 
     def _approach_clearances(self, blockers: set[Container]) -> list[set[Container]]:
         # An available RTG needs only the vertical blockers removed.
@@ -532,21 +746,6 @@ class _ShiftPlanner:
                 return pickup, replayed
         return None
 
-    def _destinations(
-        self, machine: Equipment, container: Container, source: PlacementProposal, *, equipment_only: bool,
-    ) -> Iterator[PlacementProposal]:
-        for assignment in self.assignment_yard._rankedAssignments(
-            container, forced_equipment=machine, source=source.coordinates[:3],
-            equipment_only=equipment_only, before_placement_check=self._count_placement_check,
-        ):
-            for coordinate in assignment.getCoords():
-                yield PlacementProposal(*coordinate, source.container_size)
-
-    def _count_placement_check(self) -> None:
-        if self.placement_checks_left == 0:
-            raise ShiftSearchLimitExceeded("Container shift search reached max_placement_checks.", kind="placements")
-        self.placement_checks_left -= 1
-
     def _preserves_pickups(self, destination: PlacementProposal) -> bool:
         pickups = self.protected_pickups.get(destination.block_id, ())
         ground = None
@@ -562,20 +761,6 @@ class _ShiftPlanner:
                 if not self._ground_pickup(equipment, proposal, ground):
                     return False
         return True
-
-    @contextmanager
-    def _stage(self, container: Container, destination: PlacementProposal) -> Iterator[None]:
-        stacks = self._footprint(destination)
-        snapshots = [(stack, stack.getContainers().copy(), stack.getMode()) for stack in stacks]
-        try:
-            for stack in stacks:
-                stack.addContainer(container, destination.tier_index,
-                                   allow_overcapacity=destination.tier_index >= stack.getMaxTier())
-            yield
-        finally:
-            for stack, contents, mode in snapshots:
-                stack.containers[:] = contents
-                stack.setMode(mode)
 
     def search(
         self, remaining: int, changes: dict[Container, PlacementCoordinates], progress: dict[str, int],

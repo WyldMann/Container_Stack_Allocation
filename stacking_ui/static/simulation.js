@@ -769,10 +769,12 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       return;
     }
     const {row, location, calculation} = trace;
+    const shifts = manual ? [] : trace.inbound_shifts ?? [];
     const label = "#" + row.position + " " + (row.container_id || "Missing container ID");
     status.classList.remove("not-ready");
     if (current) {
-      nextText.textContent = move ? "Execute move order" : manualMode ? placeManualLabel : winner ? "Place container" : "Skip container";
+      nextText.textContent = move ? "Execute move order" : manualMode ? placeManualLabel :
+        shifts.length ? "Shift and place" : winner ? "Place container" : "Skip container";
       status.textContent = move ? label + " · " + (winner ? move.equipment + " · " +
         placementLocation(move.source, row.size) + " → " + placementLocation(move.destination, row.size) : row.reason) :
         manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
@@ -782,8 +784,19 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       status.textContent = location ? label + (alternate ? " placed at alternate · " : " placed · ") + location :
         label + (row.status === "invalid" ? " skipped · " : " unplaced · ") + row.reason;
     }
-    details.replaceChildren(...(calculation ?
-      [placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker)] : []));
+    details.replaceChildren();
+    if (shifts.length) {
+      const label = current ? "Shifts before placement" : "Shifts completed before placement";
+      const moves = table(["Container", "From", "To", "Equipment"], shifts.map(shift => [
+        shift.container_id, placementLocation(shift.source, shift.size), placementLocation(shift.destination, shift.size),
+        shift.equipment
+      ]));
+      moves.querySelector("table").setAttribute("aria-label", label);
+      details.append(el("h4", label), moves);
+    }
+    if (calculation) {
+      details.append(placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker));
+    }
     const historical = !current && row.position !== run.processed;
     map.showTrace(current ? {...trace, manual_destination: manualDestination} : trace, {
       historical,
@@ -940,11 +953,13 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     run.invalid += Number(step.row.status === "invalid");
     run.last = step;
     const trace = {row: step.row, calculation: step.calculation, alternate_rank: step.alternate_rank,
+      inbound_shifts: step.inbound_shifts,
       manual_destination: step.manual_destination, displaced: step.placement?.displaced,
       location: step.placement && placementLocation(step.placement)};
     run.traces.push(trace);
     appendTraceOption(trace);
     if (step.source_placement) map.applyPlacement(step.source_placement);
+    for (const placement of step.shift_placements ?? []) map.applyPlacement(placement);
     if (step.placement) {
       map.applyPlacement(step.placement);
       if (step.placement.manual) {
@@ -1316,6 +1331,12 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
   const winning = calculation.candidates.find(candidate => candidate.selected);
   const trace = el("div");
   const stages = el("ol", undefined, "simulation-trace-stages");
+  for (const {score, status} of calculation.parameter_shift_attempts ?? []) {
+    const group = score ? "Parameter group with score " + number(score) : "Unassigned stacks";
+    const outcome = status === "plan_found" ? "Relocations made a placement possible." :
+      status === "work_limit" ? "Relocation search reached its work limit." : "No relocation plan found.";
+    stages.append(el("li", group + " had no direct placement. " + outcome));
+  }
   stages.append(el("li", "Feasibility · " + number(feasible) + " of " + number(calculation.checked) +
     " locations passed" + (rejected ? " · " + number(rejected) + " rejected" : "")));
   if (feasible) {

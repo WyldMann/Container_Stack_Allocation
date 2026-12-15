@@ -49,6 +49,14 @@ tier capacity, pyramid support, and 40-foot pairing. Turning the switch off
 protects pickup access to occupied stacks. The switch uses
 `ignore_stacks_without_legal_next_tier` in TOML.
 
+Under **Candidate selection**, **Maximum shifts for a blocked arrival (WIP)** sets how
+many yard containers the simulator may move to make room for an inbound container.
+It defaults to 0. Enter a positive whole number to enable it (`feasibility.inbound_max_shifts` in TOML).
+If a parameter group has no direct placement, the simulator tries relocations for
+that group before considering a lower-scoring group.
+The simulator shows the moves before confirmation and applies them together with
+the inbound placement. The assignment trace lists the completed moves.
+
 Each block has **Above**, **Below**, **Left**, and **Right** border access switches
 around its grid. Set them before starting that branch's simulation. Open borders
 allow loaders and reach stackers to enter. Above and Below also provide exterior

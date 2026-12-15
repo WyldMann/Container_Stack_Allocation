@@ -36,6 +36,7 @@ class ApplicationSettings:
                 "slot_adjacency_mode": settings.slot_adjacency_mode,
                 "reject_heavier_on_lighter": settings.reject_heavier_on_lighter,
                 "max_support_weight_percent": settings.max_support_weight_percent,
+                "inbound_max_shifts": settings.inbound_max_shifts,
                 "heavy_container_start_mode": settings.heavy_container_start_mode,
                 "heavy_container_20ft_threshold": settings.heavy_container_20ft_threshold,
                 "heavy_container_40ft_threshold": settings.heavy_container_40ft_threshold,

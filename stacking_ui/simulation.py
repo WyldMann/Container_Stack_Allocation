@@ -16,7 +16,7 @@ from entities.bad_yard_data import PlacementRejected
 from entities.container import InboundDummyContainer
 from entities.feasibility.placement_proposal import PlacementProposal
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy, ReceivingLocation
-from entities.shift_planner import _shift_target, shift_equipment_for_block
+from entities.shift_planner import ShiftSearchLimitExceeded, _shift_target, plan_inbound_shifts, shift_equipment_for_block
 from filewriter import ContainerFileWriter
 from repository.branch_repository import BranchDirectory
 from utils import parse_optional_finite_float, strGeneralize
@@ -133,6 +133,17 @@ def _apply_shift_order(yard, container_id, order):
             item.getId(): block_equipment_codes(item) for item in (equipment_block, block) if item is not None
         }
     return source_placement, placement
+
+
+def _inbound_shift_orders(yard, moves):
+    return [{
+        "container_id": move.container_id,
+        "size": yard.containers[move.container_id].getContSize(),
+        "source": location_view(yard, move.source),
+        "destination": location_view(yard, move.destination),
+        "equipment": move.equipment_code,
+        "equipment_only": move.equipment_only,
+    } for move in moves]
 
 
 def _pickup_machines(yard, block, proposal):
@@ -770,18 +781,55 @@ class Simulation:
                     raise SimulationError(str(error)) from error
                 row.update(status="unplaced", reason=str(error))
             else:
+                calculation_yard = yard
+                limit = yard.feasibility.settings.inbound_max_shifts
+                attempts = []
+                groups = sorted(search["parameter_group_sizes"], reverse=True) if limit and yard.hasEquipment() else []
+                for score in groups:
+                    if result is not None and score <= result.max_parameter_score:
+                        break
+                    attempt = {"score": score, "status": "no_plan"}
+                    attempts.append(attempt)
+                    try:
+                        moves = plan_inbound_shifts(
+                            yard, container, limit, forced_equipment_code=forced_equipment_code, parameter_score=score,
+                        )
+                    except ShiftSearchLimitExceeded:
+                        attempt["status"] = "work_limit"
+                        continue
+                    if not moves:
+                        continue
+                    orders = _inbound_shift_orders(yard, moves)
+                    projected = deepcopy(yard)
+                    for order in orders:
+                        _apply_shift_order(projected, order["container_id"], order)
+                    projected_search = {}
+                    projected_result = projected.assignContainer(
+                        container, trace=projected_search, forced_equipment_code=forced_equipment_code, parameter_score=score,
+                    )
+                    if projected_result is not None:
+                        attempt["status"] = "plan_found"
+                        suggestion["inbound_shifts"] = orders
+                        result, search, calculation_yard = projected_result, projected_search, projected
+                        break
                 if forced_equipment_code is not None and previous_suggestion is not None:
                     suggestion["recommended_equipment"] = previous_suggestion["recommended_equipment"]
                 else:
-                    recommendation = result if forced_equipment_code is None else yard.assignContainer(container)
-                    equipment = recommendation.getBestEquipment() if recommendation is not None else None
+                    recommended = result if forced_equipment_code is None else yard.assignContainer(container)
+                    equipment = recommended.getBestEquipment() if recommended is not None else None
                     if equipment is not None:
                         suggestion["recommended_equipment"] = equipment.getCode()
-                suggestion["calculation"] = _calculation(yard, search, result)
+                suggestion["calculation"] = _calculation(calculation_yard, search, result)
+                if attempts:
+                    suggestion["calculation"]["parameter_shift_attempts"] = attempts
                 if result is None:
                     reason = (f"No stack qualified for {forced_equipment_code} under the current placement rules."
                               if forced_equipment_code is not None else
                               "No stack qualified under the current placement rules.")
+                    if any(attempt["status"] == "work_limit" for attempt in attempts):
+                        reason += " The relocation search reached its work limit."
+                    elif attempts:
+                        reason += f" No relocation plan was found within {limit} shifts."
                     row.update(status="unplaced", reason=reason)
                 else:
                     row["status"] = "suggested"
@@ -864,6 +912,10 @@ class Simulation:
             if suggestion["calculation"] is None:
                 raise SimulationError("Choose a valid inbound container.")
             container = result.container if result is not None else _inbound_container(branch, row)
+            if outcome.pop("inbound_shifts", None):
+                search = {}
+                direct = yard.assignContainer(container, trace=search, forced_equipment_code=suggestion["forced_equipment_code"])
+                outcome["calculation"] = _calculation(yard, search, direct)
             proposal = _manual_proposal(yard, container.getContSize(), manual_destination)
             equipment = (_manual_equipment(yard, proposal, manual_destination["equipment"])
                          if "equipment" in manual_destination else None)
@@ -884,11 +936,24 @@ class Simulation:
             candidate = result.sorted_candidate_evaluations[alternate_rank - 1] if alternate_rank else result.getBestCandidate()
             coordinates = candidate.coordinates
             equipment = candidate.equipment
+            shift_orders = suggestion.get("inbound_shifts", ())
+            shift_updates = []
+            if shift_orders:
+                # Publish the yard only after every relocation and the inbound set-down succeed.
+                yard = deepcopy(yard)
+                try:
+                    for order in shift_orders:
+                        shift_updates.extend(_apply_shift_order(yard, order["container_id"], order))
+                except SimulationError:
+                    self.invalidate_suggestion(branch_code)
+                    raise
+                if equipment is not None:
+                    equipment = yard._resolve_forced_equipment(equipment.getCode())
             source_id = equipment.getCoords()[0] if equipment is not None else None
             try:
                 yard.placeContainer(result.container, coordinates, equipment, equipment_only=result.equipment_only)
             except PlacementRejected as error:
-                if alternate_rank is not None:
+                if alternate_rank is not None or shift_orders:
                     self.invalidate_suggestion(branch_code)
                     raise SimulationError(str(error)) from error
                 row.update(status="unplaced", reason=str(error))
@@ -898,11 +963,15 @@ class Simulation:
                     outcome["alternate_rank"] = alternate_rank
                 proposal = PlacementProposal(*coordinates, result.container.getContSize())
                 outcome["placement"] = _placement_view(yard, result.container, proposal, equipment)
+                if shift_orders:
+                    outcome["shift_placements"] = shift_updates
         if source_id is not None and outcome["placement"] is not None and source_id != proposal.block_id:
             outcome["placement"]["equipment_updates"] = {
                 block_id: block_equipment_codes(yard.getBlockByID(block_id))
                 for block_id in (source_id, proposal.block_id) if block_id
             }
+        if "shift_placements" in outcome:
+            branch["yard"] = yard
         self.last_steps[branch_code] = outcome
         self.invalidate_suggestion(branch_code)
         return outcome

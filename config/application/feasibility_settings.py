@@ -33,6 +33,7 @@ class FeasibilitySettings:
     require_slot_adjacency: InitVar[bool | None] = None
     reject_heavier_on_lighter: bool = True
     max_support_weight_percent: float = 100.0
+    inbound_max_shifts: int = 0
     slot_adjacency_mode: str = "heuristic"
 
     def __post_init__(self, require_slot_adjacency: bool | None) -> None:
@@ -40,6 +41,8 @@ class FeasibilitySettings:
             if type(require_slot_adjacency) is not bool:
                 raise TypeError("require_slot_adjacency must be a boolean.")
             object.__setattr__(self, "slot_adjacency_mode", "feasibility" if require_slot_adjacency else "off")
+        if type(self.inbound_max_shifts) is not int or self.inbound_max_shifts < 0:
+            raise ValueError("inbound_max_shifts must be a non-negative integer.")
         if type(self.stacking_safety_maxima) is not int or self.stacking_safety_maxima < 1:
             raise ValueError("stacking_safety_maxima must be a positive integer.")
         if type(self.reach_stacker_jump_max_target_height) is not int or self.reach_stacker_jump_max_target_height < 0:

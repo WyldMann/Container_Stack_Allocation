@@ -670,6 +670,9 @@ class Yard:
         forced_equipment: Equipment | None = None, source: StackCoordinates | None = None,
         equipment_only: bool = False,
         before_placement_check: Callable[[], None] | None = None,
+        candidate_locations: dict[str, list[tuple[int, int]] | None] | None = None,
+        parameter_score: float | None = None,
+        parameter_group_sizes: dict[float, int] | None = None,
     ) -> Iterator[tuple[float, list[PlacementCoordinates], dict[PlacementCoordinates, EquipmentAccessResult]]]:
         """Yield feasible coordinates by descending parameter score on the current layout."""
         def score_parameter(parameter: Parameter) -> float:
@@ -684,16 +687,22 @@ class Yard:
         # The selected machine has to reach a relocation destination to set down its load.
         strict_access = {"require_destination_access": True} if source is not None else {}
         for block in self.blocks_by_id.values():
+            if candidate_locations is not None and block.getId() not in candidate_locations:
+                continue
             outside_rtg_block = forced_rtg is not None and block.getRTG() is not forced_rtg
             outside_loader_branch = selected_loader is not None and not selected_loader.canWorkInBranch(block.getBranch())
             if outside_rtg_block or outside_loader_branch or (require_equipment and not self.canServeBlock(block)):
-                if rejection_counts is not None:
+                if rejection_counts is not None and parameter_score is None:
                     reason = "no_available_equipment"
                     rejection_counts[reason] = rejection_counts.get(reason, 0) + sum(
                         len(row) for row in block.getSlots()
                     )
                 continue
-            for row_index, slot_index, stack in block.iterStacks(slot_wise=slot_wise):
+            locations = candidate_locations.get(block.getId()) if candidate_locations is not None else None
+            candidates = block.iterStacks(slot_wise=slot_wise) if locations is None else (
+                (row, slot, block.getStack(row, slot)) for row, slot in locations
+            )
+            for row_index, slot_index, stack in candidates:
                 if (block.getId(), row_index, slot_index) == source:
                     continue
                 current_score = None
@@ -701,6 +710,10 @@ class Yard:
                     current_score = block.placementParameterScore(
                         row_index, slot_index, container_size, score_parameter,
                     )
+                if parameter_score is not None and current_score != parameter_score:
+                    continue
+                if parameter_group_sizes is not None and current_score is not None:
+                    parameter_group_sizes[current_score] = parameter_group_sizes.get(current_score, 0) + 1
                 # A trace uses one group to count every rejection in scan order.
                 if rejection_counts is not None:
                     group_score = 0
@@ -764,6 +777,7 @@ class Yard:
 
     def assignContainer(
         self, container: Container, *, trace: dict | None = None, forced_equipment_code: str | None = None,
+        parameter_score: float | None = None,
     ) -> AssignResult | None:
         """Find the best placement, optionally using only the specified equipment."""
         self.bad_data.validateInboundContainer(container, self.containers)
@@ -772,23 +786,32 @@ class Yard:
             forced_equipment = self._resolve_forced_equipment(forced_equipment_code)
         return next(self._rankedAssignments(
             container, trace=trace, forced_equipment=forced_equipment, equipment_only=forced_equipment is not None,
+            parameter_score=parameter_score,
         ), None)
 
     def _rankedAssignments(
         self, container: Container, *, trace: dict | None = None, forced_equipment: Equipment | None = None,
         source: StackCoordinates | None = None, equipment_only: bool = False,
         before_placement_check: Callable[[], None] | None = None,
+        candidate_locations: dict[str, list[tuple[int, int]] | None] | None = None,
+        parameter_score: float | None = None,
     ) -> Iterator[AssignResult]:
         """Rank placement choices for an inbound container or an already lifted container."""
         parameter_scores = self._assignmentParameterScores(container)
         rejections = {} if trace is not None else None
+        groups = {} if trace is not None else None
         if trace is not None:
             trace.update(
-                checked=sum(len(row) for block in self.blocks_by_id.values() for row in block.getSlots()),
+                checked=(sum(len(row) for block in self.blocks_by_id.values() for row in block.getSlots())
+                         if candidate_locations is None else sum(
+                             len(locations) if locations is not None else
+                             sum(len(row) for row in self.blocks_by_id[block_id].getSlots())
+                             for block_id, locations in candidate_locations.items())),
                 rejections=rejections,
                 parameter_scores=parameter_scores,
                 max_parameter_score=0,
                 candidate_coordinates=[],
+                parameter_group_sizes=groups,
             )
 
         scoring_equipment = forced_equipment
@@ -799,14 +822,19 @@ class Yard:
         for max_score, coordinates, access_results in self._assignmentCandidateGroups(
             container, parameter_scores, rejection_counts=rejections, require_equipment=self.hasEquipment(),
             forced_equipment=forced_equipment, source=source, before_placement_check=before_placement_check,
-            equipment_only=equipment_only,
+            equipment_only=equipment_only, candidate_locations=candidate_locations,
+            parameter_score=parameter_score, parameter_group_sizes=groups,
         ):
             if trace is not None:
                 trace.update(max_parameter_score=max_score, candidate_coordinates=coordinates)
+                if parameter_score is not None:
+                    trace["checked"] = groups.get(parameter_score, 0)
             ranked = self.bestCoordCandidate(
                 container, coordinates, equipment_access_results=access_results, forced_equipment=scoring_equipment,
             )
             yield AssignResult(container, parameter_scores, max_score, ranked, equipment_only=equipment_only)
+        if trace is not None and parameter_score is not None:
+            trace["checked"] = groups.get(parameter_score, 0)
 
     def placeContainerWithAssignResult(self, result: AssignResult) -> None:
         self.placeContainer(

@@ -16,6 +16,7 @@ import zipfile
 from config.application.config_loader import ConfigurationError, parse_config
 from config.csv_import.mapping_loader import parse_mapping
 from entities import ShiftSearchLimitExceeded, Yard
+from entities.bad_yard_data import PlacementRejected
 from filewriter import ContainerFileWriter
 from stacking_ui.comparison import compare_yard
 from stacking_ui.configuration import defaults, dump_toml
@@ -62,6 +63,131 @@ class ScenarioTests(unittest.TestCase):
     def preview(self):
         self.write_files()
         return public_preview(prepare_scenario(self.payload))
+
+    def inbound_shift_fixture(self, weights, arriving, max_shifts, *, size="20"):
+        slots = 1 if size == "20" else 2
+        self.rows["yard_blocks"][0].update(row_count=str(len(weights)), slot_count=str(slots))
+        self.rows["existing_containers"] = [
+            dict(container_id=f"STACK{row}-{tier}", container_size=size, branch_id="JKT74", block_code="A",
+                 row_no=str(row), slot_no=str(slots), tier_no=str(tier), weight=str(weight))
+            for row, stack in enumerate(weights, 1) for tier, weight in enumerate(stack, 1)
+        ]
+        self.rows["inbound_containers"] = [dict(container_id="ARRIVAL", container_size=size, weight=str(arriving))]
+        settings = tomllib.loads(self.payload["config_toml"])
+        settings["feasibility"]["inbound_max_shifts"] = max_shifts
+        self.payload["config_toml"] = dump_toml(settings)
+        self.write_files()
+        return Simulation(prepare_scenario(self.payload))
+
+    def test_inbound_fallback_empties_paired_ground_with_two_shifts(self):
+        weights = ((18000, 12000), (26000, 22000), (24000,))
+        for limit in (0, 1, 2):
+            with self.subTest(limit=limit):
+                simulation = self.inbound_shift_fixture(weights, 28000, limit, size="40")
+                branch = simulation.branches["JKT74"]
+                yard = branch["yard"]
+                before = {key: item.getCoordsInt() for key, item in yard.containers.items()}
+                suggestion = simulation.suggest(simulation.id, "JKT74")
+                self.assertEqual(before, {key: item.getCoordsInt() for key, item in yard.containers.items()})
+                if limit < 2:
+                    self.assertEqual(suggestion["row"]["status"], "unplaced")
+                    self.assertNotIn("inbound_shifts", suggestion)
+                    continue
+                self.assertEqual([move["container_id"] for move in suggestion["inbound_shifts"]],
+                                 ["STACK1-2", "STACK1-1"])
+                step = simulation.step(simulation.id, "JKT74", 1, suggestion["suggestion_id"])
+                self.assertEqual(step["row"]["status"], "placed")
+                self.assertEqual(len(step["shift_placements"]), 4)
+                self.assertEqual((step["placement"]["row"], step["placement"]["tier"]), (1, 1))
+                yard = branch["yard"]
+                self.assertTrue(all(yard.getStack("10", 0, slot).getTopContainer().getId() == "ARRIVAL"
+                                    for slot in (0, 1)))
+                self.assertIs(simulation.step(simulation.id, "JKT74", 1, suggestion["suggestion_id"]), step)
+
+    def test_inbound_fallback_exposes_support_and_failed_confirmation_keeps_live_yard(self):
+        simulation = self.inbound_shift_fixture(((26000, 16000), (22000,)), 23000, 1)
+        branch = simulation.branches["JKT74"]
+        yard = branch["yard"]
+        suggestion = simulation.suggest(simulation.id, "JKT74")
+        self.assertEqual([move["container_id"] for move in suggestion["inbound_shifts"]], ["STACK1-2"])
+        self.assertEqual(yard.getStack("10", 0, 0).getTopContainer().getId(), "STACK1-2")
+        place = Yard.placeContainer
+
+        def fail_inbound(working, container, *args, **kwargs):
+            if container.getId() == "ARRIVAL":
+                raise PlacementRejected("Cannot place the arrival.")
+            return place(working, container, *args, **kwargs)
+
+        with patch.object(Yard, "placeContainer", fail_inbound), self.assertRaisesRegex(SimulationError, "Cannot place"):
+            simulation.step(simulation.id, "JKT74", 1, suggestion["suggestion_id"])
+        self.assertIs(branch["yard"], yard)
+        self.assertEqual(yard.getStack("10", 0, 0).getTopContainer().getId(), "STACK1-2")
+        self.assertNotIn("ARRIVAL", yard.containers)
+        plan = simulation.suggest(simulation.id, "JKT74")
+        step = simulation.step(simulation.id, "JKT74", 1, plan["suggestion_id"])
+        self.assertEqual((step["placement"]["row"], step["placement"]["tier"]), (1, 2))
+
+    def test_inbound_fallback_uses_reachable_loader_for_cross_block_shift(self):
+        first = self.rows["yard_blocks"][0] | {"row_count": "1", "slot_count": "1"}
+        self.rows["yard_blocks"] = [first, first | {"block_id": "11", "block_code": "B"}]
+        loaded = self.rows["existing_containers"][0]
+        self.rows["existing_containers"] = [loaded | {"weight": "18000"}, loaded | {
+            "container_id": "SUPPORT", "block_code": "B", "weight": "27000",
+        }]
+        self.rows["inbound_containers"] = [dict(container_id="ARRIVAL", container_size="20", weight="28000")]
+        self.rows["master_equipment"] = [dict(equipment_code="SL1", equipment_type="SL")]
+        self.rows["equipment_history"][0]["equipment_code"] = "SL1"
+        settings = tomllib.loads(self.payload["config_toml"])
+        settings["feasibility"]["inbound_max_shifts"] = 1
+        self.payload["config_toml"] = dump_toml(settings)
+        self.write_files()
+        simulation = Simulation(prepare_scenario(self.payload))
+        suggestion = simulation.suggest(simulation.id, "JKT74")
+        move, = suggestion["inbound_shifts"]
+        self.assertEqual((move["source"]["block"], move["destination"]["block"], move["equipment"]), ("A", "B", "SL1"))
+        step = simulation.step(simulation.id, "JKT74", 1, suggestion["suggestion_id"])
+        self.assertEqual((step["placement"]["block"], step["placement"]["tier"]), ("A", 1))
+        self.assertEqual(step["placement"]["equipment_updates"], {"10": ["SL1"], "11": []})
+
+    def test_penalized_gap_in_preferred_group_still_allows_direct_placement(self):
+        self.rows["parameters"] = [dict(parameter_id="HIGH", container_size="20", container_size_score="10",
+                                         terminal_id="1", branch_id="2")]
+        self.rows["yard_planning"] = [dict(parameter_id="HIGH", block_id="10", row_no="4", slot_no="1",
+                                           terminal_id="1", branch_id="2")]
+        simulation = self.inbound_shift_fixture(((18000,), (), (), ()), 21000, 2)
+        with patch("stacking_ui.simulation.plan_inbound_shifts") as plan:
+            suggestion = simulation.suggest(simulation.id, "JKT74")
+            plan.assert_not_called()
+        calculation = suggestion["calculation"]
+        self.assertEqual(calculation["max_parameter_score"], 10)
+        self.assertIn("slot_adjacency_multiplier", calculation["enabled_multipliers"])
+        self.assertEqual(calculation["candidates"][0]["slot_adjacency_multiplier"], 0.25)
+        step = simulation.step(simulation.id, "JKT74", 1, suggestion["suggestion_id"])
+        self.assertEqual(step["placement"]["row"], 4)
+
+    def test_inbound_fallback_tries_the_preferred_parameter_group_before_a_direct_lower_match(self):
+        self.rows["parameters"] = [
+            dict(parameter_id=key, container_size="20", container_size_score=str(score), terminal_id="1", branch_id="2")
+            for key, score in (("HIGH", 10), ("LOW", 3))
+        ]
+        self.rows["yard_planning"] = [
+            dict(parameter_id=key, block_id="10", row_no=str(row), slot_no="1", terminal_id="1", branch_id="2")
+            for key, row in (("HIGH", 1), ("LOW", 4))
+        ]
+        for weight, status, row, score in ((21000, "plan_found", 1, 10), (27000, "no_plan", 4, 3)):
+            with self.subTest(weight=weight):
+                simulation = self.inbound_shift_fixture(((26000, 16000), (22000,), (20000,), ()), weight, 1)
+                suggestion = simulation.suggest(simulation.id, "JKT74")
+                calculation = suggestion["calculation"]
+                self.assertEqual(calculation["parameter_shift_attempts"], [{"score": 10, "status": status}])
+                self.assertEqual(calculation["max_parameter_score"], score)
+                if status == "plan_found":
+                    self.assertEqual(calculation["checked"], 1)
+                    self.assertEqual(len(suggestion["inbound_shifts"]), 1)
+                else:
+                    self.assertNotIn("inbound_shifts", suggestion)
+                step = simulation.step(simulation.id, "JKT74", 1, suggestion["suggestion_id"])
+                self.assertEqual(step["placement"]["row"], row)
 
     def test_builds_yard_and_ordered_queue_without_placement_or_payload_mutation(self):
         original = deepcopy(self.payload)
@@ -1358,6 +1484,9 @@ class ScenarioTests(unittest.TestCase):
             {"container_id": "NEW1", "container_size": "20"}, {"container_id": "NEW2", "container_size": "20"},
         ]
         self.write_files()
+        config = tomllib.loads(self.payload["config_toml"])
+        config.setdefault("feasibility", {})["max_support_weight_percent"] = 110
+        self.payload["config_toml"] = dump_toml(config)
         session = SimulationSession()
         preview = session.request({"op": "preview", "draft": self.payload})
         scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
