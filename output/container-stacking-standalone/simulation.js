@@ -213,6 +213,8 @@ function alternateLocationPicker(branch, onSelect, getSelectedStack, getEquipmen
   const groundEquipmentCodes = branch.yard_map.ground_equipment_codes;
   const hasEquipment = groundEquipmentCodes.length > 0 || [...blocks.values()].some(item => item.rtg_code);
   let containerSize;
+  let checkedWeight;
+  let supportWeightPercent;
   let equipmentError = "";
   let canPlaceWithoutEquipment = !hasEquipment;
   const numbers = count => Array.from({length: count}, (_, index) => index + 1);
@@ -387,6 +389,8 @@ function alternateLocationPicker(branch, onSelect, getSelectedStack, getEquipmen
     element,
     open(suggestion) {
       containerSize = suggestion.row.size;
+      checkedWeight = suggestion.calculation?.reject_heavier_on_lighter ? suggestion.row.weight : null;
+      supportWeightPercent = suggestion.calculation?.max_support_weight_percent;
       autoTier.checked = true;
       options(block, "Select block", [...blocks.values()].filter(item => item.slots >= footprintSize())
         .map(item => choice(item.code)));
@@ -400,13 +404,18 @@ function alternateLocationPicker(branch, onSelect, getSelectedStack, getEquipmen
         "This footprint has no open tier. Turn off Auto-select open tier to choose a tier." :
         displaced.length ? "This placement would replace " + displaced.join(", ") + "." : "";
       const otherSize = containerSize === "40" ? "20" : "40";
-      const sizeMismatch = slot.value && footprintStacks(currentBlock(), Number(row.value), Number(slot.value), containerSize)
-        .some(stack => stack.tiers.some(item => (item.size ?? "20") === otherSize));
+      const stacks = slot.value ? footprintStacks(currentBlock(), Number(row.value), Number(slot.value), containerSize) : [];
+      const sizeMismatch = stacks.some(stack => stack.tiers.some(item => (item.size ?? "20") === otherSize));
+      const exceedsWeightLimit = Number.isFinite(checkedWeight) && Number(tier.value) > 1 && stacks.some(stack =>
+        stack.tiers.some(item => item.tier === Number(tier.value) - 1 && Number.isFinite(item.weight) &&
+          checkedWeight > (item.weight * supportWeightPercent) / 100));
+      const weightWarning = exceedsWeightLimit ?
+        `Incoming weight exceeds ${supportWeightPercent}% of the supporting container's weight.` : "";
       const sizeWarning = sizeMismatch ? "Size mismatch. This " + containerSize +
         " ft placement overlaps a stack with " + otherSize + " ft containers." : "";
       const equipmentWarning = equipmentError || (hasEquipment && canPlaceWithoutEquipment && tier.value ?
         "Manual override will place this container without equipment." : "");
-      warning.textContent = [sizeWarning, locationWarning, equipmentWarning].filter(Boolean).join(" ");
+      warning.textContent = [sizeWarning, weightWarning, locationWarning, equipmentWarning].filter(Boolean).join(" ");
     },
     async refreshCoordinate() {
       syncTierMode();
@@ -760,10 +769,12 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       return;
     }
     const {row, location, calculation} = trace;
+    const shifts = manual ? [] : trace.inbound_shifts ?? [];
     const label = "#" + row.position + " " + (row.container_id || "Missing container ID");
     status.classList.remove("not-ready");
     if (current) {
-      nextText.textContent = move ? "Execute move order" : manualMode ? placeManualLabel : winner ? "Place container" : "Skip container";
+      nextText.textContent = move ? "Execute move order" : manualMode ? placeManualLabel :
+        shifts.length ? "Shift and place" : winner ? "Place container" : "Skip container";
       status.textContent = move ? label + " · " + (winner ? move.equipment + " · " +
         placementLocation(move.source, row.size) + " → " + placementLocation(move.destination, row.size) : row.reason) :
         manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
@@ -773,8 +784,19 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       status.textContent = location ? label + (alternate ? " placed at alternate · " : " placed · ") + location :
         label + (row.status === "invalid" ? " skipped · " : " unplaced · ") + row.reason;
     }
-    details.replaceChildren(...(calculation ?
-      [placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker)] : []));
+    details.replaceChildren();
+    if (shifts.length) {
+      const label = current ? "Shifts before placement" : "Shifts completed before placement";
+      const moves = table(["Container", "From", "To", "Equipment"], shifts.map(shift => [
+        shift.container_id, placementLocation(shift.source, shift.size), placementLocation(shift.destination, shift.size),
+        shift.equipment
+      ]));
+      moves.querySelector("table").setAttribute("aria-label", label);
+      details.append(el("h4", label), moves);
+    }
+    if (calculation) {
+      details.append(placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker));
+    }
     const historical = !current && row.position !== run.processed;
     map.showTrace(current ? {...trace, manual_destination: manualDestination} : trace, {
       historical,
@@ -931,11 +953,13 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     run.invalid += Number(step.row.status === "invalid");
     run.last = step;
     const trace = {row: step.row, calculation: step.calculation, alternate_rank: step.alternate_rank,
+      inbound_shifts: step.inbound_shifts,
       manual_destination: step.manual_destination, displaced: step.placement?.displaced,
       location: step.placement && placementLocation(step.placement)};
     run.traces.push(trace);
     appendTraceOption(trace);
     if (step.source_placement) map.applyPlacement(step.source_placement);
+    for (const placement of step.shift_placements ?? []) map.applyPlacement(placement);
     if (step.placement) {
       map.applyPlacement(step.placement);
       if (step.placement.manual) {
@@ -1227,6 +1251,7 @@ const traceNumber = value => value == null ? "—" : traceNumberFormat.format(va
 const multiplierLabels = {
   mass_multiplier: "Mass multiplier",
   heavy_container_multiplier: "Heavy container multiplier",
+  slot_adjacency_multiplier: "Slot adjacency multiplier",
   distance_multiplier: "Equipment distance multiplier",
   cluster_multiplier: "Size cluster multiplier",
   destination_access_multiplier: "Destination reachability multiplier",
@@ -1292,7 +1317,9 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
     partner_size_conflict: "Partner slot incompatible",
     partner_tier_mismatch: "Partner slot has no matching tier",
     anomalous_stack: "Tier gap in the footprint",
+    slot_adjacency_required: "New stack too far from occupied rows in the same slot",
     unsafe_stacking: "Stacking safety limit",
+    heavier_than_support: `Incoming weight is above ${calculation.max_support_weight_percent}% of the supporting container's weight`,
     heavy_container_requires_new_stack: "Heavy container requires a new stack",
     destination_inaccessible: "Equipment cannot reach the destination",
     occupied_access_blocked: "Placement would block access to existing containers",
@@ -1304,6 +1331,12 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
   const winning = calculation.candidates.find(candidate => candidate.selected);
   const trace = el("div");
   const stages = el("ol", undefined, "simulation-trace-stages");
+  for (const {score, status} of calculation.parameter_shift_attempts ?? []) {
+    const group = score ? "Parameter group with score " + number(score) : "Unassigned stacks";
+    const outcome = status === "plan_found" ? "Relocations made a placement possible." :
+      status === "work_limit" ? "Relocation search reached its work limit." : "No relocation plan found.";
+    stages.append(el("li", group + " had no direct placement. " + outcome));
+  }
   stages.append(el("li", "Feasibility · " + number(feasible) + " of " + number(calculation.checked) +
     " locations passed" + (rejected ? " · " + number(rejected) + " rejected" : "")));
   if (feasible) {
