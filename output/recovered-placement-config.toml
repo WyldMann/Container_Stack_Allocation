@@ -1,0 +1,118 @@
+# Placement settings for main.py.
+[feasibility]
+preserve_occupied_access_mode = "off"
+destination_access_mode = "feasibility"
+# Score height differences and reject placements beyond the maximum.
+stacking_safety_mode = "feasibility"
+# Full score up to this post-placement tier difference; then linear decay.
+# Integer from 0 to stacking_safety_maxima - 1.
+stacking_safety_penalty_start = 0
+# Maximum tiers above at least one neighboring stack after placement.
+# An isolated stack may reach this height. Must be a positive integer.
+stacking_safety_maxima = 2
+# Neighbor sides considered by the pyramid rule. Up/down follow the yard grid
+# (previous/next row); left/right are outside the container's full footprint.
+# At least one enabled neighbor must provide support above the isolated limit.
+stacking_safety_neighbor_up = true
+stacking_safety_neighbor_down = true
+stacking_safety_neighbor_left = false
+stacking_safety_neighbor_right = false
+
+# Prefer ground-tier placements for incoming containers at or above these weights.
+# Modes: "off", "heuristic" (reduce score), or "feasibility" (reject).
+heavy_container_start_mode = "heuristic"
+heavy_container_20ft_threshold = 24000
+heavy_container_40ft_threshold = 28000
+
+# Equipment access modes are "feasibility" (reject), "heuristic" (score), and "off" (skip).
+# Loaders and reach stackers use ground access. RTG service bypasses these checks.
+# Allow reach stackers to serve 20 ft containers from the left or right.
+reach_stacker_20ft_side_access = false
+# Maximum number of tiers below the target container when reaching over one occupied stack.
+reach_stacker_jump_max_target_height = 4
+# Extra tiers the intervening stack may extend above the bottom of the target container.
+# This extra height applies to placement. Pickup allows no extra tiers.
+reach_stacker_jump_max_height_difference = 1
+# The shared mode supplies the destination and occupied-stack modes when omitted.
+# Future access inherits the occupied-stack mode when omitted.
+# If the occupied-stack mode is inherited, future access cannot use a stronger mode.
+equipment_access_mode = "heuristic"
+preserve_future_access_mode = "heuristic"
+# Protect access for the next legal placement on other occupied stacks when enabled.
+# When disabled, protect pickup access.
+ignore_stacks_without_legal_next_tier = true
+
+
+[heuristic]
+# Break placement ties by scanning each row or each slot first.
+scan_order = "slot_wise"
+# Each block controls stacking-start scoring in Block settings. See block_settings.csv.
+# Score multiplier at stacking_safety_maxima. Range: 0 to 1.
+stacking_safety_limit_multiplier = 0.5
+# Score multiplier (0 to 1) for placing a heavy container above the ground tier.
+heavy_container_penalty_multiplier = 0.5
+occupied_access_loss_weight = 0.1
+future_access_loss_weight = 0.5
+# Disabled factors skip scoring and contribute a neutral multiplier of 1.
+enable_delta_container_mass = false
+enable_equipment_distance = false
+
+# Maximum mass-compatibility score, reached when the incoming
+# container and the supporting top container have equal masses.
+w_delta_container_mass = 10.0
+
+# Positive container-mass difference at which the mass score halves.
+# Difference = supporting top-container mass minus incoming mass.
+# Uses the same units as the container data's weight field.
+hl_delta_container_mass = 5000.0
+
+# Maximum equipment-distance score, reached at zero distance.
+w_equipment_distance = 10.0
+
+# Equipment distance at which the distance score halves.
+# Uses the grid-distance units calculated by the equipment model.
+hl_equipment_distance = 5.0
+
+# Fallback score when the incoming container is heavier than its
+# support, or equipment distance is infinite. This is not a general
+# lower bound on all scores.
+min_value = 0.001
+
+# Mass-compatibility score when either container's mass is unknown.
+no_delta_container_mass_value = 0.1
+
+# Clustering multiplier = (same-size reward * different-size penalty) ** size multiplier.
+# Use the incoming container's size. Zero turns clustering off for that size.
+size_cluster_20ft_multiplier = 0.0
+size_cluster_40ft_multiplier = 1.0
+
+# Same-size reward = 2 ** (bias * S / (S + prior)).
+# S is the distance-weighted total of occupied same-size stacks.
+# A same-size container directly underneath contributes once at distance 0.
+enable_size_cluster_reward = true
+# Apply the radius cutoff. Off applies distance decay throughout the block.
+enable_size_cluster_reward_cutoff = true
+# Search radius in closest-footprint grid units when the cutoff is on.
+# Decimals are allowed. Zero rewards only a matching support.
+size_cluster_reward_radius = 1
+# Center-to-center distance at which matching evidence halves. Must be positive.
+hl_size_cluster_reward_distance = 0.5
+# Larger prior makes the reward build more slowly; it must be positive.
+size_cluster_reward_prior = 2.0
+# Reward approaches 2 ** bias. Zero disables only the reward.
+size_cluster_reward_bias = 1
+
+# Different-size penalty = 2 ** (-bias * O / (O + prior)).
+# O is the distance-weighted total of occupied different-size stacks.
+enable_size_cluster_penalty = false
+# Apply the radius cutoff. Off applies distance decay throughout the block.
+enable_size_cluster_penalty_cutoff = false
+# Search radius in closest-footprint grid units when the cutoff is on.
+# Zero gives a neutral penalty when the cutoff is on.
+size_cluster_penalty_radius = 5
+# Center-to-center distance at which different-size evidence halves. Must be positive.
+hl_size_cluster_penalty_distance = 0.5
+# Larger prior makes the penalty build more slowly; it must be positive.
+size_cluster_penalty_prior = 0.5
+# Penalty approaches 2 ** (-bias). Zero disables only the penalty.
+size_cluster_penalty_bias = 1.0
