@@ -213,6 +213,8 @@ function alternateLocationPicker(branch, onSelect, getSelectedStack, getEquipmen
   const groundEquipmentCodes = branch.yard_map.ground_equipment_codes;
   const hasEquipment = groundEquipmentCodes.length > 0 || [...blocks.values()].some(item => item.rtg_code);
   let containerSize;
+  let checkedWeight;
+  let supportWeightPercent;
   let equipmentError = "";
   let canPlaceWithoutEquipment = !hasEquipment;
   const numbers = count => Array.from({length: count}, (_, index) => index + 1);
@@ -387,6 +389,8 @@ function alternateLocationPicker(branch, onSelect, getSelectedStack, getEquipmen
     element,
     open(suggestion) {
       containerSize = suggestion.row.size;
+      checkedWeight = suggestion.calculation?.reject_heavier_on_lighter ? suggestion.row.weight : null;
+      supportWeightPercent = suggestion.calculation?.max_support_weight_percent;
       autoTier.checked = true;
       options(block, "Select block", [...blocks.values()].filter(item => item.slots >= footprintSize())
         .map(item => choice(item.code)));
@@ -400,13 +404,18 @@ function alternateLocationPicker(branch, onSelect, getSelectedStack, getEquipmen
         "This footprint has no open tier. Turn off Auto-select open tier to choose a tier." :
         displaced.length ? "This placement would replace " + displaced.join(", ") + "." : "";
       const otherSize = containerSize === "40" ? "20" : "40";
-      const sizeMismatch = slot.value && footprintStacks(currentBlock(), Number(row.value), Number(slot.value), containerSize)
-        .some(stack => stack.tiers.some(item => (item.size ?? "20") === otherSize));
+      const stacks = slot.value ? footprintStacks(currentBlock(), Number(row.value), Number(slot.value), containerSize) : [];
+      const sizeMismatch = stacks.some(stack => stack.tiers.some(item => (item.size ?? "20") === otherSize));
+      const exceedsWeightLimit = Number.isFinite(checkedWeight) && Number(tier.value) > 1 && stacks.some(stack =>
+        stack.tiers.some(item => item.tier === Number(tier.value) - 1 && Number.isFinite(item.weight) &&
+          checkedWeight > (item.weight * supportWeightPercent) / 100));
+      const weightWarning = exceedsWeightLimit ?
+        `Incoming weight exceeds ${supportWeightPercent}% of the supporting container's weight.` : "";
       const sizeWarning = sizeMismatch ? "Size mismatch. This " + containerSize +
         " ft placement overlaps a stack with " + otherSize + " ft containers." : "";
       const equipmentWarning = equipmentError || (hasEquipment && canPlaceWithoutEquipment && tier.value ?
         "Manual override will place this container without equipment." : "");
-      warning.textContent = [sizeWarning, locationWarning, equipmentWarning].filter(Boolean).join(" ");
+      warning.textContent = [sizeWarning, weightWarning, locationWarning, equipmentWarning].filter(Boolean).join(" ");
     },
     async refreshCoordinate() {
       syncTierMode();
@@ -1227,6 +1236,7 @@ const traceNumber = value => value == null ? "—" : traceNumberFormat.format(va
 const multiplierLabels = {
   mass_multiplier: "Mass multiplier",
   heavy_container_multiplier: "Heavy container multiplier",
+  slot_adjacency_multiplier: "Slot adjacency multiplier",
   distance_multiplier: "Equipment distance multiplier",
   cluster_multiplier: "Size cluster multiplier",
   destination_access_multiplier: "Destination reachability multiplier",
@@ -1292,7 +1302,9 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
     partner_size_conflict: "Partner slot incompatible",
     partner_tier_mismatch: "Partner slot has no matching tier",
     anomalous_stack: "Tier gap in the footprint",
+    slot_adjacency_required: "New stack too far from occupied rows in the same slot",
     unsafe_stacking: "Stacking safety limit",
+    heavier_than_support: `Incoming weight is above ${calculation.max_support_weight_percent}% of the supporting container's weight`,
     heavy_container_requires_new_stack: "Heavy container requires a new stack",
     destination_inaccessible: "Equipment cannot reach the destination",
     occupied_access_blocked: "Placement would block access to existing containers",

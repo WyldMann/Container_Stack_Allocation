@@ -52,6 +52,15 @@ class Block:
     def getSlots(self) -> list[list[Stack]]:return self.slots
     def getStack(self, row_index:int, slot_index:int) -> Stack: return self.slots[row_index][slot_index]
 
+    def slotAdjacencyGap(self, row_index: int, slot_index: int) -> int:
+        """Count intervening rows to the nearest occupied stack. Empty slots have no gap."""
+        for distance in range(1, max(row_index + 1, len(self.slots) - row_index)):
+            for row in (row_index - distance, row_index + distance):
+                if (0 <= row < len(self.slots) and slot_index < len(self.slots[row])
+                        and self.slots[row][slot_index].occupancy()):
+                    return distance - 1
+        return 0
+
     def getPlacementParameters(
         self, row_index: int, slot_index: int, container_size: str,
     ) -> tuple[list[Parameter], bool]:

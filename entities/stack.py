@@ -65,6 +65,19 @@ class Stack:
             prev_container = container
         return prev_container
 
+    def supportWeightDifference(self, incoming: Container, *, support_percent: float = 100.0) -> float | None:
+        """Return the scaled supporting weight minus the incoming weight, if known."""
+        support = self.getTopContainer()
+        # Layout-only searches can supply records with size but no weight.
+        if not hasattr(support, "getWeight") or not hasattr(incoming, "getWeight"):
+            return None
+        lower, upper = support.getWeight(), incoming.getWeight()
+        if lower is None or upper is None:
+            return None
+        if support_percent == 100:
+            return lower - upper
+        return (lower * support_percent) / 100 - upper
+
     def addContainer(self, container: Container, tier_index: int, *, allow_overcapacity: bool = False):
         if type(tier_index) is not int:
             raise TypeError("Tier must be an integer.")

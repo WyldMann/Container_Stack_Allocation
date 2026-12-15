@@ -141,7 +141,7 @@ class HeuristicConfigTests(unittest.TestCase):
 
     def test_heavy_container_settings_round_trip_and_validate(self):
         settings = self.load_text('')
-        self.assertEqual(settings.feasibility.heavy_container_start_mode, 'heuristic')
+        self.assertEqual(settings.feasibility.heavy_container_start_mode, 'off')
         self.assertEqual(settings.feasibility.heavy_container_20ft_threshold, 24000)
         self.assertEqual(settings.feasibility.heavy_container_40ft_threshold, 28000)
         self.assertEqual(settings.heuristic.heavy_container_penalty_multiplier, 0.5)

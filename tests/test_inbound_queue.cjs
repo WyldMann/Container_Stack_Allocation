@@ -1410,6 +1410,7 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   const operations = [];
   const page = await openPreview(t, 2, {width: 1200, height: 900}, {
     shiftTarget: true, equipmentChoices: "open", twoShiftTargets: true, onRequest: op => operations.push(op),
+    configToml: '[feasibility]\nmax_support_weight_percent = 110\n',
   });
   const panel = page.locator(".yard-shift-plan");
   const queue = page.locator(".inbound-track");

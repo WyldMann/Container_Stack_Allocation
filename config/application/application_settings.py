@@ -33,6 +33,9 @@ class ApplicationSettings:
                 **{"stacking_safety_neighbor_" + direction: getattr(settings, "stacking_safety_neighbor_" + direction)
                    for direction in ("up", "down", "left", "right")},
                 "stack_capacity_mode": settings.stack_capacity_mode,
+                "slot_adjacency_mode": settings.slot_adjacency_mode,
+                "reject_heavier_on_lighter": settings.reject_heavier_on_lighter,
+                "max_support_weight_percent": settings.max_support_weight_percent,
                 "heavy_container_start_mode": settings.heavy_container_start_mode,
                 "heavy_container_20ft_threshold": settings.heavy_container_20ft_threshold,
                 "heavy_container_40ft_threshold": settings.heavy_container_40ft_threshold,

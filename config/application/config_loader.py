@@ -62,9 +62,12 @@ def _read_section(
 
 def _parse_feasibility(document: dict) -> FeasibilitySettings:
     section = _read_section(
-        document, "feasibility", {field.name for field in fields(FeasibilitySettings)}, _FEASIBILITY_ALIASES,
+        document, "feasibility", {field.name for field in fields(FeasibilitySettings)} | {"require_slot_adjacency"},
+        _FEASIBILITY_ALIASES,
     )
 
+    if "require_slot_adjacency" in section and "slot_adjacency_mode" in section:
+        raise ConfigurationError("Set either feasibility.require_slot_adjacency or feasibility.slot_adjacency_mode.")
     for name in ("stacking_safety", "equipment_access", "preserve_future_access"):
         if name in section and name + "_mode" in section:
             raise ConfigurationError(

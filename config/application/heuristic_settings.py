@@ -153,6 +153,7 @@ class HeuristicSettings:
     heavy_container_penalty_multiplier: float = 0.5
     size_cluster_20ft_multiplier: float = 1.0
     size_cluster_40ft_multiplier: float = 1.0
+    hl_slot_adjacency: float = 1.0
 
     def __post_init__(self) -> None:
         if self.stacking_safety_limit_multiplier is None:

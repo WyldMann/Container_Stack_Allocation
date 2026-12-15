@@ -24,8 +24,10 @@ class RejectionReason(Enum):
     PARTNER_SIZE_CONFLICT = "partner_size_conflict"
     PARTNER_TIER_MISMATCH = "partner_tier_mismatch"
     ANOMALOUS_STACK = "anomalous_stack"
+    SLOT_ADJACENCY_REQUIRED = "slot_adjacency_required"
     UNSAFE_STACKING = "unsafe_stacking"
     HEAVY_CONTAINER_REQUIRES_NEW_STACK = "heavy_container_requires_new_stack"
+    HEAVIER_THAN_SUPPORT = "heavier_than_support"
     DESTINATION_INACCESSIBLE = "destination_inaccessible"
     OCCUPIED_ACCESS_BLOCKED = "occupied_access_blocked"
     FUTURE_ACCESS_BLOCKED = "future_access_blocked"
@@ -97,6 +99,12 @@ class PlacementFeasibility:
         proposal = self._next_placement(block, row_index, slot_index, container.getContSize())
         if isinstance(proposal, RejectionReason):
             return FeasibilityResult(rejection_reason=proposal)
+        if self.settings.reject_heavier_on_lighter and proposal.tier_index > 0:
+            margin = block.getStack(row_index, slot_index).supportWeightDifference(
+                container, support_percent=self.settings.max_support_weight_percent,
+            )
+            if margin is not None and margin < 0:
+                return FeasibilityResult(rejection_reason=RejectionReason.HEAVIER_THAN_SUPPORT)
         if (self.settings.heavy_container_start_mode == "feasibility" and proposal.tier_index > 0
                 and self.is_heavy_container(container)):
             return FeasibilityResult(rejection_reason=RejectionReason.HEAVY_CONTAINER_REQUIRES_NEW_STACK)
@@ -179,6 +187,10 @@ class PlacementFeasibility:
         proposal = PlacementProposal(block.getId(), row_index, slot_index, tier_index, container_size)
         if any(block.getStack(row, slot).anomaly() for _, row, slot in proposal.footprint):
             return RejectionReason.ANOMALOUS_STACK
+
+        if (self.settings.slot_adjacency_mode == "feasibility" and tier_index == 0
+                and any(block.slotAdjacencyGap(row, slot) for _, row, slot in proposal.footprint)):
+            return RejectionReason.SLOT_ADJACENCY_REQUIRED
 
         if not self._passes_pyramid_limit(block, proposal):
             return RejectionReason.UNSAFE_STACKING

@@ -18,6 +18,21 @@ class FeasibilityConfigurationTests(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
             return load_feasibility_settings(path)
 
+    def test_weight_order_defaults_on_and_round_trips_independently_of_scoring(self):
+        self.assertTrue(self.load_text("").reject_heavier_on_lighter)
+        self.assertEqual(self.load_text("").max_support_weight_percent, 100)
+        settings = parse_config({"feasibility": {"reject_heavier_on_lighter": False, "max_support_weight_percent": 110.5},
+                                 "heuristic": {"enable_delta_container_mass": True}})
+        restored = parse_config(settings.to_document())
+        self.assertFalse(restored.feasibility.reject_heavier_on_lighter)
+        self.assertTrue(restored.heuristic.enable_delta_container_mass)
+        self.assertEqual(restored.feasibility.max_support_weight_percent, 110.5)
+        for value in ("0", "-1", "inf", "nan", "true", '"90"'):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigurationError, "max_support_weight_percent"):
+                self.load_text(f'[feasibility]\nmax_support_weight_percent = {value}')
+        with self.assertRaisesRegex(ConfigurationError, "reject_heavier_on_lighter"):
+            self.load_text('[feasibility]\nreject_heavier_on_lighter = 1')
+
     def test_empty_file_uses_defaults(self):
         self.assertEqual(self.load_text(""), FeasibilitySettings())
 
@@ -50,6 +65,30 @@ equipment_access = false
         self.assertTrue(settings.preserve_future_access)
         self.assertFalse(settings.ignore_stacks_without_legal_next_tier)
         self.assertFalse(settings.reach_stacker_20ft_side_access)
+
+    def test_slot_adjacency_defaults_to_scoring_and_round_trips(self):
+        defaults = parse_config({})
+        self.assertEqual(defaults.feasibility.slot_adjacency_mode, "heuristic")
+        self.assertEqual(defaults.heuristic.hl_slot_adjacency, 1.0)
+        for mode in ("heuristic", "feasibility", "off"):
+            settings = parse_config({"feasibility": {"slot_adjacency_mode": mode},
+                                     "heuristic": {"hl_slot_adjacency": 0.5}})
+            restored = parse_config(settings.to_document())
+            self.assertEqual(restored.feasibility.slot_adjacency_mode, mode)
+            self.assertEqual(restored.heuristic.hl_slot_adjacency, 0.5)
+        for legacy, mode in ((True, "feasibility"), (False, "off")):
+            document = parse_config({"feasibility": {"require_slot_adjacency": legacy}}).to_document()
+            self.assertNotIn("require_slot_adjacency", document["feasibility"])
+            self.assertEqual(document["feasibility"]["slot_adjacency_mode"], mode)
+        for invalid in (0, -1, True, float("nan"), float("inf")):
+            with self.assertRaisesRegex(ConfigurationError, "hl_slot_adjacency"):
+                parse_config({"heuristic": {"hl_slot_adjacency": invalid}})
+        with self.assertRaisesRegex(ConfigurationError, "slot_adjacency_mode"):
+            parse_config({"feasibility": {"slot_adjacency_mode": "combined"}})
+        with self.assertRaisesRegex(ConfigurationError, "require_slot_adjacency"):
+            parse_config({"feasibility": {"slot_adjacency_mode": "off", "require_slot_adjacency": True}})
+        with self.assertRaisesRegex(ConfigurationError, "require_slot_adjacency"):
+            self.load_text('[feasibility]\nrequire_slot_adjacency = "false"')
 
     def test_reach_stacker_side_access_round_trips(self):
         for enabled in (True, False):

@@ -128,6 +128,7 @@ class ContainerShiftPlannerTests(unittest.TestCase):
             border_access_policies={"A": BlockBorderAccessPolicy(below=False, left=False, right=False)},
             feasibility_settings=FeasibilitySettings(
                 stacking_safety=False, equipment_access=False, preserve_future_access=False,
+                max_support_weight_percent=110,
             ),
         )
         register(yard, "R", "RTG")
@@ -167,7 +168,8 @@ class ContainerShiftPlannerTests(unittest.TestCase):
         self.replay(yard, plan)
 
     def test_rtg_shifts_forty_foot_blockers_once_each_in_top_down_order(self):
-        yard = Yard([make_block("A"), make_block("B")])
+        yard = Yard([make_block("A"), make_block("B")],
+                   feasibility_settings=FeasibilitySettings(max_support_weight_percent=110))
         register(yard, "R", "RTG")
         target = stock(yard, "TARGET", 0, 1, 0, size="40")
         stock(yard, "LOWER", 0, 1, 1, size="40")
@@ -194,7 +196,7 @@ class ContainerShiftPlannerTests(unittest.TestCase):
             [make_block("A", rows=2, slots=2, tiers=2), make_block("B", branch="OTHER"), make_block("C")],
             removed_slots_input=[("A", 0, 1), ("A", 1, 1)],
             border_access_policies={"A": BlockBorderAccessPolicy(below=False, left=False, right=False)},
-            feasibility_settings=FeasibilitySettings(equipment_access=False),
+            feasibility_settings=FeasibilitySettings(equipment_access=False, max_support_weight_percent=110),
         )
         register(yard, "L", "SL")
         register(yard, "L-OTHER", "SL", "B")
@@ -274,7 +276,8 @@ class ContainerShiftPlannerTests(unittest.TestCase):
         self.replay(yard, plan)
 
     def test_backtracks_to_free_a_compatible_staging_pair(self):
-        yard = Yard([make_block("A", tiers=2)], removed_slots_input=[("A", 0, 5)])
+        yard = Yard([make_block("A", tiers=2)], removed_slots_input=[("A", 0, 5)],
+                   feasibility_settings=FeasibilitySettings(max_support_weight_percent=110))
         register(yard, "R", "RTG")
         stock(yard, "TARGET", 0, 1, 0, size="40")
         stock(yard, "LID", 0, 1, 1, size="40")

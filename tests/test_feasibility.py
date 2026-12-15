@@ -38,6 +38,30 @@ class FeasibilityTests(unittest.TestCase):
         self.assertIsNone(result.coordinates)
         self.assertEqual(result.rejection_reason, reason)
 
+    def test_slot_adjacency_does_not_wrap_or_skip_removed_rows(self):
+        self.feasibility = PlacementFeasibility(FeasibilitySettings(slot_adjacency_mode="feasibility"))
+        self.fill(2, 1, '20', 5)
+        self.assertEqual(self.check('20', 1), ('A', 1, 1, 0))
+        self.assert_rejected('20', RejectionReason.SLOT_ADJACENCY_REQUIRED)
+        self.block.getStack(1, 1).makeVoid()
+        self.assert_rejected('20', RejectionReason.SLOT_ADJACENCY_REQUIRED)
+        self.assertEqual(self.check('20', 0, 2), ('A', 0, 2, 0))
+        self.feasibility = PlacementFeasibility(FeasibilitySettings(require_slot_adjacency=False))
+        self.assertEqual(self.check('20'), ('A', 0, 1, 0))
+
+    def test_forty_foot_requires_adjacency_in_each_nonempty_slot(self):
+        self.feasibility = PlacementFeasibility(FeasibilitySettings(slot_adjacency_mode="feasibility"))
+        self.fill(2, 0, '20', 1)
+        self.assert_rejected('40', RejectionReason.SLOT_ADJACENCY_REQUIRED)
+        self.assertEqual(self.check('40', 1), ('A', 1, 1, 0))
+        self.fill(1, 1, '20', 1)
+        self.assert_rejected('40', RejectionReason.SLOT_ADJACENCY_REQUIRED)
+        self.block.getStack(2, 0).removeContainer(0)
+        self.assertEqual(self.check('40'), ('A', 0, 1, 0))
+        self.block.getStack(1, 1).removeContainer(0)
+        self.fill(2, 1, '20', 1)
+        self.assert_rejected('40', RejectionReason.SLOT_ADJACENCY_REQUIRED)
+
     def test_unsupported_sizes_are_rejected(self):
         for container_size in ('45', '', 'invalid'):
             with self.subTest(container_size=container_size):

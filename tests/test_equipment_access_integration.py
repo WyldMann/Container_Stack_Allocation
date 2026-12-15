@@ -115,7 +115,7 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         self.set_stack(1, 1)
         evaluator.settings = replace(
             evaluator.settings, preserve_occupied_access_mode="off",
-            preserve_future_access_mode="feasibility",
+            preserve_future_access_mode="feasibility", require_slot_adjacency=False,
         )
         result = evaluator.evaluate(self.container, self.block, 0, 1, include_access_heuristics=False)
         self.assertEqual(result.rejection_reason, RejectionReason.FUTURE_ACCESS_BLOCKED)
@@ -136,6 +136,7 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         self.set_stack(0, 0)
         self.set_stack(1, 0)
         evaluator = self.yard.feasibility
+        evaluator.settings = replace(evaluator.settings, require_slot_adjacency=False)
         result = evaluator.evaluate(self.container, self.block, 0, 0)
         self.assertEqual(result.rejection_reason, RejectionReason.FUTURE_ACCESS_BLOCKED)
 
@@ -150,6 +151,7 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         yard = self.yard
         yard.feasibility.settings = replace(
             yard.feasibility.settings,
+            require_slot_adjacency=False,
             equipment_access_mode="feasibility",
             preserve_future_access_mode="heuristic",
             ignore_stacks_without_legal_next_tier=True,
@@ -360,12 +362,17 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         evaluator = self.yard.feasibility
         evaluator.settings = replace(
             evaluator.settings, stacking_safety_maxima=1, stacking_safety_neighbor_down=False,
+            slot_adjacency_mode="feasibility",
         )
         policy = BlockBorderAccessPolicy(above=False, below=False, left=True, right=False)
 
         result = evaluator.evaluate(self.container, self.block, 1, 1, border_policy=policy)
 
         self.assertTrue(result.equipment_access.destination_accessible)
+        # Row 0 was not a legal receiving location with only row 2 occupied.
+        self.assertEqual(result.equipment_access.isolated_locations, ())
+        evaluator.settings = replace(evaluator.settings, slot_adjacency_mode="heuristic")
+        result = evaluator.evaluate(self.container, self.block, 1, 1, border_policy=policy)
         self.assertEqual(result.equipment_access.isolated_locations, (ReceivingLocation(0, 1, '20'),))
 
     def test_alternate_approach_allows_placement(self):
@@ -406,6 +413,8 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         self.assertEqual(result.coordinates, ('A', 1, 1, 0))
 
     def test_candidate_selection_uses_block_border_policy(self):
+        evaluator = self.yard.feasibility
+        evaluator.settings = replace(evaluator.settings, require_slot_adjacency=False)
         self.set_stack(0, 1)
         self.block.getStack(1, 0).makeVoid()
         self.block.getStack(1, 1).makeVoid()

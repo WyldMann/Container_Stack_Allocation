@@ -44,6 +44,13 @@ class HeuristicModel:
         self.size_cluster_penalty_prior = settings.size_cluster_penalty_prior
         self.size_cluster_penalty_bias = settings.size_cluster_penalty_bias
 
+    def slotAdjacencyMultiplier(self, block: Block, proposal: PlacementProposal) -> float:
+        if proposal.tier_index:
+            return 1.0
+        # The larger gap gives the lower multiplier. Apply it just once for a 40 ft pair.
+        gap = max(block.slotAdjacencyGap(row, slot) for _, row, slot in proposal.footprint)
+        return 2 ** (-gap / self.settings.hl_slot_adjacency)
+
     def stackingStartMultiplier(self, proposal: PlacementProposal, start: StackingStartPreference = STACKING_START_OFF) -> float:
         if not start.enabled:
             return 1.0
@@ -69,14 +76,7 @@ class HeuristicModel:
     @staticmethod
     def compareTopContainerMass(container:Container, stack:Stack) -> float | None:
         """Return supporting top-container mass minus incoming container mass."""
-        top_container = stack.getTopContainer()
-        top_container_mass = None if top_container is None else top_container.getWeight()
-
-        container_mass = container.getWeight()
-        if container_mass is None or top_container_mass is None:
-            return None
-        else:
-            return top_container_mass - container_mass
+        return stack.supportWeightDifference(container)
 
     def sizeCluster(self, container: Container, block: Block,
                     coordinate: tuple[str,int,int,int]) -> float:

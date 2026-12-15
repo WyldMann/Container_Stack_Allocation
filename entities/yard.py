@@ -1050,6 +1050,7 @@ class Yard:
         score_future = settings.effective_future_access_mode == "heuristic"
         score_stacking_safety = settings.effective_stacking_safety_mode in ("heuristic", "combined")
         score_capacity = settings.stack_capacity_mode == "heuristic"
+        score_adjacency = settings.slot_adjacency_mode == "heuristic"
         score_heavy_container = (settings.heavy_container_start_mode == "heuristic"
                                  and self.feasibility.is_heavy_container(container))
         stacking_starts = {block_id: self.stackingStartForBlock(block)
@@ -1103,10 +1104,13 @@ class Yard:
                 )
             overcapacity_tiers = 0
             capacity_multiplier = 1.0
+            adjacency_multiplier = 1.0
             row_start_multiplier = slot_start_multiplier = 1.0
             start = stacking_starts[block_id]
-            if score_capacity or start.row is not None or start.slot is not None:
+            if score_capacity or score_adjacency or start.row is not None or start.slot is not None:
                 proposal = PlacementProposal(block_id, row, slot, tier, container.getContSize())
+                if score_adjacency:
+                    adjacency_multiplier = self.model.slotAdjacencyMultiplier(block, proposal)
                 if start.row is not None:
                     row_start_multiplier = self.model.stackingStartMultiplier(proposal, start.row)
                 if start.slot is not None:
@@ -1122,7 +1126,8 @@ class Yard:
             if score_heavy_container and tier > 0:
                 heavy_container_multiplier = self.model.settings.heavy_container_penalty_multiplier
             score = (score * destination * current * future * stacking_safety * capacity_multiplier
-                     * stacking_start_multiplier * block_priority_multiplier * heavy_container_multiplier)
+                     * stacking_start_multiplier * block_priority_multiplier * heavy_container_multiplier
+                     * adjacency_multiplier)
             parameters, _ = block.getPlacementParameters(row, slot, container.getContSize())
             candidates.append(CandidateEvaluation(
                 coordinate, parameters,
@@ -1137,6 +1142,7 @@ class Yard:
                 stacking_start_row_multiplier=row_start_multiplier, stacking_start_slot_multiplier=slot_start_multiplier,
                 block_priority_multiplier=block_priority_multiplier,
                 heavy_container_multiplier=heavy_container_multiplier,
+                slot_adjacency_multiplier=adjacency_multiplier,
             ))
         return sorted(
             candidates,

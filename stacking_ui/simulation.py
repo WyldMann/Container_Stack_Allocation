@@ -325,6 +325,7 @@ def _calculation(yard, search, result):
             "mass_difference": _number(candidate.delta_container_mass),
             "mass_multiplier": _number(yard.model.deltaContainerMass(candidate.delta_container_mass)),
             "heavy_container_multiplier": candidate.heavy_container_multiplier,
+            "slot_adjacency_multiplier": candidate.slot_adjacency_multiplier,
             "distance_multiplier": _number(yard.model.equipmentDistance(candidate.distance)),
             "cluster_multiplier": _number(candidate.size_cluster_multiplier),
             "destination_accessible": access.destination_accessible if access and destination_mode != "off" else None,
@@ -346,6 +347,8 @@ def _calculation(yard, search, result):
             "score": _number(candidate.evaluation_score),
         })
     return {
+        "reject_heavier_on_lighter": settings.reject_heavier_on_lighter,
+        "max_support_weight_percent": settings.max_support_weight_percent,
         "checked": search["checked"],
         "rejections": search["rejections"],
         "parameter_scores": [
@@ -361,6 +364,7 @@ def _calculation(yard, search, result):
         "enabled_multipliers": [
             name for name, enabled in (
                 ("mass_multiplier", yard.model.enable_delta_container_mass),
+                ("slot_adjacency_multiplier", settings.slot_adjacency_mode == "heuristic"),
                 ("heavy_container_multiplier", settings.heavy_container_start_mode == "heuristic"
                  and result is not None and yard.feasibility.is_heavy_container(result.container)),
                 ("distance_multiplier", yard.model.enable_equipment_distance and yard.hasEquipment()),

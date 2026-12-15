@@ -13,6 +13,109 @@ from tests.test_parameter_evaluation import make_container, make_parameter
 
 
 class YardFeasibilityIntegrationTests(unittest.TestCase):
+    def test_weight_order_is_independent_of_scoring_and_checked_again_at_placement(self):
+        for size, anchor in (('20', 0), ('40', 1)):
+            for scoring in (True, False):
+                with self.subTest(size=size, scoring=scoring):
+                    block = dict(branch_id='B', block_id='A', block_code='A', slot_count=str(anchor + 1),
+                                 row_count='1', max_tier='4', pos_x='0', pos_y='0')
+                    yard = Yard([block], feasibility_settings=FeasibilitySettings(
+                        equipment_access=False, stacking_safety=False, heavy_container_start_mode='off'),
+                        heuristic_settings=HeuristicSettings(enable_delta_container_mass=scoring))
+
+                    def box(weight, name='NEW'):
+                        return make_container(container_id=name, container_size=size, container_fill='F', weight=weight)
+
+                    yard.placeContainer(box('25000', 'BASE'), ('A', 0, anchor, 0), None)
+                    yard.placeContainer(box('15000', 'TOP'), ('A', 0, anchor, 1), None)
+                    above = ('A', 0, anchor, 2)
+                    for weight in ('15000', '14999', '12000', ''):
+                        self.assertEqual(yard.assignContainer(box(weight)).getCoords(), [above])
+                    trace = {}
+                    self.assertIsNone(yard.assignContainer(box('15001'), trace=trace))
+                    self.assertEqual(trace['rejections']['heavier_than_support'], 1)
+                    with self.assertRaisesRegex(PlacementRejected, 'heavier_than_support'):
+                        yard.placeContainer(box('15001'), above, None)
+                    yard.placeContainer(box('15000'), above, None)
+
+    def test_weight_limit_can_allow_heavier_incoming_containers(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='1',
+                     row_count='1', max_tier='2', pos_x='0', pos_y='0')
+        for percent, limit in ((90, 90), (100, 100), (110, 110), (110.5, 110.5)):
+            with self.subTest(percent=percent):
+                yard = Yard([block], feasibility_settings=FeasibilitySettings(
+                    equipment_access=False, max_support_weight_percent=percent))
+                support = make_container(container_id='BASE', container_size='20', container_fill='F', weight='100')
+                yard.placeContainer(support, ('A', 0, 0, 0), None)
+                for weight, eligible in ((limit - 0.01, True), (limit, True), (limit + 0.01, False)):
+                    incoming = make_container(container_size='20', container_fill='F', weight=str(weight))
+                    self.assertEqual(yard.assignContainer(incoming) is not None, eligible)
+
+    def test_disabling_weight_order_preserves_heavier_fallback_score(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='1',
+                     row_count='1', max_tier='2', pos_x='0', pos_y='0')
+        yard = Yard([block], feasibility_settings=FeasibilitySettings(
+            equipment_access=False, reject_heavier_on_lighter=False),
+            heuristic_settings=HeuristicSettings(enable_delta_container_mass=True, heavier_container_fallback_score=0.37,
+                                                  enable_equipment_distance=False, enable_size_cluster=False))
+        yard.placeContainer(make_container(container_size='20', container_id='EMPTY'), ('A', 0, 0, 0), None)
+        incoming = make_container(container_size='20', container_fill='F', weight='12000')
+        result = yard.assignContainer(incoming)
+        self.assertEqual(result.getBestCoordinate(), ('A', 0, 0, 1))
+        self.assertEqual(result.sorted_candidate_evaluations[0].evaluation_score, 0.37)
+
+    def test_slot_adjacency_scores_gaps_and_updates_after_placement(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='1',
+                     row_count='7', max_tier='3', pos_x='0', pos_y='0')
+        yard = Yard([block], feasibility_settings=FeasibilitySettings(equipment_access=False),
+                    heuristic_settings=HeuristicSettings(enable_delta_container_mass=False,
+                        enable_equipment_distance=False, enable_size_cluster=False))
+        incoming = make_container(container_size='20')
+
+        def scores():
+            ranked = yard.assignContainer(incoming).sorted_candidate_evaluations
+            self.assertTrue(all(c.evaluation_score == c.slot_adjacency_multiplier for c in ranked))
+            return [c.slot_adjacency_multiplier for c in sorted(ranked, key=lambda c: c.coordinates)]
+
+        self.assertEqual(scores(), [1] * 7)
+        yard.placeContainer(make_container(container_id='OLD', container_size='20', weight='3000'), ('A', 3, 0, 0), None)
+        self.assertEqual(scores(), [0.25, 0.5, 1, 1, 1, 0.5, 0.25])
+        self.assertEqual(yard.assignContainer(incoming).getBestCoordinate(), ('A', 2, 0, 0))
+        yard.placeContainer(make_container(container_id='EDGE', container_size='20', weight='3000'), ('A', 0, 0, 0), None)
+        self.assertEqual(scores(), [1, 1, 1, 1, 1, 0.5, 0.25])
+
+    def test_forty_foot_uses_worse_gap_once_and_off_skips_scoring(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='2',
+                     row_count='5', max_tier='1', pos_x='0', pos_y='0')
+        for mode, expected in (('heuristic', 0.0625), ('off', 1)):
+            yard = Yard([block], feasibility_settings=FeasibilitySettings(
+                equipment_access=False, slot_adjacency_mode=mode),
+                heuristic_settings=HeuristicSettings(hl_slot_adjacency=0.5))
+            for slot, row in ((0, 2), (1, 3)):
+                yard.getStack('A', row, slot).addContainer(make_container(container_size='20'), 0)
+            ranked = yard.assignContainer(make_container(container_size='40')).sorted_candidate_evaluations
+            candidate = next(c for c in ranked if c.coordinates == ('A', 0, 1, 0))
+            self.assertEqual(candidate.slot_adjacency_multiplier, expected)
+
+    def test_slot_adjacency_filters_candidates_and_rechecks_on_placement(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='1',
+                     row_count='5', max_tier='3', pos_x='0', pos_y='0')
+        yard = Yard([block], feasibility_settings=FeasibilitySettings(
+            equipment_access=False, slot_adjacency_mode='feasibility'))
+        incoming = make_container(container_size='20')
+        self.assertEqual(len(yard.assignContainer(incoming).getCoords()), 5)
+        yard.placeContainer(make_container(container_id='OLD', container_size='20', weight='3000'),
+                            ('A', 2, 0, 0), None)
+        trace = {}
+        result = yard.assignContainer(incoming, trace=trace)
+        self.assertCountEqual(result.getCoords(), [('A', 1, 0, 0), ('A', 2, 0, 1), ('A', 3, 0, 0)])
+        self.assertEqual(trace['rejections'], {'slot_adjacency_required': 2})
+        with self.assertRaisesRegex(PlacementRejected, 'slot_adjacency_required'):
+            yard.placeContainer(incoming, ('A', 0, 0, 0), None)
+        yard.placeContainer(incoming, ('A', 1, 0, 0), None)
+        self.assertIn(('A', 0, 0, 0), yard.assignContainer(
+            make_container(container_id='NEXT', container_size='20')).getCoords())
+
     def test_scan_order_breaks_ties_without_overriding_higher_scores(self):
         block = dict(branch_id='B', block_id='A', block_code='A', slot_count='2',
                      row_count='2', max_tier='1', pos_x='0', pos_y='0')
