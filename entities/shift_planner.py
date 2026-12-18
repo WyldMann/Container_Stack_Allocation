@@ -121,7 +121,7 @@ def plan_container_shift(
     yard: Yard, container_id: str, equipment_code: str | None, max_moves: int, max_states: int,
     *, move_equipment: dict[tuple[str, int], str] | None = None, pickup_equipment_code: str | None = None,
     trace: dict | None = None, max_placement_checks: int = DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS,
-    protected_pickups: dict[str, str] | None = None,
+    protected_pickups: dict[str, str] | None = None, rtg_same_slot: bool = False,
 ) -> ContainerShiftPlan | None:
     if type(max_moves) is not int or max_moves < 0:
         raise ValueError("max_moves must be a non-negative integer.")
@@ -160,7 +160,7 @@ def plan_container_shift(
         pickups = _preferred_equipment(block, target_equipment)
 
     planner = _ShiftPlanner(yard, block, target, container_id, max_states, max_placement_checks,
-                            overrides, pickups, forced_equipment)
+                            overrides, pickups, forced_equipment, rtg_same_slot)
     for protected_id, code in (protected_pickups or {}).items():
         _, proposal = _shift_target(yard, protected_id)
         planner.protected_ids.add(protected_id)
@@ -251,6 +251,10 @@ def _preferred_equipment(block: Block, candidates: list[Equipment]) -> list[Equi
             if prior is None or key < (prior_source_id != block.getId(), not prior_source_id, prior.getCode()):
                 profiles[profile] = machine
     return list(profiles.values())
+
+
+def rtg_lane(block: Block, slot: int) -> dict[str, list[tuple[int, int]]]:
+    return {block.getId(): [(row, slot) for row, stacks in enumerate(block.getSlots()) if slot < len(stacks)]}
 
 
 class _RelocationSearch:
@@ -352,10 +356,12 @@ class _RelocationSearch:
 
     def _destinations(
         self, machine: Equipment, container: Container, source: PlacementProposal, *, equipment_only: bool,
+        rtg_same_slot: bool = False,
     ) -> Iterator[PlacementProposal]:
+        locations = rtg_lane(self.blocks[source.block_id], source.slot_index) if rtg_same_slot and isinstance(machine, RTG) else None
         for assignment in self.assignment_yard._rankedAssignments(
             container, forced_equipment=machine, source=source.coordinates[:3],
-            equipment_only=equipment_only, before_placement_check=self._count_placement_check,
+            equipment_only=equipment_only, before_placement_check=self._count_placement_check, candidate_locations=locations,
         ):
             for coordinate in assignment.getCoords():
                 yield PlacementProposal(*coordinate, source.container_size)
@@ -545,7 +551,7 @@ class _ShiftPlanner(_RelocationSearch):
     def __init__(
         self, yard: Yard, target_block: Block, target: PlacementProposal, container_id: str, max_states: int,
         max_placement_checks: int, move_equipment: dict[tuple[str, int], Equipment],
-        pickup_equipment: list[Equipment], forced_equipment: Equipment | None,
+        pickup_equipment: list[Equipment], forced_equipment: Equipment | None, rtg_same_slot: bool = False,
     ) -> None:
         blocks = {block.getId(): block for block in yard.blocks_by_id.values()
                   if block.getBranch() == target_block.getBranch()}
@@ -555,6 +561,7 @@ class _ShiftPlanner(_RelocationSearch):
         self.depth_cutoff = False
         self.move_equipment = move_equipment
         self.equipment_only = forced_equipment is not None
+        self.rtg_same_slot = rtg_same_slot
         self.pickup_equipment = pickup_equipment
         self.required_occurrences: dict[str, int] = {}
         for move_id, occurrence in move_equipment:
@@ -683,7 +690,7 @@ class _ShiftPlanner(_RelocationSearch):
         # An available RTG needs only the vertical blockers removed.
         machines = self.pickup_equipment[:1] if isinstance(self.pickup_equipment[0], RTG) else self.pickup_equipment
         return [needed for machine in machines for needed in self._required_pickups(machine, blockers)
-                if not any(isinstance(item, DummyContainer) for item in needed)]
+                if not any(isinstance(item, DummyContainer) and item.is_placeholder for item in needed)]
 
     def clearance_order(self) -> tuple[Equipment, tuple[ContainerClearanceLift, ...]] | None:
         """Find a lift order while testing pickup access only."""
@@ -812,7 +819,9 @@ class _ShiftPlanner(_RelocationSearch):
                     continue
                 tried_destinations = set()
                 for equipment in machines:
-                    for destination in self._destinations(equipment, container, source, equipment_only=equipment_only):
+                    for destination in self._destinations(
+                        equipment, container, source, equipment_only=equipment_only, rtg_same_slot=self.rtg_same_slot,
+                    ):
                         if destination in tried_destinations:
                             continue
                         tried_destinations.add(destination)

@@ -46,6 +46,8 @@ def dummy_tier_view(container, tier):
     view = {"tier": tier, "dummy": True}
     if container.spans_pair:
         view.update(size="40", anchor_slot=container.getCoordsInt()[3] + 1)
+    if not container.is_placeholder:
+        view.update(container_id=container.getId(), size=container.getContSize())
     return view
 
 

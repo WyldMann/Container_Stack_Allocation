@@ -1,6 +1,6 @@
 "use strict";
 
-function layoutYardBlocks(blocks) {
+function layoutYardBlocks(blocks, hasShiftBuffer = () => false) {
   const gap = 22;
   const padding = 16;
   if (!blocks.length) return {rectangles: [], width: padding * 2, height: padding * 2};
@@ -12,7 +12,7 @@ function layoutYardBlocks(blocks) {
     const group = groups.get(key);
     // Each 20 ft slot is 90 × 36 px (20:8), with a 3 px grid gap.
     const width = Math.max(270, 144 + block.slots * 93);
-    const height = 258 + block.rows * 39;
+    const height = 258 + (block.rows + Number(hasShiftBuffer(block))) * 39;
     group.blocks.push({block, width, height});
   }
 
@@ -932,14 +932,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       const {placement: placed, row: queuedRow} = await edit();
       applyPlacement(placed);
       if (mapOptions.onStackEdit) await mapOptions.onStackEdit(queuedRow);
-      else selectStack(selection.view, selection.index);
+      else refreshSelection();
       const slots = placed.stacks.length === 2 ?
         "Slots " + two(placed.slot - 1) + "–" + two(placed.slot) : "Slot " + two(placed.slot);
       const tier = placed.tier == null ? "" : " · Tier " + placed.tier;
       reportStackEdit(message + " · " + placed.block + " · Row " + two(placed.row) + " · " + slots + tier);
     }, reportStackEdit);
     if (restoreFocus && root.isConnected) {
-      const target = control.disabled || !control.isConnected ? selection.view.tiles[selection.index] : control;
+      const target = control.disabled || !control.isConnected ? selectedTile() : control;
       target.focus({preventScroll: true});
     }
   }
@@ -1062,12 +1062,14 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
 
   function renderInspector(panel, block, stack, partner, selectedStack, placed, traceEntries) {
     const heading = el("div", undefined, "yard-inspector-heading");
-    const extra = Math.max(0, stack.tiers.length - stack.capacity);
-    const occupancy = el("span", stack.removed ? "Removed · " + stack.tiers.length + " occupied" :
+    const extra = stack.buffer ? 0 : Math.max(0, stack.tiers.length - stack.capacity);
+    const occupancy = el("span", stack.buffer ? stack.tiers.length + " occupied · No tier limit" :
+      stack.removed ? "Removed · " + stack.tiers.length + " occupied" :
       stack.tiers.length + " of " + stack.capacity + " occupied", "yard-occupancy");
     occupancy.classList.toggle("yard-overcapacity", extra > 0);
     heading.append(el("h4", "Stack details"), occupancy);
-    panel.replaceChildren(heading, el("p", block.code + " · Row " + two(stack.row) + " · " +
+    const rowLabel = stack.buffer ? "Temporary buffer" : "Row " + two(stack.row);
+    panel.replaceChildren(heading, el("p", block.code + " · " + rowLabel + " · " +
       slotLabel(stack, partner), "yard-caption"));
     if (placed) {
       panel.append(el("p", "Just placed " + placed.container_id + " at tier " + placed.tier, "yard-placement-note"));
@@ -1116,7 +1118,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
 
     panel.append(el("h4", "Tier contents"));
     const tiers = new Map(stack.tiers.map(tier => [tier.tier, tier]));
-    const highestTier = stack.tiers.reduce((highest, tier) => Math.max(highest, tier.tier), stack.capacity);
+    if (stack.preview) tiers.set(stack.preview.tier, stack.preview);
+    const highestTier = stack.tiers.reduce((highest, tier) => Math.max(highest, tier.tier),
+      stack.preview?.tier ?? stack.capacity ?? 0);
     const details = el("div", undefined, "yard-container-details");
     details.id = containerDetailsId;
     details.setAttribute("role", "region");
@@ -1137,35 +1141,43 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const rows = [];
     for (let number = highestTier; number >= 1; number--) {
       const tier = tiers.get(number);
-      if (!tier || tier.dummy) {
+      if (!tier?.container_id) {
         rows.push([number, tier ? "Dummy container" : "Empty", tier?.size === "40" ? "40 ft" : "—",
           "—", "—", "—", "—"]);
         continue;
       }
-      const inspect = el("button", tier.container_id, "yard-tier-select");
-      inspect.type = "button";
-      inspect.setAttribute("aria-controls", containerDetailsId);
-      inspect.setAttribute("aria-expanded", "false");
-      inspect.addEventListener("click", () => showContainer(inspectedContainerId === tier.container_id ? null : tier));
-      containerButtons.set(tier.container_id, inspect);
+      let container = tier.container_id + (tier === stack.preview ? " (proposed)" : "");
+      if (!stack.buffer) {
+        const inspect = el("button", tier.container_id, "yard-tier-select");
+        inspect.type = "button";
+        inspect.setAttribute("aria-controls", containerDetailsId);
+        inspect.setAttribute("aria-expanded", "false");
+        inspect.addEventListener("click", () => showContainer(inspectedContainerId === tier.container_id ? null : tier));
+        containerButtons.set(tier.container_id, inspect);
+        container = inspect;
+      }
       rows.push([
-        number, inspect, tier.size + " ft", {F: "Full", E: "Empty"}[tier.fill] ?? tier.fill,
-        tier.operation || "—", tier.grade, tier.weight == null ? "—" : tier.weight.toLocaleString(),
+        number, container, tier.size + " ft", {F: "Full", E: "Empty"}[tier.fill] ?? tier.fill,
+        tier.operation || "-", tier.grade ?? "-", tier.weight == null ? "-" : tier.weight.toLocaleString(),
       ]);
     }
     const contents = table(["Tier", "Container", "Size", "Fill", "Op.", "Grade", "Weight"], rows);
     contents.classList.add("yard-tier-table");
     if (placed) contents.querySelectorAll("tbody tr")[highestTier - placed.tier].classList.add("yard-placed-tier");
-    showContainer(stack.tiers.find(tier => tier.container_id && tier.container_id === inspectedContainerId));
-    panel.append(contents, details);
-    if (stack.tiers.some(tier => tier.weight != null)) {
+    panel.append(contents);
+    if (!stack.buffer) {
+      showContainer(stack.tiers.find(tier => tier.container_id && tier.container_id === inspectedContainerId));
+      panel.append(details);
+    }
+    if ([...tiers.values()].some(tier => tier.weight != null)) {
       panel.append(el("p", "Weight values use the source units.", "yard-caption"));
     }
-    appendStackActions(panel, block, selectedStack);
+    if (!stack.buffer) appendStackActions(panel, block, selectedStack);
   }
 
-  const {blocks, parameters} = branch.yard_map;
-  const {rectangles, width, height} = layoutYardBlocks(blocks);
+  const {blocks, parameters, ground_equipment_codes: groundEquipment = []} = branch.yard_map;
+  const {rectangles, width, height} = layoutYardBlocks(blocks, block =>
+    Boolean(mapOptions.onStageShiftPlan && (block.rtg_code || groundEquipment.length)));
   const mapPanel = el("div", undefined, "yard-panel");
   const toolbar = el("div", undefined, "yard-map-toolbar");
   const legend = el("div", undefined, "yard-legend");
@@ -1289,7 +1301,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     for (const block of blocks) {
       for (const stack of block.stacks) {
         for (const tier of stack.tiers) {
-          if (!tier.dummy) locations.set(tier.container_id, {
+          if (tier.container_id) locations.set(tier.container_id, {
             block: block.code, row: stack.row, slot: tier.anchor_slot ?? stack.slot, tier: tier.tier,
           });
         }
@@ -1310,6 +1322,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   function markShiftLocation(location, size, kind, label, markers = shiftMarkers) {
+    if (location.buffer) return null;
     const view = views.find(({block}) => block.code === location.block);
     const index = (location.row - 1) * view.block.slots + location.slot - 1;
     const tile = view.tiles[index];
@@ -1324,6 +1337,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     tile.classList.add("yard-shift-highlighted");
     tile.append(marker);
     markers.push({tile, marker});
+    return {view, anchor: index};
   }
 
   function canStageShift() {
@@ -1374,8 +1388,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
 
   function renderShiftClearance({targets, failed_target: failed}) {
     clearShiftMarkers();
+    const pickupAction = mapOptions.onStageShiftPlan ? "Lift on / delete" : "Target pickup";
     const rows = targets.flatMap(target => [
-      ...target.moves.map(move => ({...move, action: "Shift"})), {...target, action: "Target pickup"},
+      ...target.moves.map(move => ({...move, action: "Shift"})), {...target, action: pickupAction},
     ]);
     const lifts = targets.reduce((count, target) => count + target.moves.length, 0);
     shiftStatus.textContent = failed ? "Could not find a lift order for " + failed + " with the available pickup equipment." :
@@ -1413,7 +1428,8 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     shiftStatus.textContent = "Calculating lift order…";
     renderShiftQueue();
     try {
-      const clearance = await mapOptions.getShiftClearance({targets, queue_moves: Boolean(mapOptions.onStageShiftPlan)});
+      const queueMoves = Boolean(mapOptions.onStageShiftPlan);
+      const clearance = await mapOptions.getShiftClearance({targets, queue_moves: queueMoves, lift_on: queueMoves});
       if (shiftPlan !== request || !root.isConnected) return;
       request.clearance = clearance;
       renderShiftClearance(clearance);
@@ -1432,19 +1448,19 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     const request = shiftPlan;
     if (busy || shiftBusy || waitingForShift() || !request?.clearance?.plan_id) return;
     shiftBusy = true;
-    shiftStatus.textContent = "Staging move orders…";
+    shiftStatus.textContent = "Staging shift plan…";
     renderShiftQueue();
     try {
-      const staged = await mapOptions.onStageShiftPlan(request.clearance.plan_id);
+      await mapOptions.onStageShiftPlan(request.clearance.plan_id);
       if (shiftPlan !== request || !root.isConnected) return;
       shiftTargets.length = 0;
       invalidateShiftPlan();
-      shiftStatus.textContent = staged.moves + (staged.moves === 1 ? " move order staged." : " move orders staged.");
+      shiftStatus.textContent = "Shift plan staged.";
     } catch (error) {
       if (shiftPlan !== request || !root.isConnected) return;
       shiftBusy = false;
       renderShiftQueue();
-      shiftStatus.textContent = error.message || "Could not stage these move orders.";
+      shiftStatus.textContent = error.message || "Could not stage the shift plan.";
     }
   }
 
@@ -1493,20 +1509,29 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     tile.setAttribute("aria-pressed", "false");
   }
 
-  function selectStack(view, index) {
-    if (selection) {
-      const previousTile = selection.view.tiles[selection.index];
-      if (previousTile !== view.tiles[index]) inspectedContainerId = undefined;
-      previousTile.setAttribute("aria-pressed", "false");
-    }
+  function selectedTile() {
+    if (!selection) return null;
+    const {view, index, buffer} = selection;
+    return buffer ? view.bufferStacks.get(index)?.tile : view.tiles[index];
+  }
 
+  function selectTile(tile) {
+    const previousTile = selectedTile();
+    if (previousTile !== tile) {
+      inspectedContainerId = undefined;
+      previousTile?.setAttribute("aria-pressed", "false");
+    }
+    tile.setAttribute("aria-pressed", "true");
+  }
+
+  function selectStack(view, index) {
     const {block, tiles} = view;
     const anchor = tiles[index] === tiles[index + 1] ? index + 1 : index;
     const stack = block.stacks[anchor];
     const partner = pairPartner(view, anchor);
     tiles[view.focusIndex].tabIndex = -1;
     tiles[anchor].tabIndex = 0;
-    tiles[anchor].setAttribute("aria-pressed", "true");
+    selectTile(tiles[anchor]);
     view.focusIndex = anchor;
     selection = {view, index};
     const placed = placement?.block === block.code &&
@@ -1515,7 +1540,21 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       placed ? placement : null, traceTiles.get(tiles[anchor]));
   }
 
+  function selectBuffer(view, index) {
+    const {tile, stack, partner} = view.bufferStacks.get(index);
+    selectTile(tile);
+    selection = {view, index, buffer: true};
+    renderInspector(inspector, view.block, stack, partner, stack, null, null);
+  }
+
+  function refreshSelection() {
+    const {view, index, buffer} = selection;
+    if (buffer) selectBuffer(view, index);
+    else selectStack(view, index);
+  }
+
   function selectedLocation() {
+    if (selection.buffer) return null;
     const {view, index} = selection;
     const {row, slot} = view.block.stacks[index];
     return {block: view.block.code, row, slot};
@@ -1524,15 +1563,18 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   function paintStack(tile, block, stack, partner) {
     tile.classList.toggle("yard-removed", stack.removed);
     const occupied = stack.tiers.length;
-    const overcapacity = occupied > stack.capacity;
-    const occupancy = occupied + "/" + stack.capacity;
+    const overcapacity = !stack.buffer && occupied > stack.capacity;
+    const occupancy = occupied + "/" + (stack.buffer ? "∞" : stack.capacity);
     const assigned = assignedParameters(stack, partner);
     const names = assigned.map(id => "P" + id);
-    tile.setAttribute("aria-label", "Block " + block.code + ", row " + stack.row + ", " + slotLabel(stack, partner) + ", " +
+    const rowLabel = stack.buffer ? "temporary buffer" : "row " + stack.row;
+    tile.setAttribute("aria-label", "Block " + block.code + ", " + rowLabel + ", " + slotLabel(stack, partner) + ", " +
       (partner ? "40 ft, " : "") +
-      (stack.removed ? "removed, " + stack.tiers.length + " tiers occupied" : occupancy + " tiers occupied") +
+      (stack.buffer ? occupied + " occupied, no tier limit" :
+        stack.removed ? "removed, " + occupied + " tiers occupied" : occupancy + " tiers occupied") +
       (overcapacity ? ", over capacity" : "") +
-      (names.length ? ", " + names.join(", ") : ", unassigned") +
+      (stack.buffer ? stack.preview ? ", proposed tier " + stack.preview.tier : "" :
+        names.length ? ", " + names.join(", ") : ", unassigned") +
       (stack.anomaly ? ", tier gap" : ""));
     tile.replaceChildren();
     if (stack.removed && !occupied) {
@@ -1542,12 +1584,13 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       paint(tile, assigned);
       const count = el("strong", occupancy, occupied ? "yard-count" : "yard-count yard-count-empty");
       if (overcapacity) count.classList.add("yard-overcapacity");
-      else if (occupied) count.style.color = occupancyColor(occupied / stack.capacity);
-      const code = names[0] ? names[0] + (names.length > 1 ? " +" + (names.length - 1) : "") : "-";
+      else if (occupied && !stack.buffer) count.style.color = occupancyColor(occupied / stack.capacity);
+      const code = stack.buffer ? stack.preview ? "Proposed · Tier " + stack.preview.tier : "No tier limit" :
+        names[0] ? names[0] + (names.length > 1 ? " +" + (names.length - 1) : "") : "-";
       tile.append(count, el("small", code));
     }
     if (stack.anomaly) tile.append(el("span", "!", "yard-gap"));
-    if (stack.tiers.some(tier => tier.size === "40")) tile.append(el("span", "40 ft", "yard-pair"));
+    if (partner || stack.tiers.some(tier => tier.size === "40")) tile.append(el("span", "40 ft", "yard-pair"));
   }
 
   function stackCell(view, index) {
@@ -1573,6 +1616,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       const nextRow = row + direction[0];
       const leftOfPair = direction[1] === -1 && pairPartner(view, index);
       const nextSlot = slot + direction[1] - (leftOfPair ? 1 : 0);
+      if (nextRow === block.rows && view.bufferStacks.has(nextSlot)) {
+        view.bufferStacks.get(nextSlot).tile.focus();
+        return;
+      }
       if (nextRow < 0 || nextRow >= block.rows || nextSlot < 0 || nextSlot >= block.slots) return;
       const next = nextRow * block.slots + nextSlot;
       reportStackEdit("");
@@ -1607,6 +1654,88 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     occupancy.textContent = "Occupancy rate " + (block.tier_capacity ? percent.format(block.occupied_tiers / block.tier_capacity) : "N/A");
     compliance.textContent = "Parameter compliance " +
       (block.parameter_compliance == null ? "N/A" : percent.format(block.parameter_compliance));
+  }
+
+  function bufferTier(location, {container_id, size, fill, grade, operation, weight}) {
+    return {...location, container_id, size, fill, grade, operation, weight, anchor_slot: location.slot};
+  }
+
+  function paintShiftBuffer(view, preview) {
+    const {block, bufferRow, bufferContents, bufferStacks} = view;
+    const selectedBuffer = selection?.buffer && selection.view === view;
+    const restoreFocus = selectedBuffer && document.activeElement === selectedTile();
+    const stacks = new Map();
+    for (const tier of preview ? [...bufferContents.values(), preview] : bufferContents.values()) {
+      const firstSlot = tier.size === "40" ? tier.slot - 1 : tier.slot;
+      if (!stacks.has(firstSlot)) stacks.set(firstSlot, {
+        buffer: true, row: tier.row, slot: tier.slot, capacity: null, tiers: [], parameters: [],
+      });
+      const stack = stacks.get(firstSlot);
+      if (tier === preview) stack.preview = tier;
+      else stack.tiers.push(tier);
+    }
+    bufferStacks.clear();
+    bufferRow.hidden = stacks.size === 0;
+    const label = el("th", "Buffer");
+    label.scope = "row";
+    label.title = "Temporary buffer · No tier limit";
+    bufferRow.replaceChildren(label);
+    for (let slot = 1; slot <= block.slots; slot++) {
+      const cell = el("td");
+      const stack = stacks.get(slot);
+      if (stack) {
+        const index = stack.slot - 1;
+        const partner = stack.slot === slot ? null : {...stack, slot};
+        const tile = el("button", undefined, "yard-tile yard-buffer-tile");
+        tile.type = "button";
+        tile.setAttribute("aria-pressed", "false");
+        tile.classList.toggle("yard-buffer-preview", Boolean(stack.preview));
+        paintStack(tile, block, stack, partner);
+        const entry = {tile, stack, partner};
+        bufferStacks.set(index, entry);
+        if (partner) {
+          bufferStacks.set(slot - 1, entry);
+          cell.colSpan = 2;
+          slot++;
+        }
+        function inspectBuffer() {
+          if (selectedTile() === tile && tile.getAttribute("aria-pressed") === "true") return;
+          reportStackEdit("");
+          selectBuffer(view, index);
+          mapOptions.onSelectionChange?.();
+        }
+        tile.addEventListener("focus", inspectBuffer);
+        tile.addEventListener("click", inspectBuffer);
+        tile.addEventListener("keydown", event => {
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            const next = (block.rows - 1) * block.slots + index;
+            selectStack(view, next);
+            view.tiles[next].focus();
+            mapOptions.onSelectionChange?.();
+          } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            const direction = event.key === "ArrowLeft" ? -1 : 1;
+            for (let next = index + direction; next >= 0 && next < block.slots; next += direction) {
+              const neighbor = bufferStacks.get(next)?.tile;
+              if (neighbor && neighbor !== tile) {
+                neighbor.focus();
+                break;
+              }
+            }
+          }
+        });
+        cell.append(tile);
+      }
+      bufferRow.append(cell);
+    }
+    if (selectedBuffer) {
+      const {index} = selection;
+      if (bufferStacks.has(index)) selectBuffer(view, index);
+      else selectStack(view, (block.rows - 1) * block.slots + index);
+      if (restoreFocus) selectedTile().focus({preventScroll: true});
+      mapOptions.onSelectionChange?.();
+    }
   }
 
   const views = [];
@@ -1649,7 +1778,10 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
     head.append(columns);
 
-    const view = {block, equipment, summary, occupancy, compliance, deadSpace, tiles: [], focusIndex: 0};
+    const bufferRow = el("tr", undefined, "yard-buffer-row");
+    bufferRow.hidden = true;
+    const view = {block, equipment, summary, occupancy, compliance, deadSpace, tiles: [], focusIndex: 0,
+      bufferRow, bufferContents: new Map(), bufferStacks: new Map()};
     updateBlockEquipment(view);
     updateBlockSummary(view);
     updateBlockDeadSpace(view);
@@ -1668,6 +1800,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
       }
       rows.append(line);
     }
+    rows.append(bufferRow);
     grid.append(head, rows);
     const accessFrame = el("div", undefined, "yard-access-frame");
     accessFrame.append(grid);
@@ -1757,7 +1890,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   viewport.addEventListener("lostpointercapture", stopPan);
   viewport.addEventListener("contextmenu", event => event.preventDefault());
   function centerSelection() {
-    const tile = selection.view.tiles[selection.index].getBoundingClientRect();
+    const tile = selectedTile().getBoundingClientRect();
     const frame = viewport.getBoundingClientRect();
     viewport.scrollLeft += (tile.left - frame.left + tile.width / 2) / pageScale - viewport.clientWidth / 2;
     viewport.scrollTop += (tile.top - frame.top + tile.height / 2) / pageScale - viewport.clientHeight / 2;
@@ -1774,6 +1907,13 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
 
   function showTrace(trace, {historical = false, placed = null, preserveSelection = false, moveSource = null} = {}) {
     clearShiftMarkers(moveSourceMarkers);
+    const destination = trace?.row.shift_move?.destination;
+    const buffer = destination?.buffer && trace.row.status === "suggested" ? bufferTier(destination, trace.row) : null;
+    for (const view of views) {
+      if (view.block.code === buffer?.block || view.bufferContents.size || !view.bufferRow.hidden) {
+        paintShiftBuffer(view, view.block.code === buffer?.block ? buffer : null);
+      }
+    }
     for (const tile of traceTiles.keys()) {
       tile.classList.remove("yard-trace-candidate", "yard-trace-winner",
         "yard-trace-pair", "yard-trace-pair-anchor");
@@ -1785,12 +1925,16 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     let target = markPlacement(placed);
     traceKey.hidden = !trace;
     if (!trace) {
-      selectStack(selection.view, selection.index);
+      refreshSelection();
       return;
     }
 
     const {row, calculation, alternate_rank: alternateRank, manual_destination: manual} = trace;
-    if (moveSource) markShiftLocation(moveSource, row.size, "pickup", "From", moveSourceMarkers);
+    const liftOn = row.shift_move?.lift_on;
+    if (moveSource) {
+      const pickup = markShiftLocation(moveSource, row.size, "pickup", "From", moveSourceMarkers);
+      if (liftOn) target = pickup;
+    }
     const candidates = calculation?.candidates ?? [];
     for (const candidate of candidates) {
       const view = views.find(item => item.block.code === candidate.block);
@@ -1844,23 +1988,25 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
 
     const rejected = Object.values(calculation?.rejections ?? {}).reduce((total, count) => total + count, 0);
-    const context = calculation ?
+    const inBuffer = row.shift_move?.destination?.buffer;
+    const context = inBuffer ? "Temporary buffer" : liftOn ? "Lift on / delete" : calculation ?
       (calculation.checked - rejected) + " of " + calculation.checked + " locations passed feasibility" :
       "No placement search";
     traceKey.replaceChildren(
       el("strong", (row.status === "suggested" ? "Suggestion #" : "Trace #") + row.position + " · " + (row.container_id || "Missing container ID")),
       el("span", context + (historical ? " · Earlier trace on the current yard" : "")),
-      el("span", manual ? "Purple marks the manual location" : candidates.length ?
+      el("span", liftOn ? (moveSource ? "From marks the pickup location" : "Container removed from the yard") :
+        manual ? "Purple marks the manual location" : candidates.length ?
         candidates.length + " passed parameter selection · Badges mark the top five · Select a location for its score" +
           (row.status === "suggested" ? (alternateRank == null ? " · Purple marks rank 1" : " · Purple marks the chosen alternate") :
             row.status === "placed" ? " · Purple marks the placement" : "") :
-        "No locations passed parameter selection")
+        inBuffer ? "Buffer row is below the block" : "No locations passed parameter selection")
     );
     if (target && !preserveSelection) {
       selectStack(target.view, target.anchor);
       if (scale > fitScale) centerSelection();
     } else {
-      selectStack(selection.view, selection.index);
+      refreshSelection();
     }
   }
 
@@ -1873,7 +2019,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     }
     marked.clear();
     placement = null;
-    if (!placed) return null;
+    if (!placed || placed.buffer) return null;
     const view = views.find(item => item.block.code === placed.block);
     const index = (placed.row - 1) * view.block.slots + placed.slot - 1;
     if (!view.block.stacks[index].tiers.some(tier => tier.tier === placed.tier && tier.container_id === placed.container_id)) {
@@ -1893,14 +2039,20 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     return {view, anchor: index};
   }
 
-  function applyPlacement(placed) {
+  function applyPlacement(placed, row) {
     const view = views.find(item => item.block.code === placed.block);
-    const {block, tiles} = view;
     for (const [blockId, codes] of Object.entries(placed.equipment_updates ?? {})) {
       const affected = views.find(item => item.block.id === blockId);
       affected.block.equipment_codes = codes;
       updateBlockEquipment(affected);
     }
+    if (placed.buffer) {
+      if (placed.removed) view.bufferContents.delete(placed.container_id);
+      else view.bufferContents.set(placed.container_id, bufferTier(placed, row));
+      paintShiftBuffer(view);
+      return;
+    }
+    const {block, tiles} = view;
     if (placed.dead_space) updateBlockDeadSpace(view, placed.dead_space);
     for (const stack of placed.updated_stacks ?? placed.stacks) {
       const index = (stack.row - 1) * block.slots + stack.slot - 1;

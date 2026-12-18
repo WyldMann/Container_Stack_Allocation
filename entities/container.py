@@ -162,15 +162,16 @@ class Container:
 
 
 class DummyContainer(Container):
-    """An occupied tier whose container record is missing."""
+    """A manually added dummy or a placeholder for a missing yard record."""
 
-    def __init__(self, *, spans_pair: bool = False):
+    def __init__(self, *, spans_pair: bool = False, container_id: str | None = None):
         super().__init__(
-            container_id="DUMMY", principal="", container_condition="",
-            container_fill="", container_size="", container_grade="",
+            container_id=container_id or "DUMMY", principal="", container_condition="",
+            container_fill="", container_size=("40" if spans_pair else "20") if container_id else "", container_grade="",
             pol="", pod="", vessel="", voyage="", weight="", move_time="",
         )
         self.spans_pair = spans_pair
+        self.is_placeholder = container_id is None
 
 
 class InboundDummyContainer(Container):

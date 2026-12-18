@@ -1235,14 +1235,16 @@ class ScenarioTests(unittest.TestCase):
         added = session.request(location)
         placement = added["placement"]
         self.assertEqual(placement["tier"], 2)
-        self.assertEqual(placement["stacks"][0]["tiers"][-1], {"tier": 2, "dummy": True})
+        self.assertEqual(placement["stacks"][0]["tiers"][-1],
+                         {"tier": 2, "dummy": True, "size": "20", "container_id": "DUMMY-YARD-1"})
         self.assertEqual(added["counts"]["stacks_with_dummy_containers"], 1)
         self.assertEqual(added["tier_gaps"][0]["missing_tiers"], [])
         self.assertFalse(session.yard_branches[0]["yard"].bad_data.anyBadData())
         with self.assertRaisesRegex(SimulationError, "suggestion has changed"):
             session.request({"op": "step", "position": 1, "suggestion_id": old_suggestion["suggestion_id"], **request})
 
-        self.assertEqual(session.request(location)["placement"]["tier"], 3)
+        second = session.request(location)["placement"]
+        self.assertEqual((second["tier"], second["container_id"]), (3, "DUMMY-YARD-2"))
         with self.assertRaisesRegex(ValueError, "no tier available"):
             session.request(location)
         with self.assertRaisesRegex(ValueError, "removed stack"):
@@ -1251,7 +1253,8 @@ class ScenarioTests(unittest.TestCase):
             session.request(location | {"row": 0})
         empty_placement = session.request(location | {"slot": 2})["placement"]
         empty_stack, = empty_placement["stacks"]
-        self.assertEqual(empty_stack["tiers"], [{"tier": 1, "dummy": True}])
+        self.assertEqual(empty_stack["tiers"],
+                         [{"tier": 1, "dummy": True, "size": "20", "container_id": "DUMMY-YARD-3"}])
         self.assertEqual(session.request({"op": "yard_csv"}), original_csv)
 
         fresh = session.request({"op": "preview", "draft": self.payload})["preview"]["branches"][0]
@@ -1278,7 +1281,8 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual((placement["slot"], placement["tier"]), (2, tier))
             left, right = placement["stacks"]
             self.assertEqual((left["slot"], right["slot"]), (1, 2))
-            self.assertEqual(left["tiers"][-1], {"tier": tier, "dummy": True, "size": "40", "anchor_slot": 2})
+            self.assertEqual(left["tiers"][-1], {"tier": tier, "dummy": True, "size": "40", "anchor_slot": 2,
+                                                 "container_id": f"DUMMY-YARD-{tier - 2}"})
             self.assertEqual(left["tiers"], right["tiers"])
             self.assertEqual(added["counts"]["anomalous_stacks"], 2)
         block = session.yard_branches[0]["yard"].getBlockByID("10")
@@ -1315,7 +1319,7 @@ class ScenarioTests(unittest.TestCase):
         placed = session.request(add | {"row": 2, "slot": 2})["placement"]
         self.assertEqual((placed["tier"], placed["slot"]), (1, 2))
         self.assertEqual([stack["slot"] for stack in placed["stacks"]], [1, 2])
-        tier = {"tier": 1, "dummy": True, "size": "40", "anchor_slot": 2}
+        tier = {"tier": 1, "dummy": True, "size": "40", "anchor_slot": 2, "container_id": placed["container_id"]}
         self.assertEqual([stack["tiers"] for stack in placed["stacks"]], [[tier], [tier]])
         self.assertIs(block.getStack(1, 0).getContainer(0), block.getStack(1, 1).getContainer(0))
         self.assertEqual([block.getStack(1, slot).getMode() for slot in (0, 1)], ["40", "40"])
@@ -1326,7 +1330,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual((placed["tier"], placed["slot"]), (2, 4))
         self.assertEqual([block.getStack(0, slot).getMode() for slot in (2, 3)], ["mixed", "mixed"])
         removed = session.request({
-            **request, "op": "remove_stack_top", "row": 1, "slot": 4, "tier": 2, "container_id": None,
+            **request, "op": "remove_stack_top", "row": 1, "slot": 4, "tier": 2, "container_id": placed["container_id"],
         })["placement"]
         self.assertEqual([stack["tiers"][0]["container_id"] for stack in removed["stacks"]], ["BASE3", "BASE4"])
         self.assertEqual([block.getStack(0, slot).getMode() for slot in (2, 3)], ["20", "20"])
@@ -1343,11 +1347,11 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(SimulationError, "empty stack"):
             session.request(removal | {"slot": 1})
 
-        session.request({**location, "op": "add_stack_dummy", "size": "40"})
+        added = session.request({**location, "op": "add_stack_dummy", "size": "40"})["placement"]
         for slot in (3, 4):
             with self.assertRaisesRegex(SimulationError, "empty stack"):
                 session.request(removal | {"slot": slot})
-        session.request({**location, "op": "remove_stack_top", "tier": 1, "container_id": None})
+        session.request({**location, "op": "remove_stack_top", "tier": 1, "container_id": added["container_id"]})
 
         suggest = {**request, "op": "suggest"}
         def candidates(suggestion):
@@ -1432,7 +1436,7 @@ class ScenarioTests(unittest.TestCase):
         container = branch["yard"].containers["OLD"]
         self.assertEqual((container.getContSize(), container.getVessel(), container.getWeight()), ("40", "MPS", None))
 
-    def test_container_shift_plan_reports_empty_plan_unavailable_plan_and_search_limit(self):
+    def test_container_shift_plan_moves_yard_dummy_and_reports_search_limit(self):
         session = SimulationSession()
         preview = session.request({"op": "preview", "draft": self.payload})
         scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
@@ -1440,8 +1444,23 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(session.request(request), {
             "status": "ready", "equipment": "RTG1", "pickup_equipment_codes": ["RTG1"], "moves": [],
         })
-        session.request({"op": "add_stack_dummy", "block": "A", "row": 1, "slot": 1, **scope})
-        self.assertEqual(session.request(request), {"status": "no_plan", "pickup_equipment_codes": ["RTG1"]})
+        before = session.request({"op": "yard_csv"})
+        added = session.request({"op": "add_stack_dummy", "block": "A", "row": 1, "slot": 1, **scope})
+        dummy_id = added["placement"]["container_id"]
+        clearance = session.request(scope | {"op": "container_shift_clearance", "targets": [{"container_id": "OLD"}]})
+        self.assertEqual([move["container_id"] for move in clearance["targets"][0]["moves"]], [dummy_id])
+        own_plan = session.request(request | {"container_id": dummy_id})
+        self.assertEqual((own_plan["status"], own_plan["moves"]), ("ready", []))
+        plan = session.request(scope | {"op": "container_shift_plan", "queue_moves": True,
+                                        "targets": [{"container_id": "OLD"}]})
+        move, = plan["targets"][0]["moves"]
+        self.assertEqual(move["container_id"], dummy_id)
+        staged = session.request(scope | {"op": "stage_container_shift_plan", "plan_id": plan["plan_id"]})
+        self.assertTrue(staged["pending_queue"][0]["dummy"])
+        result = session.request(scope | {"op": "step", "position": 1})
+        self.assertEqual(result["placement"]["container_id"], dummy_id)
+        self.assertTrue(result["placement"]["dummy"])
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
         yard = session.yard_branches[0]["yard"]
         with patch.object(yard, "planContainerShift", side_effect=ShiftSearchLimitExceeded):
             self.assertEqual(session.request(request), {
@@ -1475,6 +1494,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(session.request({"op": "yard_csv"}), before)
 
     def test_staged_shifts_create_locked_move_orders_and_run_at_the_planned_coordinates(self):
+        self.rows["yard_blocks"][0]["row_count"] = "3"
         original = self.rows["existing_containers"][0]
         self.rows["existing_containers"].extend([
             original | {"container_id": "LOWER", "tier_no": "2"},
@@ -1532,6 +1552,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(session.request(scope | {"op": "suggest"})["row"]["container_id"], "NEW2")
 
     def test_deferred_shift_assigns_from_the_live_yard_and_leaves_failed_moves_queued(self):
+        self.rows["yard_blocks"][0]["row_count"] = "3"
         original = self.rows["existing_containers"][0]
         self.rows["existing_containers"].append(original | {"container_id": "UPPER", "tier_no": "2"})
         self.write_files()
@@ -1596,6 +1617,256 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(container.getCoordsInt()[1:], (source["block"], source["row"] - 1, source["slot"] - 1, source["tier"] - 1))
         self.assertEqual(session.request(scope | {"op": "suggest"})["row"]["container_id"], "UPPER")
 
+    def test_lift_on_removes_targets_from_their_live_locations_and_can_retry(self):
+        original = self.rows["existing_containers"][0]
+        original.update(container_size="40", slot_no="2")
+        self.rows["existing_containers"].append(original | {"container_id": "UPPER", "tier_no": "2"})
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        session.simulation.allow_multiple_shifts = True
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        before = session.request({"op": "yard_csv"})
+        plan = session.request(scope | {"op": "container_shift_clearance", "queue_moves": True, "lift_on": True,
+                                        "targets": [{"container_id": "OLD"}, {"container_id": "UPPER"}]})
+        staged = session.request(scope | {"op": "stage_container_shift_plan", "deferred": True,
+                                          "plan_id": plan["plan_id"]})
+        move, first_pickup, second_pickup, *inbound = staged["pending_queue"]
+        self.assertEqual((staged["moves"], staged["lift_ons"], staged["groups"]), (1, 2, 2))
+        self.assertEqual([row["container_id"] for row in (move, first_pickup, second_pickup)], ["UPPER", "OLD", "UPPER"])
+        self.assertEqual(first_pickup["shift_move"]["id"], move["shift_move"]["id"])
+        self.assertNotIn("initial_source", second_pickup["shift_move"])
+        self.assertEqual([row["position"] for row in inbound], [4, 5])
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
+
+        moved = session.request(scope | {"op": "step", "position": 1})
+        self.assertEqual(moved["placement"]["slot"], 2)
+        first_step = scope | {"op": "step", "position": 2}
+        yard = session.yard_branches[0]["yard"]
+        before_pickup = session.request({"op": "yard_csv"})
+        with patch.object(yard, "moveEquipment", side_effect=ValueError("Equipment unavailable.")):
+            with self.assertRaisesRegex(SimulationError, "Equipment unavailable"):
+                session.request(first_step)
+        self.assertEqual(session.request({"op": "yard_csv"}), before_pickup)
+        removed = session.request(first_step)
+        self.assertEqual(removed["row"]["status"], "removed")
+        self.assertIsNone(removed["placement"])
+        self.assertEqual([stack["tiers"] for stack in removed["source_placement"]["stacks"]], [[], []])
+        self.assertEqual(session.request(first_step), removed)
+        self.assertNotIn("OLD", yard.containers)
+        upper = session.request(scope | {"op": "step", "position": 3})
+        self.assertEqual(upper["row"]["shift_move"]["source"],
+                         {key: moved["placement"][key] for key in ("block", "row", "slot", "tier")})
+        self.assertNotIn("UPPER", yard.containers)
+        self.assertEqual(session.request(scope | {"op": "suggest"})["row"]["container_id"], "NEW1")
+
+    def stage_lift_on(self):
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        scope = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        plan = session.request(scope | {"op": "container_shift_clearance", "queue_moves": True, "lift_on": True,
+                                        "targets": [{"container_id": "OLD"}]})
+        session.request(scope | {"op": "stage_container_shift_plan", "deferred": True, "plan_id": plan["plan_id"]})
+        return session, scope
+
+    def test_rtg_lift_on_relaxes_pyramid_and_weight_then_returns_to_a_feasible_stack(self):
+        target = self.rows["existing_containers"][0]
+        target["weight"] = "30000"
+        self.rows["existing_containers"].extend([
+            target | {"container_id": "UPPER", "tier_no": "2", "weight": "20000"},
+            target | {"container_id": "SUPPORT", "row_no": "2", "weight": "10000"},
+        ])
+        config = tomllib.loads(self.payload["config_toml"])
+        config["feasibility"].update(stacking_safety_mode="feasibility", stacking_safety_maxima=1,
+                                     stacking_safety_neighbor_up=False, stacking_safety_neighbor_down=False)
+        self.payload["config_toml"] = dump_toml(config)
+        session, scope = self.stage_lift_on()
+        suggestion = session.request(scope | {"op": "suggest"})
+        order = suggestion["row"]["shift_move"]
+        self.assertTrue(order["temporary"])
+        self.assertEqual(order["destination"], {"block": "A", "row": 2, "slot": 1, "tier": 2})
+        moved = session.request(scope | {"op": "step", "position": 1})
+        lift, returned, *inbound = moved["pending_queue"]
+        self.assertTrue(lift["shift_move"]["lift_on"])
+        self.assertTrue(returned["shift_move"]["return_after_lift_on"])
+        self.assertEqual(returned["shift_move"]["id"], lift["shift_move"]["id"])
+        self.assertEqual((returned["container_id"], returned["position"], inbound[0]["position"]), ("UPPER", 3, 4))
+        pickup = session.request(scope | {"op": "suggest"})
+        self.assertEqual([item["container_id"] for item in pickup["shift_returns"]], ["UPPER"])
+        self.assertEqual(pickup["shift_returns"][0]["destination"], {"block": "A", "row": 1, "slot": 1, "tier": 1})
+        result = session.request(scope | {"op": "step", "position": 2})
+        self.assertEqual(result["row"]["status"], "removed")
+        self.assertIsNone(result["placement"])
+        self.assertEqual(result["pending_queue"][0]["shift_move"]["destination"], pickup["shift_returns"][0]["destination"])
+        yard = session.yard_branches[0]["yard"]
+        self.assertEqual(yard.getStack("10", 1, 0).getTopContainer().getId(), "UPPER")
+        returned = session.request(scope | {"op": "step", "position": 3})
+        self.assertEqual(returned["row"]["status"], "placed")
+        yard = session.yard_branches[0]["yard"]
+        self.assertEqual(yard.getStack("10", 0, 0).getTopContainer().getId(), "UPPER")
+        self.assertEqual(yard.getStack("10", 1, 0).getTopContainer().getId(), "SUPPORT")
+        self.assertTrue(yard.feasibility.settings.reject_heavier_on_lighter)
+
+    def test_rtg_buffer_queues_separate_top_first_returns_and_can_retry(self):
+        self.rows["yard_blocks"][0].update(row_count="1")
+        target = self.rows["existing_containers"][0]
+        target.update(container_size="40", slot_no="2")
+        self.rows["existing_containers"].extend([
+            target | {"container_id": "LOWER", "tier_no": "2"},
+            target | {"container_id": "UPPER", "tier_no": "3"},
+        ])
+        session, scope = self.stage_lift_on()
+        for position, container_id in enumerate(("UPPER", "LOWER"), 1):
+            moved = session.request(scope | {"op": "step", "position": position})
+            self.assertEqual(moved["placement"], {"buffer": True, "block": "A", "row": 2, "slot": 2,
+                                                  "tier": position, "container_id": container_id, "size": "40",
+                                                  "equipment": "RTG1"})
+            self.assertEqual(session.request(scope | {"op": "step", "position": position}), moved)
+        lift, lower, upper, first_inbound, *_ = moved["pending_queue"]
+        self.assertTrue(lift["shift_move"]["lift_on"])
+        self.assertEqual([row["container_id"] for row in (lower, upper, first_inbound)], ["LOWER", "UPPER", "NEW1"])
+        self.assertEqual([row["position"] for row in (lower, upper, first_inbound)], [4, 5, 6])
+        self.assertNotEqual(lower["input_position"], upper["input_position"])
+        self.assertTrue(all(row["shift_move"]["return_after_lift_on"] for row in (lower, upper)))
+        self.assertEqual(lower["shift_move"]["source"]["tier"], 2)
+        with self.assertRaisesRegex(SimulationError, "buffer returns"):
+            session.request({"op": "yard_csv"})
+        pickup = session.request(scope | {"op": "suggest"})
+        self.assertEqual([item["container_id"] for item in pickup["shift_returns"]], ["LOWER", "UPPER"])
+        lifted = session.request(scope | {"op": "step", "position": 3})
+        self.assertEqual(lifted["row"]["status"], "removed")
+        self.assertEqual(session.request(scope | {"op": "step", "position": 3}), lifted)
+        next_move = session.request(scope | {"op": "suggest"})
+        self.assertEqual(next_move["row"]["container_id"], "LOWER")
+        yard = session.yard_branches[0]["yard"]
+        with patch.object(Yard, "placeContainer", side_effect=PlacementRejected("Set-down failed.")):
+            with self.assertRaisesRegex(SimulationError, "Set-down failed"):
+                session.request(scope | {"op": "step", "position": 4})
+        self.assertIs(session.yard_branches[0]["yard"], yard)
+        self.assertEqual(yard.containers, {})
+        for position, container_id in enumerate(("LOWER", "UPPER"), 4):
+            result = session.request(scope | {"op": "step", "position": position})
+            self.assertTrue(result["source_placement"]["buffer"])
+            self.assertEqual(result["placement"]["container_id"], container_id)
+            self.assertEqual(session.request(scope | {"op": "step", "position": position}), result)
+        yard = session.yard_branches[0]["yard"]
+        self.assertEqual(set(yard.containers), {"LOWER", "UPPER"})
+        for slot in (0, 1):
+            self.assertEqual([item.getId() for item in yard.getStack("10", 0, slot).getContainers() if item],
+                             ["LOWER", "UPPER"])
+        self.assertIn("UPPER", session.request({"op": "yard_csv"}))
+
+    def test_rtg_contingency_is_not_suggested_when_the_group_cannot_be_restored(self):
+        self.rows["yard_blocks"][0].update(row_count="1")
+        target = self.rows["existing_containers"][0]
+        self.rows["existing_containers"].extend([
+            target | {"container_id": "LOWER", "tier_no": "2"},
+            target | {"container_id": "UPPER", "tier_no": "3"},
+        ])
+        config = tomllib.loads(self.payload["config_toml"])
+        config["feasibility"].update(stacking_safety_mode="feasibility", stacking_safety_maxima=1)
+        self.payload["config_toml"] = dump_toml(config)
+        session, scope = self.stage_lift_on()
+        before = session.request({"op": "yard_csv"})
+        suggestion = session.request(scope | {"op": "suggest"})
+        self.assertNotIn("destination", suggestion["row"]["shift_move"])
+        self.assertIn("fully feasible return", suggestion["row"]["reason"])
+        with self.assertRaisesRegex(SimulationError, "fully feasible return"):
+            session.request(scope | {"op": "step", "position": 1})
+        self.assertEqual(session.request({"op": "yard_csv"}), before)
+
+    def set_shift_loader(self, kind):
+        code = kind + "1"
+        self.rows["master_equipment"] = [dict(equipment_code=code, equipment_type=kind)]
+        self.rows["equipment_history"][0]["equipment_code"] = code
+        return code
+
+    def test_rs_and_sl_use_relaxed_staging_before_the_buffer(self):
+        for kind in ("RS", "SL"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                equipment = self.set_shift_loader(kind)
+                self.rows["yard_blocks"][0].update(row_count="1", slot_count="2")
+                target = self.rows["existing_containers"][0]
+                target["weight"] = "30000"
+                self.rows["existing_containers"].extend([
+                    target | dict(container_id="UPPER", tier_no="2", weight="20000"),
+                    target | dict(container_id="SUPPORT", slot_no="2", weight="10000"),
+                ])
+                config = tomllib.loads(self.payload["config_toml"])
+                config["feasibility"].update(stacking_safety_mode="feasibility", stacking_safety_maxima=1,
+                                             stacking_safety_neighbor_up=False, stacking_safety_neighbor_down=False)
+                self.payload["config_toml"] = dump_toml(config)
+                session, scope = self.stage_lift_on()
+                moved = session.request(scope | {"op": "step", "position": 1})
+                order = moved["row"]["shift_move"]
+                self.assertTrue(order["temporary"])
+                self.assertEqual(order["equipment"], equipment)
+                self.assertEqual(order["destination"], dict(block="A", row=1, slot=2, tier=2))
+                self.assertTrue(moved["pending_queue"][1]["shift_move"]["return_after_lift_on"])
+                session.request(scope | {"op": "step", "position": 2})
+                returned = session.request(scope | {"op": "step", "position": 3})
+                self.assertEqual(returned["placement"]["tier"], 1)
+                yard = session.yard_branches[0]["yard"]
+                self.assertEqual(yard.getStack("10", 0, 0).getTopContainer().getId(), "UPPER")
+                self.assertTrue(yard.feasibility.settings.reject_heavier_on_lighter)
+
+    def test_rs_and_sl_unload_a_paired_buffer_top_first_after_lift_on(self):
+        for kind in ("RS", "SL"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                equipment = self.set_shift_loader(kind)
+                self.rows["yard_blocks"][0].update(row_count="1", slot_count="2")
+                target = self.rows["existing_containers"][0]
+                target.update(container_size="40", slot_no="2")
+                self.rows["existing_containers"].extend([
+                    target | dict(container_id="LOWER", tier_no="2"),
+                    target | dict(container_id="UPPER", tier_no="3"),
+                ])
+                session, scope = self.stage_lift_on()
+                for position in (1, 2):
+                    moved = session.request(scope | {"op": "step", "position": position})
+                    self.assertEqual(moved["placement"]["equipment"], equipment)
+                    self.assertEqual(moved["placement"]["slot"], 2)
+                    self.assertTrue(moved["placement"]["buffer"])
+                    self.assertEqual(moved["placement"]["tier"], position)
+                lift, lower, upper, arrival, *_ = moved["pending_queue"]
+                self.assertTrue(lift["shift_move"]["lift_on"])
+                self.assertEqual([row["container_id"] for row in (lower, upper, arrival)], ["LOWER", "UPPER", "NEW1"])
+                session.request(scope | {"op": "step", "position": 3})
+                for position, container_id in enumerate(("LOWER", "UPPER"), 4):
+                    returned = session.request(scope | {"op": "step", "position": position})
+                    self.assertTrue(returned["source_placement"]["buffer"])
+                    self.assertEqual(returned["placement"]["container_id"], container_id)
+                    self.assertEqual(returned["placement"]["equipment"], equipment)
+
+    def test_loader_buffer_requires_an_open_below_border(self):
+        for alternate_block in (False, True):
+            with self.subTest(alternate_block=alternate_block):
+                self.setUp()
+                equipment = self.set_shift_loader("SL")
+                block = self.rows["yard_blocks"][0]
+                block.update(row_count="1", slot_count="1", max_tier="2")
+                self.rows["block_settings"] = [dict(block_id="10", above="true", below="false", left="false", right="false")]
+                target = self.rows["existing_containers"][0]
+                self.rows["existing_containers"].append(target | dict(container_id="UPPER", tier_no="2"))
+                if alternate_block:
+                    self.rows["yard_blocks"].append(block | dict(block_id="11", block_code="B", pos_x="10", max_tier="1"))
+                    self.rows["existing_containers"].append(target | dict(container_id="FULL", block_code="B"))
+                session, scope = self.stage_lift_on()
+                if not alternate_block:
+                    with self.assertRaisesRegex(SimulationError, "No staging location"):
+                        session.request(scope | {"op": "step", "position": 1})
+                    continue
+                moved = session.request(scope | {"op": "step", "position": 1})
+                self.assertTrue(moved["placement"]["buffer"])
+                self.assertEqual(moved["placement"]["block"], "B")
+                self.assertEqual(moved["placement"]["equipment_updates"], {"10": [], "11": [equipment]})
+                session.request(scope | {"op": "step", "position": 2})
+                returned = session.request(scope | {"op": "step", "position": 3})
+                self.assertEqual((returned["source_placement"]["block"], returned["placement"]["block"]), ("B", "A"))
+
     def test_container_shift_plan_accepts_custom_budgets_and_identifies_the_reached_limit(self):
         original = self.rows["existing_containers"][0]
         self.rows["existing_containers"].extend([
@@ -1621,9 +1892,9 @@ class ScenarioTests(unittest.TestCase):
         request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
         location = {**request, "block": "A", "row": 1, "slot": 1}
         original_csv = session.request({"op": "yard_csv"})
-        session.request({"op": "add_stack_dummy", **location})
+        added = session.request({"op": "add_stack_dummy", **location})["placement"]
         suggestion = session.request({"op": "suggest", **request})
-        removal = {**location, "op": "remove_stack_top", "tier": 2, "container_id": None}
+        removal = {**location, "op": "remove_stack_top", "tier": 2, "container_id": added["container_id"]}
         result = session.request(removal)
         self.assertTrue(result["placement"]["removed"])
         self.assertTrue(result["placement"]["dummy"])

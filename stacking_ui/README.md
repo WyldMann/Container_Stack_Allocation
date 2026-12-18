@@ -379,6 +379,21 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    follows the new order, including changes made between steps. **Save yard CSV**
    opens a Save As dialog for `containers.csv` with the yards in the preview,
    including placements completed so far.
+   To queue a pickup, select the target on the yard map, choose **Add to shift plan**,
+   then **Start planning** and **Stage shift plan**. The group queues any moves
+   needed to reach the target, followed by its **Lift on / delete** card. If the
+   target is already accessible, the group contains just the pickup. Execute the
+   card or run the queue to remove the target from the simulated yard.
+   RTG moves within a group stay in the same slot column. For a group with a
+   lift-on order, an RTG, reach stacker (RS), or side loader (SL) first tries
+   normal staging, then tries a yard location with the pyramid and weight checks
+   relaxed. If neither works, it can use a temporary buffer row below the block.
+   Reach stackers and side loaders need an open **Below** border at the buffer
+   block and can use another block in the same branch. The buffer has no tier
+   limit and a 40 ft container uses both slots. Each temporary placement adds a
+   return move order after lift-on. Execute those orders under the normal
+   placement rules to return the containers to their original block before the
+   queue advances. Clear the buffer before saving a yard CSV.
 4. The preview shows the suggested assignment for the current container. On a narrow screen,
    open **More actions** to reach manual input, traces, and run controls.
    Drag another card into the first remaining position to make it current and

@@ -312,7 +312,9 @@ class ContainerShiftPlannerTests(unittest.TestCase):
             yard.planContainerShift("UNKNOWN")
         with self.assertRaisesRegex(ValueError, "Equipment .* is not registered"):
             yard.planContainerShift("TARGET", "UNKNOWN")
-        yard.addDummyOnTop(yard.getBlockByID("A"), 0, 0)
+        stock(yard, "UPPER", 0, 0, 2)
+        yard.anomalyCheck()
+        yard.fillDummyContainer()
         trace = {}
         self.assertIsNone(yard.planContainerShift("TARGET", trace=trace))
         self.assertFalse(trace["move_limit_hit"])

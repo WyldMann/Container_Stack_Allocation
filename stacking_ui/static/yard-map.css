@@ -378,6 +378,13 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 .yard-tile .yard-count-empty { color: #405565; }
 .yard-view .yard-overcapacity { color: #d00000; }
 .yard-tile small { font-size: 10px; color: var(--yard-ink, #526779); }
+.yard-view .yard-buffer-tile {
+  border: 1px solid #8b5909;
+  background: #fff1cf;
+  color: #603c04;
+}
+.yard-view .yard-buffer-preview { border-style: dashed; }
+.yard-view .yard-buffer-tile:focus-visible { outline: 2px solid var(--yard-navy); }
 .yard-view .yard-tile:hover { border-color: #6d889c; }
 .yard-view .yard-tile[aria-pressed="true"] {
   border-color: var(--yard-navy);

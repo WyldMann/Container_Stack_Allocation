@@ -95,7 +95,7 @@ def _snapshot_yard(inputs, records):
 
 
 def _placement(container):
-    if container is None:
+    if container is None or isinstance(container, DummyContainer):
         return None
     _, block, row, slot, tier = container.getCoordsInt()
     return {"block": block, "row": row + 1, "slot": slot + 1, "tier": tier + 1,
@@ -103,7 +103,8 @@ def _placement(container):
 
 
 def _overview(yard):
-    container_counts = Counter(container.getCoordsStr()[1] for container in yard.containers.values())
+    container_counts = Counter(container.getCoordsStr()[1] for container in yard.containers.values()
+                               if not isinstance(container, DummyContainer))
     compliance_counts = Counter(
         container.getCoordsStr()[1] for container in yard.containers.values()
         if not isinstance(container, (DummyContainer, InboundDummyContainer))

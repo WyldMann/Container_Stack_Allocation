@@ -17,7 +17,7 @@ const python = process.env.STACKING_TEST_PYTHON ??
   (existsSync(path.join(root, localPython)) ? path.join(root, localPython) : "python");
 
 function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = "", equipmentChoices = "", invalidPosition = 0,
-  shiftTarget = false, twoShiftTargets = false, firstWeight = "", inboundShift = false}) {
+  shiftTarget = false, twoShiftTargets = false, firstWeight = "", inboundShift = false, bufferEquipment = ""}) {
   return JSON.parse(execFileSync(python, ["-B", "-c", [
     "import json, sys",
     "from tests.test_stacking_scenario import ScenarioTests",
@@ -65,10 +65,13 @@ function scenarioDraft(count, {firstId = "", firstSize = "20", firstCondition = 
     "            target | dict(container_id='OTHER-UP', block_code='B', tier_no='2')])",
     "if sys.argv[10] == 'true':",
     "    scenario.inbound_shift_fixture(((18000, 12000), (26000, 22000), (24000,)), 28000, 2, size='40')",
+    "if sys.argv[11]:",
+    "    scenario.rows['yard_blocks'][0].update(row_count='1', slot_count='2')",
+    "    if sys.argv[11] != 'RTG': scenario.set_shift_loader(sys.argv[11])",
     "scenario.write_files()",
     "print(json.dumps(scenario.payload | {'version': 1, 'file_source': 'upload'}))"
   ].join("\n"), String(count), firstId, equipmentChoices, firstSize, firstCondition, String(invalidPosition),
-  String(shiftTarget), String(twoShiftTargets), firstWeight, String(inboundShift)],
+  String(shiftTarget), String(twoShiftTargets), firstWeight, String(inboundShift), bufferEquipment],
   {cwd: root, encoding: "utf8"}));
 }
 
@@ -1523,9 +1526,14 @@ test("tier contents keep their columns and open container details and trace belo
   assert.equal(await tier("Empty").getByRole("button").count(), 0);
   await oldContainer.press("Enter");
   await button(page, "Add dummy container").click();
-  await tier("Dummy container").waitFor();
+  const dummyTier = button(contents, "DUMMY-YARD-1");
+  await dummyTier.waitFor();
   await details.getByText("Not accessible", {exact: true}).waitFor();
-  assert.equal(await tier("Dummy container").getByRole("button").count(), 0);
+  await dummyTier.click();
+  await details.getByText("Accessible", {exact: true}).waitFor();
+  await button(details, "Add to shift plan").click();
+  await button(page, "Clear shift plan").click();
+  await oldContainer.click();
   await button(page, "Place container").waitFor();
   await oldContainer.press("Enter");
   await details.waitFor({state: "hidden"});
@@ -1731,6 +1739,10 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   ]);
   const staged = groups.locator(".inbound-move-order");
   assert.deepEqual(await staged.locator("strong").allTextContents(), ["UPPER", "LOWER"]);
+  const pickup = groups.locator(".inbound-lift-on");
+  assert.deepEqual(await groups.locator(".inbound-card strong").allTextContents(), ["UPPER", "LOWER", "OLD"]);
+  await pickup.getByText("#3 · Lift on / delete", {exact: true}).waitFor();
+  await pickup.getByText("From A · Row 1 · Slots 1–2 · Tier 1", {exact: true}).waitFor();
   assert.equal(operations.includes("container_shift_plan"), false);
   assert.equal(await staged.getByText("Destination assigned when current").count(), 0);
   assert.deepEqual(await staged.locator(".inbound-meta").allTextContents(), [
@@ -1739,7 +1751,7 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   const sourceStack = page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/});
   await sourceStack.getByText("From", {exact: true}).waitFor();
   assert.equal(await groups.locator('.inbound-card[draggable="true"]').count(), 0);
-  await page.locator(".inbound-queue").getByText(/^2 move orders · 2 inbound containers/).waitFor();
+  await page.locator(".inbound-queue").getByText("2 move orders · 1 lift-on order · 2 inbound containers", {exact: true}).waitFor();
   await page.getByRole("button", {name: /^Block B, row 1, Slots 01–02,/}).click();
   await button(page.locator(".yard-tier-table"), "OTHER").click();
   await button(page, "Add to shift plan").click();
@@ -1766,11 +1778,106 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
     await button(page, "Execute move order").click();
     await staged.nth(index).getByText(/Moved/).waitFor();
   }
+  await queue.locator('[aria-current="step"]').getByText("OLD", {exact: true}).waitFor();
+  assert.equal(await button(panel, "Start planning").isDisabled(), true);
+  await pickup.focus();
+  assert.equal(await button(page, "Delete container").isDisabled(), true);
+  await equipment.selectOption("RTG2");
+  const liftOn = button(page, "Lift on / delete container");
+  await page.getByText(/#3 OLD · RTG2 cannot lift OLD at its current location/).waitFor();
+  assert.equal(await liftOn.isDisabled(), true);
+  await button(page.locator(".yard-tier-table"), "OLD").waitFor();
+  await equipment.selectOption("");
+  await liftOn.click();
+  await pickup.getByText(/Removed/).waitFor();
   await queue.locator('[aria-current="step"]').getByText("NEW02").waitFor();
   assert.equal(await page.locator(".yard-shift-marker").getByText("From", {exact: true}).count(), 0);
+  await feedback(page, "3 of 5 processed · 2 placed · 1 removed").waitFor();
+  await page.getByLabel("View assignment").selectOption("2");
+  await page.getByText(/#3 OLD removed · Block A · Row 1 · Slots 1–2 · Tier 1/).waitFor();
   await button(panel, "Start planning").click();
   await panel.getByText(/^Clearance order ready · [1-9]/).waitFor();
 });
+
+test("an accessible shift target can be queued and lifted on by Run to end", async t => {
+  const page = await openPreview(t, 0);
+  const panel = page.locator(".yard-shift-plan");
+  const stack = page.getByRole("button", {name: /^Block A, row 1, Slot 01,/});
+  await stack.click();
+  await button(page.locator(".yard-tier-table"), "OLD").click();
+  await button(page, "Add to shift plan").click();
+  await button(panel, "Start planning").click();
+  await panel.getByText("Clearance order ready · no shifts needed", {exact: true}).waitFor();
+  await button(panel, "Stage shift plan").click();
+  await page.locator('[aria-current="step"].inbound-lift-on').getByText("OLD", {exact: true}).waitFor();
+  await button(page.locator(".yard-tier-table"), "OLD").waitFor();
+  await button(page, "Run to end").click();
+  await button(runEquipmentDialog(page), "Start run").click();
+  await feedback(page, "Simulation complete · 0 placed · 1 removed · 0 unplaced · 0 invalid").waitFor();
+  await page.locator(".inbound-lift-on").getByText("RTG1 · Removed", {exact: true}).waitFor();
+  await page.getByRole("button", {name: /^Block A, row 1, Slot 01, 0\//}).waitFor();
+});
+
+for (const kind of ["RTG", "RS", "SL"]) {
+  test(`${kind} buffer returns appear as move orders after lift-on`, t => checkBufferReturns(t, kind));
+}
+
+async function checkBufferReturns(t, bufferEquipment) {
+  const page = await openPreview(t, 1, undefined, {shiftTarget: true, bufferEquipment});
+  const panel = page.locator(".yard-shift-plan");
+  const group = page.getByRole("list", {name: "Shifting operations for OLD"});
+  const grid = page.getByRole("table", {name: "Stack grid for block A"});
+  const buffer = grid.locator(".yard-buffer-row");
+  const stack = grid.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/});
+  const bufferStack = buffer.getByRole("button", {name: /^Block A, temporary buffer, Slots 01–02,/});
+  const inspector = page.locator(".yard-inspector");
+  await stack.click();
+  await button(page.locator(".yard-tier-table"), "OLD").click();
+  await button(page, "Add to shift plan").click();
+  await button(panel, "Start planning").click();
+  await button(panel, "Stage shift plan").click();
+  await buffer.getByText("Proposed · Tier 1").waitFor();
+  await buffer.locator('td[colspan="2"]').getByText("0/∞", {exact: true}).waitFor();
+  await stack.focus();
+  await stack.press("ArrowDown");
+  assert.equal(await bufferStack.evaluate(tile => tile === document.activeElement), true);
+  assert.equal(await bufferStack.getAttribute("aria-pressed"), "true");
+  await inspector.getByText("UPPER (proposed)", {exact: true}).waitFor();
+  assert.equal(await inspector.getByRole("button").count(), 0);
+  await bufferStack.press("ArrowUp");
+  assert.equal(await stack.evaluate(tile => tile === document.activeElement), true);
+  await button(page, "Execute move order").click();
+  await buffer.getByText("Proposed · Tier 2").waitFor();
+  await group.getByText("#4 · Return move order", {exact: true}).waitFor();
+  assert.deepEqual(await group.locator(".inbound-card strong").allTextContents(), ["UPPER", "LOWER", "OLD", "UPPER"]);
+  await button(page, "Execute move order").click();
+  await bufferStack.getByText("2/∞", {exact: true}).waitFor();
+  await bufferStack.click();
+  await inspector.getByText("2 occupied · No tier limit", {exact: true}).waitFor();
+  const tiers = inspector.locator(".yard-tier-table tbody tr");
+  assert.deepEqual(await tiers.locator("td:nth-child(2)").allTextContents(), ["LOWER", "UPPER"]);
+  assert.deepEqual(await tiers.locator("td:nth-child(3)").allTextContents(), ["40 ft", "40 ft"]);
+  assert.deepEqual(await tiers.locator("td:nth-child(7)").allTextContents(), ["100", "100"]);
+  assert.equal(await inspector.getByRole("button").count(), 0);
+  await group.getByText("#5 · Return move order", {exact: true}).waitFor();
+  assert.deepEqual(await group.locator(".inbound-card strong").allTextContents(), ["UPPER", "LOWER", "OLD", "LOWER", "UPPER"]);
+  await page.locator(".inbound-queue").getByText("4 move orders · 1 lift-on order · 1 inbound container", {exact: true}).waitFor();
+  const returns = page.getByRole("table", {name: "Returns after lift-on"});
+  await returns.waitFor();
+  assert.deepEqual(await returns.locator("tbody tr td:first-child").allTextContents(), ["LOWER", "UPPER"]);
+  await button(page, "Lift on / delete container").click();
+  await group.locator('[aria-current="step"]').getByText("LOWER", {exact: true}).waitFor();
+  await bufferStack.getByText("2/∞", {exact: true}).waitFor();
+  await button(page, "Execute move order").click();
+  await group.locator('[aria-current="step"]').getByText("UPPER", {exact: true}).waitFor();
+  await bufferStack.getByText("1/∞", {exact: true}).waitFor();
+  await button(page, "Execute move order").click();
+  await buffer.waitFor({state: "hidden"});
+  await page.locator('.inbound-card[aria-current="step"]').getByText("NEW01", {exact: true}).waitFor();
+  await stack.click();
+  await button(page.locator(".yard-tier-table"), "UPPER").waitFor();
+  assert.equal(await button(page.locator(".yard-tier-table"), "OLD").count(), 0);
+}
 
 test("simulation action buttons keep their positions when labels and visibility change", async t => {
   const page = await openPreview(t, 3);

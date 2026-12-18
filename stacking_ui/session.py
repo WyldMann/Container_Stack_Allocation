@@ -194,12 +194,13 @@ class SimulationSession:
         yard = self._yard_for_pickup(request)
         code = request.get("branch")
         deferred = request.get("queue_moves") is True
+        lift_on = deferred and request.get("lift_on") is True
         if deferred:
             entries = request.get("targets")
             self.simulation.check_shift_available(code, len(entries) if isinstance(entries, list) else 0)
         yard = self.simulation.projected_shift_yard(code, yard)
         targets = self._shift_targets(yard, request)
-        clearances, failed = plan_container_clearance(yard, list(targets.items()), retrieve_targets=not deferred)
+        clearances, failed = plan_container_clearance(yard, list(targets.items()), retrieve_targets=not deferred or lift_on)
         ordered = []
         for pickup in clearances:
             container = yard.containers[pickup.container_id]
@@ -220,9 +221,10 @@ class SimulationSession:
                 target.pop("equipment")
                 for move in target["moves"]:
                     move.pop("equipment")
-            if failed is None and code in self.simulation.branches and any(target["moves"] for target in ordered):
+            if failed is None and code in self.simulation.branches and (lift_on or any(target["moves"] for target in ordered)):
                 plan_id = uuid4().hex
-                self.shift_clearances[code] = (plan_id, ordered, True)
+                staged_targets = [dict(target, lift_on=True) for target in ordered] if lift_on else ordered
+                self.shift_clearances[code] = (plan_id, staged_targets, True)
                 result["plan_id"] = plan_id
         return result
 
@@ -248,7 +250,8 @@ class SimulationSession:
             target_request = request | {"container_id": container_id, "pickup_equipment_code": pickup,
                                         "move_equipment": choices_for_target}
             result = self._staged_shift_plan(projected, target_request, apply=True,
-                                             retrieve_target=not queue_moves, protected_pickups=protected)
+                                             retrieve_target=not queue_moves, protected_pickups=protected,
+                                             rtg_same_slot=True)
             if result["status"] != "ready":
                 return result | {"failed_target": container_id}
             results.append(result | {"container_id": container_id})
@@ -263,7 +266,7 @@ class SimulationSession:
         return response
 
     @staticmethod
-    def _staged_shift_plan(yard, request, *, apply=False, retrieve_target=True, protected_pickups=None):
+    def _staged_shift_plan(yard, request, *, apply=False, retrieve_target=True, protected_pickups=None, rtg_same_slot=False):
         container_id = request.get("container_id")
         pickup_equipment_code = request.get("pickup_equipment_code")
         max_moves = request.get("max_moves", DEFAULT_SHIFT_MAX_MOVES)
@@ -286,7 +289,8 @@ class SimulationSession:
         try:
             plan = yard.planContainerShift(container_id, move_equipment=overrides, pickup_equipment_code=pickup_equipment_code,
                                            max_moves=max_moves, max_states=max_states, trace=search_trace,
-                                           max_placement_checks=max_placement_checks, protected_pickups=protected_pickups)
+                                            max_placement_checks=max_placement_checks, protected_pickups=protected_pickups,
+                                            rtg_same_slot=rtg_same_slot)
         except ShiftSearchLimitExceeded as error:
             limit = {"kind": error.kind, "value": max_placement_checks if error.kind == "placements" else max_states}
             plan = None
@@ -520,6 +524,18 @@ class SimulationSession:
         if (type(row) is not int or type(slot) is not int
                 or not 1 <= row <= len(rows) or not 1 <= slot <= len(rows[row - 1])):
             raise SimulationError("Select a stack inside the yard grid.")
+        edit_slots = {slot}
+        if operation == "add_stack_dummy" and request.get("size") == "40":
+            edit_slots.add(slot + 1 if slot % 2 else slot - 1)
+        for shift in branch.get("temporary_shifts", ()):
+            location = shift.order["destination"]
+            if not location.get("buffer") and (location["block"], location["row"]) == (block_code, row):
+                anchor = location["slot"]
+                staged_slots = (anchor - 1, anchor) if shift.container.getContSize() == "40" else (anchor,)
+                if edit_slots.intersection(staged_slots):
+                    raise SimulationError("Finish the temporary shift return before editing this stack.")
+            if request.get("container_id") == shift.order["target"]:
+                raise SimulationError("Use the queued lift-on order for this temporary shift's target.")
         queued = None
         if operation == "remove_stack_slot":
             stack = rows[row - 1][slot - 1]
@@ -548,8 +564,11 @@ class SimulationSession:
             size = request.get("size")
             if size not in (None, "20", "40"):
                 raise SimulationError("Choose 20 ft or 40 ft for a dummy container.")
-            tier, footprint = yard.addDummyOnTop(block, row - 1, slot - 1, pair=size == "40")
-            edit = {"tier": tier + 1, "dummy": True}
+            tier, footprint = yard.addDummyOnTop(
+                block, row - 1, slot - 1, pair=size == "40",
+                reserved_ids={item["container_id"] for item in branch["queue"]},
+            )
+            edit = {"tier": tier + 1, "dummy": True, "container_id": footprint[0].getContainerOrRaise(tier).getId()}
         if queued is None:
             simulation.invalidate_suggestion(code)
         counts, gaps = tier_gap_view(yard)

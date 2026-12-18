@@ -1,6 +1,6 @@
 import math
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from copy import copy
 from itertools import chain
@@ -120,6 +120,7 @@ class Yard:
 
         # input containers already in the batabase
         self.containers = {}
+        self._next_dummy_number = 1
         self.addContainerInputs(Container(**({"container_size": ""} | inp)) for inp in containers_input)
 
         self.anomalyCheck()
@@ -302,6 +303,8 @@ class Yard:
                 return
             for stack in stacks:
                 stack.replaceContainer(container, tier_index)
+            if not dummy.is_placeholder:
+                self.containers.pop(dummy.getId(), None)
             self.containers[container.getId()] = container
             self.anomalyCheck()
             return
@@ -429,7 +432,7 @@ class Yard:
         max_moves: int = DEFAULT_SHIFT_MAX_MOVES, max_states: int = DEFAULT_SHIFT_MAX_STATES,
         move_equipment: dict[tuple[str, int], str] | None = None, pickup_equipment_code: str | None = None,
         trace: dict | None = None, max_placement_checks: int = DEFAULT_SHIFT_MAX_PLACEMENT_CHECKS,
-        protected_pickups: dict[str, str] | None = None,
+        protected_pickups: dict[str, str] | None = None, rtg_same_slot: bool = False,
     ) -> ContainerShiftPlan | None:
         """Plan a minimum-length sequence of relocations to expose a container for pickup.
 
@@ -438,6 +441,7 @@ class Yard:
         to fix the final pickup independently and move_equipment to fix individual moves
         by container ID and one-based move occurrence.
         RTGs stay in their block and loaders may relocate within the branch.
+        Set rtg_same_slot to also restrict an RTG relocation to the source slot column.
         Each lift's feasible destinations use the inbound assignment ranking for
         the layout after that lift.
         Protected pickups keep their current position and pickup access.
@@ -451,7 +455,7 @@ class Yard:
         return plan_container_shift(self, container_id, equipment_code, max_moves, max_states,
                                     move_equipment=move_equipment, pickup_equipment_code=pickup_equipment_code,
                                     trace=trace, max_placement_checks=max_placement_checks,
-                                    protected_pickups=protected_pickups)
+                                    protected_pickups=protected_pickups, rtg_same_slot=rtg_same_slot)
 
     def anomalyCheck(self) -> None:
         anomalous_stacks = []
@@ -480,7 +484,8 @@ class Yard:
             block_id, _, _ = stack.getCoords()
             self._fillStackGaps(self.getBlockByID(block_id), stack)
 
-    def addDummyOnTop(self, block: Block, row: int, slot: int, *, pair: bool = False) -> tuple[int, list[Stack]]:
+    def addDummyOnTop(self, block: Block, row: int, slot: int, *, pair: bool = False,
+                      reserved_ids: Collection[str] = ()) -> tuple[int, list[Stack]]:
         """Place a 20 ft dummy on the selected stack or a 40 ft dummy across its pair."""
         slots = block.getSlots()[row]
         stack = slots[slot]
@@ -500,7 +505,12 @@ class Yard:
         if not pair and tier and self._spansPair(stack.getContainerOrRaise(tier - 1)):
             raise ValueError("A 20 ft dummy cannot be added above a 40 ft container.")
 
-        self._putDummyTier(block, row, footprint[-1].getCoords()[2], tier, footprint)
+        number = self._next_dummy_number
+        while f"DUMMY-YARD-{number}" in self.containers or f"DUMMY-YARD-{number}" in reserved_ids:
+            number += 1
+        container_id = f"DUMMY-YARD-{number}"
+        self._next_dummy_number = number + 1
+        self._putDummyTier(block, row, footprint[-1].getCoords()[2], tier, footprint, container_id=container_id)
         for member in footprint:
             member.setMode(self._stackMode(member.getContainers()))
         self.anomalyCheck()
@@ -516,8 +526,8 @@ class Yard:
         if stack.occupiedHeight() != tier + 1:
             raise ValueError("The top container changed. Select the stack again.")
         top = stack.getContainerOrRaise(tier)
-        dummy = isinstance(top, DummyContainer)
-        if container_id != (None if dummy else top.getId()):
+        placeholder = isinstance(top, DummyContainer) and top.is_placeholder
+        if container_id != (None if placeholder else top.getId()):
             raise ValueError("The top container changed. Select the stack again.")
 
         footprint = self._topFootprint(slots, slot, tier)
@@ -527,7 +537,7 @@ class Yard:
             if member.getMode() == "X":
                 continue
             member.setMode(self._stackMode(member.getContainers()))
-        if not dummy:
+        if not placeholder:
             self.containers.pop(top.getId(), None)
         self.anomalyCheck()
         return top, footprint
@@ -561,11 +571,14 @@ class Yard:
                 sizes.add(item.getContSize())
         return "mixed" if len(sizes) > 1 else next(iter(sizes), "0")
 
-    def _putDummyTier(self, block: Block, row: int, anchor: int, tier: int, footprint: list[Stack]) -> None:
-        dummy = DummyContainer(spans_pair=len(footprint) == 2)
+    def _putDummyTier(self, block: Block, row: int, anchor: int, tier: int, footprint: list[Stack], *,
+                      container_id: str | None = None) -> None:
+        dummy = DummyContainer(spans_pair=len(footprint) == 2, container_id=container_id)
         dummy.setCoordsInt((block.getBranch(), block.getCode(), row, anchor, tier))
         for member in footprint:
             member.replaceContainer(dummy, tier)
+        if container_id is not None:
+            self.addContainer(dummy)
 
     def _fillStackGaps(self, block: Block, stack: Stack) -> None:
         contents = stack.getContainers()
@@ -912,8 +925,9 @@ class Yard:
             for stack, changed, mode in updates:
                 stack.containers[:] = changed
                 stack.setMode(mode)
-            for container_id in displaced_ids:
-                self.containers.pop(container_id, None)
+            for item in displaced:
+                if self.containers.get(item.getId()) is item:
+                    self.containers.pop(item.getId())
             self.addContainer(container)
             if equipment is not None:
                 self.moveEquipment(equipment, equipment_location)
@@ -936,6 +950,8 @@ class Yard:
             validated.equipment, validated.source_block, validated.destination_block,
         )
         self._commitPlacement(container, validated.proposal, movement)
+        if isinstance(container, DummyContainer):
+            self.anomalyCheck()
 
     def moveEquipment(
         self,

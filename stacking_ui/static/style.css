@@ -165,12 +165,12 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
 .inbound-shift-header { display: grid; gap: 2px; max-inline-size: 176px; overflow-wrap: anywhere; }
 .inbound-shift-header strong { color: #254738; font-size: 13px; }
 .inbound-shift-cards { display: flex; gap: 8px; list-style: none; margin: 0; padding: 0; }
-.inbound-move-order { width: 176px; flex: 0 0 176px; }
+.inbound-move-order, .inbound-lift-on { width: 176px; flex: 0 0 176px; }
 .inbound-move-equipment { margin-top: 2px; font-size: 12px; font-weight: 600; color: #2e5944; }
 .inbound-track:has(.inbound-shift-group) > .inbound-card { align-self: center; }
 .inbound-invalid { border-color: #dfaa96; background: #fff3ee; }
 .inbound-invalid .inbound-meta, .inbound-reason { color: #8b3728; }
-.inbound-placed { border-color: #a9cdbf; background: #edf7f1; }
+.inbound-placed, .inbound-removed { border-color: #a9cdbf; background: #edf7f1; }
 .inbound-unplaced { border-color: #d4bb8c; background: #fff8e9; }
 .inbound-card[aria-current="step"] { outline: 2px solid #496a9a; outline-offset: -2px; }
 .inbound-card[aria-current="step"] .inbound-position::before { content: "Current · "; color: #395780; }
