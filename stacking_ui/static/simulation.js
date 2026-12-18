@@ -1030,6 +1030,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     if (busy || map.blockSettingsBusy()) return;
     const timed = mode === "timed";
     const toEnd = mode === "toEnd";
+    const automatic = timed || toEnd;
     const delayMs = delay.valueAsNumber * 1000;
     const displaced = displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
@@ -1038,16 +1039,17 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       let endDelay = null;
       let delayPending = false;
       track.inert = true;
-      if (timed) {
+      if (automatic) {
         pauseRun = () => {
           paused = true;
           runButton.disabled = true;
           endDelay?.();
         };
         runText.textContent = "Pause";
+        runButton.focus({preventScroll: true});
       }
       if (toEnd) runToEndText.textContent = "Running…";
-      const releaseWakeLock = timed || toEnd ? keepSimulatorAwake() : undefined;
+      const releaseWakeLock = automatic ? keepSimulatorAwake() : undefined;
       try {
         if (toEnd) map.showTrace(null);
         while (!paused && !finished()) {
@@ -1084,13 +1086,13 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
         releaseWakeLock?.();
         track.inert = false;
         runToEndText.textContent = runToEndLabel;
-        if (timed) {
+        if (automatic) {
           pauseRun = null;
           runButton.disabled = true;
           runText.textContent = "Run";
-          if (run.suggestion && run.suggestion.forced_equipment_code !== (run.equipmentChoice?.code ?? null)) {
-            run.suggestion = null;
-          }
+        }
+        if (timed && run.suggestion && run.suggestion.forced_equipment_code !== (run.equipmentChoice?.code ?? null)) {
+          run.suggestion = null;
         }
         await update();
       }
@@ -1098,7 +1100,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       outcome.hidden = false;
       status.textContent = text;
       status.classList.toggle("not-ready", error);
-    }, {keepEnabled: timed ? runButton : null});
+    }, {keepEnabled: automatic ? runButton : null});
   }
 
   next.addEventListener("click", () => run.suggestion ? advance("single") : action(loadSuggestion));

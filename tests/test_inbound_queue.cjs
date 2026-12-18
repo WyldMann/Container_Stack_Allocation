@@ -1994,6 +1994,44 @@ test("timed run focuses the next placement during the configured delay", async t
   assert.deepEqual(await requestedSteps(), [1, 2, 3, 4, 5]);
 });
 
+test("Run to end pauses after the current step and resumes from the next row", async t => {
+  const page = await openPreview(t, 3);
+  await page.evaluate(() => {
+    const step = globalThis.stepStackingSimulation;
+    globalThis.requestedSteps = [];
+    globalThis.stepStackingSimulation = async request => {
+      requestedSteps.push(request.position);
+      const result = await step(request);
+      if (request.position === 1) {
+        await new Promise(resolve => { globalThis.finishFirstStep = resolve; });
+      }
+      return result;
+    };
+  });
+
+  const run = button(page, "Run to end");
+  const pause = button(page, "Pause");
+  const requestedSteps = () => page.evaluate(() => globalThis.requestedSteps);
+  await run.click();
+  await button(runEquipmentDialog(page), "Start run").click();
+  await page.waitForFunction(() => typeof globalThis.finishFirstStep === "function");
+  assert.equal(await pause.isEnabled({timeout: 2000}), true);
+  assert.equal(await pause.evaluate(control => control === document.activeElement), true);
+  await pause.click();
+  assert.equal(await pause.isDisabled(), true);
+  await page.evaluate(() => globalThis.finishFirstStep());
+
+  await feedback(page, "1 of 3 processed · 1 placed").waitFor();
+  await page.locator(".simulation-delay input:enabled").waitFor();
+  await page.locator('.inbound-card[aria-current="step"]').getByText("NEW02", {exact: true}).waitFor();
+  assert.deepEqual(await requestedSteps(), [1]);
+
+  await run.click();
+  await button(runEquipmentDialog(page), "Start run").click();
+  await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
+  assert.deepEqual(await requestedSteps(), [1, 2, 3]);
+});
+
 test("automatic runs hold a wake lock while visible and release it when paused or completed", async t => {
   const page = await openPreview(t, 3);
   await page.evaluate(() => {
