@@ -495,7 +495,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       return result;
     } : null,
     onSave: globalThis.saveStackingBlockSettings ? block =>
-      globalThis.saveStackingBlockSettings({id, branch: branch.branch_code, block_id: block.id}) : null,
+      savePreviewBlockSettings({id, branch: branch.branch_code, block_id: block.id}) : null,
     onSelectionChange: () => {
       if (!busy) picker.refreshSelectedStack();
     }

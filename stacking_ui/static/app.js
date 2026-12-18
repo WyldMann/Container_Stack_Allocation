@@ -272,6 +272,21 @@ async function editPreview(request) {
   return result;
 }
 
+async function savePreviewBlockSettings(settings) {
+  const input = files.block_settings;
+  const useUpload = !$("source-folder").checked || input?.empty === true || input?.saved === true;
+  const saved = await globalThis.saveStackingBlockSettings({...settings, ...(useUpload ? {
+    input_csv: input?.empty ? "" : input?.content ?? "",
+    mapping_toml: editedToml(tomlDocuments.mapping)
+  } : {})});
+  if (useUpload && typeof saved?.input_csv === "string") {
+    files.block_settings = {name: input?.name ?? "block_settings.csv", content: saved.input_csv,
+      saved: $("source-folder").checked};
+    showDatasets();
+  }
+  return saved;
+}
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -1683,7 +1698,8 @@ function buildDraft() {
   let selectedFiles = files;
   if (useFolder) {
     selectedFiles = Object.fromEntries(
-      Object.entries(files).filter(([, upload]) => upload.empty === true));
+      Object.entries(files).filter(([name, upload]) => upload.empty === true ||
+        (name === "block_settings" && upload.saved === true)));
   }
   const draft = {
     version: 1,
@@ -2543,7 +2559,7 @@ async function previewOverview(branches, simulation, sharedIssues) {
         editPreview(globalThis.updateStackingBlockPriorityMultiplier({id: simulation.id, branch: branch.branch_code,
           block_id: block.id, block_priority_multiplier: multiplier})) : null,
       onSave: simulation && globalThis.saveStackingBlockSettings ? block =>
-        globalThis.saveStackingBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
+        savePreviewBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
     });
     selectedView.replaceChildren(...diagnostics, inboundQueue(branch).panel, ...(map ? [map.element] : []));
     if (map && branch.queue.length && branch.inbound_available !== false) {

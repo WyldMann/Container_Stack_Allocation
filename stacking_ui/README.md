@@ -124,6 +124,9 @@ value like `2` doubles it. The field accepts finite values of zero or more.
 **Save block settings** saves the settings for the selected block. The button
 enables when any setting differs from its saved value. Edits to other blocks
 stay unsaved and the map shows which blocks still have changes.
+Saving also updates the active Block settings CSV input when using uploaded files
+or **Select folder CSV**, so **Reset simulator** retains the saved block's settings.
+Other blocks return to their input values if their changes have not been saved.
 
 In the standalone package, **Save block settings** remembers the selected block's
 settings in this browser. Use **Download saved block settings (CSV)** to export

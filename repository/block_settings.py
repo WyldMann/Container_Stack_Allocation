@@ -173,6 +173,40 @@ def read_policies(text):
     return {block_id: settings.border_access for block_id, settings in read_block_settings(text).items()}
 
 
+def update_block_settings_csv(text, block_id, settings, columns):
+    """Replace one block in an active input, preserving other rows and mapped headers."""
+    reader = csv.DictReader(StringIO(text.lstrip("\ufeff")))
+    headers = list(reader.fieldnames or [])
+    rows = list(reader)
+    lookup = {header.strip().casefold(): header for header in headers}
+    if len(lookup) != len(headers) or any(None in row or None in row.values() for row in rows):
+        raise ValueError("Block settings input has ambiguous headers or incomplete rows.")
+    resolved = {}
+    for field in BLOCK_SETTINGS_SCHEMA.fields:
+        expected = columns.get(field, field)
+        resolved[field] = lookup.get(expected.strip().casefold(), expected)
+    serialized = next(csv.DictReader(StringIO(block_settings_csv({block_id: settings}))))
+    for header in serialized:
+        mapped = resolved[header.lower()]
+        if mapped not in headers:
+            headers.append(mapped)
+    matches = [row for row in rows if strGeneralize(row.get(resolved["block_id"], "").strip()) == block_id]
+    if len(matches) > 1:
+        raise ValueError(f"Duplicate block settings for block {block_id}.")
+    row = matches[0] if matches else {}
+    if not matches:
+        rows.append(row)
+    # Clear legacy preferences and patterns too, so removed settings cannot reappear on reset.
+    for field, mapped in resolved.items():
+        if mapped in headers:
+            row[mapped] = serialized.get(field.upper(), "")
+    stream = StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=headers, restval="")
+    writer.writeheader()
+    writer.writerows(rows)
+    return stream.getvalue()
+
+
 def read_block_settings(text):
     if not isinstance(text, str):
         raise ValueError("Block settings must be CSV text.")

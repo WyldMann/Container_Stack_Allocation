@@ -151,6 +151,8 @@ def draft_files(payload, profiles, input_document):
         upload = selected.get(name)
         if isinstance(upload, dict) and upload.get("empty") is True:
             files[name] = {"name": name + ".csv", "content": templates[name]}
+        elif name == "block_settings" and isinstance(upload, dict) and upload.get("saved") is True:
+            files[name] = upload
         elif source == "bundle" and name in selected:
             files[name] = upload
         elif name in folder_paths:

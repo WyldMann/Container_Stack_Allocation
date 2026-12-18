@@ -15,6 +15,7 @@ from config.application.heuristic_settings import BlockStackingStart, DistancePa
 from entities.feasibility.equipment_access import BlockBorderAccessPolicy
 from repository.block_settings import (
     BlockSettings, access_policies, block_settings_csv, policies_csv, read_block_settings, read_policies,
+    update_block_settings_csv,
 )
 from stacking_ui.configuration import PROJECT_ROOT, dump_toml
 from stacking_ui.scenario import prepare_scenario, public_preview
@@ -24,6 +25,75 @@ from tests import test_stacking_scenario
 
 
 class BlockSettingsTests(unittest.TestCase):
+    def test_active_csv_does_not_restore_removed_start_preferences(self):
+        old = BlockSettings(BlockBorderAccessPolicy(), StackingStartPreference(
+            "row", 2, enabled=True, distance_pattern={"enabled": True, "intervals": [{"length": 2, "rate": 0}]},
+        ))
+        other = BlockSettings(BlockBorderAccessPolicy(left=False), block_priority_multiplier=3)
+        source = block_settings_csv({"10": old, "11": other})
+        desired = BlockSettings(BlockBorderAccessPolicy(above=False), "inherit", 2)
+        updated = update_block_settings_csv(source, "10", desired, {
+            field.lower(): field for field in source.splitlines()[0].split(",")
+        })
+        self.assertEqual(read_block_settings(updated), {"10": desired, "11": other})
+
+    def test_saved_active_input_survives_reset_without_saving_other_blocks(self):
+        for source in ("upload", "bundle", "folder"):
+            for custom_mapping in (False, True):
+                with self.subTest(source=source, custom_mapping=custom_mapping):
+                    fixture = self.fixture()
+                    fixture.rows["yard_blocks"].append(fixture.rows["yard_blocks"][0] | {
+                        "block_id": "11", "block_code": "B",
+                    })
+                    fixture.rows["block_settings"] = [dict(
+                        block_id="11", above="TRUE", below="TRUE", left="TRUE", right="TRUE",
+                        block_priority_multiplier="3",
+                    )]
+                    fixture.write_files()
+                    draft = fixture.payload | {"file_source": source}
+                    if source == "folder":
+                        # Keep fixture data in memory; exercise folder precedence for the saved input below.
+                        draft["file_source"] = "bundle"
+                    if custom_mapping:
+                        mapping = tomllib.loads(draft["mapping_toml"])
+                        mapping["csv"]["block_settings"]["columns"]["block_id"] = "Custom ID"
+                        mapping["csv"]["block_settings"]["columns"]["block_priority_multiplier"] = "Priority"
+                        draft["mapping_toml"] = dump_toml(mapping)
+                        upload = draft["files"]["block_settings"]
+                        upload["content"] = upload["content"].replace("BLOCK_ID", "Custom ID").replace(
+                            "BLOCK_PRIORITY_MULTIPLIER", "Priority")
+                    session = SimulationSession()
+                    response = session.request({"op": "preview", "draft": draft})
+                    identity = {"id": response["simulation"]["id"], "branch": "JKT74"}
+                    for block_id, multiplier in (("10", 2), ("11", 5)):
+                        session.request({"op": "update_block_priority_multiplier", **identity,
+                                         "block_id": block_id, "block_priority_multiplier": multiplier})
+                    persisted = {"name": "block_settings.csv", "text": block_settings_csv({})}
+                    def write(settings):
+                        persisted["text"] = block_settings_csv(settings)
+                        return dict(persisted)
+                    with patch.object(session, "read_block_settings_csv", side_effect=lambda: dict(persisted)), \
+                            patch.object(session, "write_block_settings", side_effect=write):
+                        request = {"op": "save_block_settings", **identity, "block_id": "10",
+                                   "input_csv": draft["files"]["block_settings"]["content"],
+                                   "mapping_toml": draft["mapping_toml"]}
+                        saved = session.request(request)
+                        self.assertEqual(set(read_block_settings(persisted["text"])), {"10"})
+                        # A repeated save (including a browser-storage retry) still returns the active input.
+                        self.assertEqual(session.request(request)["input_csv"], saved["input_csv"])
+                    draft["files"]["block_settings"]["content"] = saved["input_csv"]
+                    draft["files"]["block_settings"]["saved"] = True
+                    if source == "folder":
+                        from stacking_ui.configuration import configuration, draft_files
+                        folder_draft = draft | {"file_source": "folder"}
+                        _, _, profiles, document = configuration(folder_draft)
+                        active_files = draft_files(folder_draft, profiles, document)
+                        self.assertEqual(active_files["block_settings"]["content"], saved["input_csv"])
+                    reset = session.request({"op": "preview", "draft": draft})
+                    blocks = reset["preview"]["branches"][0]["yard_map"]["blocks"]
+                    self.assertEqual({block["id"]: block["block_priority_multiplier"] for block in blocks},
+                                     {"10": 2, "11": 3})
+
     def fixture(self):
         fixture = test_stacking_scenario.ScenarioTests()
         fixture.setUp()

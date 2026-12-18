@@ -24,10 +24,11 @@ from entities.shift_planner import (
 )
 from repository.block_settings import (
     BlockSettings, access_policies, block_settings_csv, parse_block_priority_multiplier, read_block_settings,
+    update_block_settings_csv,
 )
 
 from .comparison import compare_yard
-from .configuration import PROJECT_ROOT, read_project_tomls, save_project_toml, validate_project_toml
+from .configuration import PROJECT_ROOT, configuration, read_project_tomls, save_project_toml, validate_project_toml
 from .scenario import prepare_scenario, public_branch, public_preview, tier_gap_view
 from .simulation import Simulation, SimulationError, export_yard_csv, save_yard_csv
 from .yard_view import block_dead_space, location_view, stack_view, stacking_start_view
@@ -454,16 +455,22 @@ class SimulationSession:
         existing_csv = self.read_block_settings_csv()
         current = current_block_settings(branch["yard"], block_id)
         original = branch["saved_block_settings"][block_id]
-        if current == original:
-            return existing_csv
         settings = read_block_settings(existing_csv["text"])
         previous = settings.get(block_id)
         start = current.stacking_start
         if start is None and (original.stacking_start is not None or (previous and previous.stacking_start is not None)):
             start = "inherit"
         settings[block_id] = replace(current, stacking_start=start)
-        saved = self.write_block_settings(settings)
+        input_csv = None
+        if "input_csv" in request:
+            _, _, profiles, _ = configuration({"mapping_toml": request.get("mapping_toml")})
+            input_csv = update_block_settings_csv(
+                request["input_csv"], block_id, settings[block_id], profiles["block_settings"].columns,
+            )
+        saved = self.write_block_settings(settings) if current != original else existing_csv
         branch["saved_block_settings"][block_id] = current
+        if input_csv is not None:
+            saved = {**saved, "input_csv": input_csv}
         return saved
 
     def bundled_csvs(self):
