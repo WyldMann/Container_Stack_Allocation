@@ -272,6 +272,21 @@ async function editPreview(request) {
   return result;
 }
 
+async function savePreviewBlockSettings(settings) {
+  const input = files.block_settings;
+  const useUpload = !$("source-folder").checked || input?.empty === true || input?.saved === true;
+  const saved = await globalThis.saveStackingBlockSettings({...settings, ...(useUpload ? {
+    input_csv: input?.empty ? "" : input?.content ?? "",
+    mapping_toml: editedToml(tomlDocuments.mapping)
+  } : {})});
+  if (useUpload && typeof saved?.input_csv === "string") {
+    files.block_settings = {name: input?.name ?? "block_settings.csv", content: saved.input_csv,
+      saved: $("source-folder").checked};
+    showDatasets();
+  }
+  return saved;
+}
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -1683,7 +1698,8 @@ function buildDraft() {
   let selectedFiles = files;
   if (useFolder) {
     selectedFiles = Object.fromEntries(
-      Object.entries(files).filter(([, upload]) => upload.empty === true));
+      Object.entries(files).filter(([name, upload]) => upload.empty === true ||
+        (name === "block_settings" && upload.saved === true)));
   }
   const draft = {
     version: 1,
@@ -1912,14 +1928,25 @@ function inboundCondition(row) {
 function renderInboundCard(card, row) {
   card.value = row.position;
   card.dataset.inputPosition = String(row.input_position);
-  card.className = "inbound-card inbound-" + row.status + (row.shift_move ? " inbound-move-order" : "");
+  card.className = "inbound-card inbound-" + row.status +
+    (row.shift_move?.lift_on ? " inbound-lift-on" : row.shift_move ? " inbound-move-order" : "");
   if (row.shift_move) {
     const move = row.shift_move;
     const cardLocation = location => placementLocation(location, row.size).replace(/^Block /, "");
-    card.replaceChildren(el("span", "#" + row.position + " · Move order " + move.index + "/" + move.total, "inbound-position"),
+    const operation = move.lift_on ? "Lift on / delete" : move.return_after_lift_on ? "Return move order" :
+      "Move order " + move.index + "/" + move.total;
+    card.replaceChildren(el("span", "#" + row.position + " · " + operation, "inbound-position"),
       el("strong", row.container_id));
+    if (move.lift_on) {
+      const pickup = move.source ?? move.initial_source;
+      if (pickup) card.append(el("span", "From " + cardLocation(pickup), "inbound-meta"));
+      if (row.status === "removed") card.append(el("span", move.equipment + " · Removed", "inbound-move-equipment"));
+      return;
+    }
     if (!move.destination) {
-      if (move.initial_source) card.append(el("span", "From " + cardLocation(move.initial_source), "inbound-meta"));
+      const pickup = move.source ?? move.initial_source;
+      if (pickup) card.append(el("span", "From " + cardLocation(pickup), "inbound-meta"));
+      if (move.return_after_lift_on) card.append(el("span", move.equipment, "inbound-move-equipment"));
       return;
     }
     card.append(
@@ -2255,6 +2282,10 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
   }
   function renderQueue() {
     const previous = new Map(cards.map(card => [card.dataset.inputPosition, card]));
+    const groupMoves = new Map();
+    for (const {shift_move: move} of branch.queue) {
+      if (move && !move.lift_on) groupMoves.set(move.id, (groupMoves.get(move.id) ?? 0) + 1);
+    }
     cards = [];
     const list = document.createDocumentFragment();
     let groupId, groupCards;
@@ -2273,10 +2304,11 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
         groupId = move.id;
         const group = el("li", undefined, "inbound-shift-group");
         const heading = el("div", undefined, "inbound-shift-header");
-        heading.append(el("strong", "Shifting for " + move.target),
-          el("span", move.total + (move.total === 1 ? " move order" : " move orders") + " · Locked order", "inbound-meta"));
+        const total = groupMoves.get(move.id);
+        const moves = total ? total + (total === 1 ? " move order · " : " move orders · ") : "";
+        heading.append(el("strong", "Shifting for " + move.target), el("span", moves + "Locked order", "inbound-meta"));
         groupCards = el("ol", undefined, "inbound-shift-cards");
-        groupCards.setAttribute("aria-label", "Move orders for " + move.target);
+        groupCards.setAttribute("aria-label", "Shifting operations for " + move.target);
         group.append(heading, groupCards);
         list.append(group);
       }
@@ -2317,11 +2349,14 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
 
   function updateCount() {
     const total = branch.queue.length;
-    const moves = branch.queue.filter(row => row.shift_move).length;
-    if (moves) {
-      const inbound = total - moves;
-      count.textContent = moves + (moves === 1 ? " move order" : " move orders") +
-        (inbound ? " · " + inbound + (inbound === 1 ? " inbound container" : " inbound containers") : "");
+    const operations = branch.queue.filter(row => row.shift_move);
+    if (operations.length) {
+      const pickups = operations.filter(row => row.shift_move.lift_on).length;
+      const moves = operations.length - pickups;
+      const inbound = total - operations.length;
+      count.textContent = [moves && moves + (moves === 1 ? " move order" : " move orders"),
+        pickups && pickups + (pickups === 1 ? " lift-on order" : " lift-on orders"),
+        inbound && inbound + (inbound === 1 ? " inbound container" : " inbound containers")].filter(Boolean).join(" · ");
     } else {
       count.textContent = total ? total + (total === 1 ? " container" : " containers") :
         branch.inbound_available === false && !onAdd ? "Inbound queue unavailable." : "No incoming containers.";
@@ -2343,9 +2378,12 @@ function inboundQueue(branch, {firstPendingPosition, onDelete, onAdd, onEdit, on
     const move = row.shift_move;
     const source = move ? "Shifting for " + move.target : row.yard_move ? "Yard move" : row.dummy ? "Dummy container" : row.manual ? "Manual entry" :
       row.sources?.map(source => source.file + ", line " + source.line).join(", ");
-    const moveFields = move?.destination ? [["Pickup", placementLocation(move.source, row.size)],
-      ["Set down", placementLocation(move.destination, row.size)], ["Equipment", move.equipment]] :
-      move?.initial_source ? [["Initial pickup", placementLocation(move.initial_source, row.size)]] : [];
+    const moveFields = [];
+    if (move?.lift_on) moveFields.push(["Queue operation", "Lift on / delete"]);
+    if (move?.source) moveFields.push(["Pickup", placementLocation(move.source, row.size)]);
+    else if (move?.initial_source) moveFields.push(["Initial pickup", placementLocation(move.initial_source, row.size)]);
+    if (move?.destination) moveFields.push(["Set down", placementLocation(move.destination, row.size)]);
+    if (move?.equipment) moveFields.push(["Equipment", move.equipment]);
     const fields = containerDetailList({...row, condition: inboundCondition(row)},
       [["Status", row.status], ...moveFields], [["Source", source]]);
     content.replaceChildren(el("h4", "#" + row.position + " · " + (row.container_id || "Missing container ID")));
@@ -2482,7 +2520,7 @@ async function previewOverview(branches, simulation, sharedIssues) {
   const shiftQueues = new Map();
   async function showBranch(branch) {
     if (simulation?.branches.includes(branch.branch_code) && !runs.has(branch)) {
-      runs.set(branch, {branch: structuredClone(branch), processed: 0, placed: 0, invalid: 0, last: null, traces: []});
+      runs.set(branch, {branch: structuredClone(branch), processed: 0, placed: 0, removed: 0, invalid: 0, last: null, traces: []});
     }
     const run = runs.get(branch);
     const gapPanel = el("div");
@@ -2543,7 +2581,7 @@ async function previewOverview(branches, simulation, sharedIssues) {
         editPreview(globalThis.updateStackingBlockPriorityMultiplier({id: simulation.id, branch: branch.branch_code,
           block_id: block.id, block_priority_multiplier: multiplier})) : null,
       onSave: simulation && globalThis.saveStackingBlockSettings ? block =>
-        globalThis.saveStackingBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
+        savePreviewBlockSettings({id: simulation.id, branch: branch.branch_code, block_id: block.id}) : null
     });
     selectedView.replaceChildren(...diagnostics, inboundQueue(branch).panel, ...(map ? [map.element] : []));
     if (map && branch.queue.length && branch.inbound_available !== false) {

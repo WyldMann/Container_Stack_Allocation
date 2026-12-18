@@ -495,7 +495,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       return result;
     } : null,
     onSave: globalThis.saveStackingBlockSettings ? block =>
-      globalThis.saveStackingBlockSettings({id, branch: branch.branch_code, block_id: block.id}) : null,
+      savePreviewBlockSettings({id, branch: branch.branch_code, block_id: block.id}) : null,
     onSelectionChange: () => {
       if (!busy) picker.refreshSelectedStack();
     }
@@ -722,7 +722,10 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   });
 
   function suggestedLocation(suggestion) {
-    return suggestion?.row.shift_move?.destination ?? suggestion?.calculation?.candidates.find(candidate => candidate.selected);
+    const move = suggestion?.row.shift_move;
+    if (move && suggestion.row.status !== "suggested") return null;
+    if (move?.lift_on && move.equipment) return move.source;
+    return move?.destination ?? suggestion?.calculation?.candidates.find(candidate => candidate.selected);
   }
 
   function showTrace(preserveSelection = false) {
@@ -730,6 +733,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     const trace = current ? run.suggestion : run.traces[Number(tracePicker.value)];
     const winner = current ? suggestedLocation(trace) : null;
     const move = trace?.row.shift_move;
+    const liftOn = move?.lift_on;
     const manual = current ? manualDestination : trace?.manual_destination;
     const alternate = manual ?? trace?.calculation?.candidates.find(candidate => candidate.candidate_rank === trace.alternate_rank);
     const canChoose = current && !move && Boolean(trace?.calculation);
@@ -755,7 +759,8 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     next.hidden = !current || (!trace && !suggestionError);
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
     for (const button of [next, runButton, runToEnd]) {
-      const locked = manualIncomplete || (button === next && current && move?.deferred && !winner);
+      const awaitingMove = move?.deferred || move?.return_after_lift_on;
+      const locked = manualIncomplete || (button === next && current && awaitingMove && !winner);
       if (locked || button.dataset.accessLocked === "true") button.disabled = locked;
       button.dataset.accessLocked = String(locked);
     }
@@ -770,30 +775,37 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     }
     const {row, location, calculation} = trace;
     const shifts = manual ? [] : trace.inbound_shifts ?? [];
+    const returns = trace.shift_returns ?? [];
     const label = "#" + row.position + " " + (row.container_id || "Missing container ID");
     status.classList.remove("not-ready");
     if (current) {
-      nextText.textContent = move ? "Execute move order" : manualMode ? placeManualLabel :
+      nextText.textContent = liftOn ? "Lift on / delete container" : move ? "Execute move order" : manualMode ? placeManualLabel :
         shifts.length ? "Shift and place" : winner ? "Place container" : "Skip container";
-      status.textContent = move ? label + " · " + (winner ? move.equipment + " · " +
-        placementLocation(move.source, row.size) + " → " + placementLocation(move.destination, row.size) : row.reason) :
+      status.textContent = move ? label + " · " + (winner ? move.equipment + " · " + placementLocation(move.source, row.size) +
+        (liftOn ? "" : " → " + placementLocation(move.destination, row.size)) : row.reason) :
         manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
         placementLocation(alternate ?? winner, row.size) :
         label + " · " + row.reason;
     } else {
-      status.textContent = location ? label + (alternate ? " placed at alternate · " : " placed · ") + location :
+      status.textContent = liftOn ? label + " removed · " + placementLocation(move.source, row.size) + " · " + move.equipment :
+        location ? label + (alternate ? " placed at alternate · " : " placed · ") + location :
         label + (row.status === "invalid" ? " skipped · " : " unplaced · ") + row.reason;
     }
     details.replaceChildren();
-    if (shifts.length) {
-      const label = current ? "Shifts before placement" : "Shifts completed before placement";
-      const moves = table(["Container", "From", "To", "Equipment"], shifts.map(shift => [
+    if (move?.temporary) {
+      details.append(el("p", move.destination.buffer ? "Temporary buffer. This container returns after lift-on." :
+        "Temporary staging with pyramid and weight checks relaxed. This container returns after lift-on."));
+    }
+    function renderMoves(label, orders) {
+      const moves = table(["Container", "From", "To", "Equipment"], orders.map(shift => [
         shift.container_id, placementLocation(shift.source, shift.size), placementLocation(shift.destination, shift.size),
         shift.equipment
       ]));
       moves.querySelector("table").setAttribute("aria-label", label);
       details.append(el("h4", label), moves);
     }
+    if (shifts.length) renderMoves(current ? "Shifts before placement" : "Shifts completed before placement", shifts);
+    if (liftOn && returns.length) renderMoves(current ? "Returns after lift-on" : "Planned returns after lift-on", returns);
     if (calculation) {
       details.append(placementTrace(calculation, row.status, row.size, alternate, manual, trace.displaced, !showEquipmentPicker));
     }
@@ -819,10 +831,11 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
   viewTrace.addEventListener("click", () => openTrace());
 
   function updateProgress() {
-    const unplaced = run.processed - run.placed - run.invalid;
+    const unplaced = run.processed - run.placed - run.removed - run.invalid;
+    const completed = run.placed + " placed" + (run.removed ? " · " + run.removed + " removed" : "");
     progress.textContent = !branch.queue.length ? "No containers to process." : finished() && !pauseRun ?
-      "Simulation complete · " + run.placed + " placed · " + unplaced + " unplaced · " + run.invalid + " invalid" :
-      run.processed + " of " + branch.queue.length + " processed · " + run.placed + " placed";
+      "Simulation complete · " + completed + " · " + unplaced + " unplaced · " + run.invalid + " invalid" :
+      run.processed + " of " + branch.queue.length + " processed · " + completed;
   }
 
   function revealQueuePosition() {
@@ -873,9 +886,9 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
 
   async function stageShiftPlan(planId) {
     if (busy || map.blockSettingsBusy()) throw new Error("Wait for the current yard operation to finish.");
-    let staged, failure;
+    let failure;
     await action(async () => {
-      staged = await editPreview(globalThis.stageStackingContainerShiftPlan({
+      const staged = await editPreview(globalThis.stageStackingContainerShiftPlan({
         id, branch: branch.branch_code, plan_id: planId, deferred: true
       }));
       queue.replacePending(staged.pending_queue, run.processed);
@@ -883,11 +896,10 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       run.equipmentChoice = null;
       clearComparison();
       await update();
-      queue.report(staged.moves + (staged.moves === 1 ? " move order" : " move orders") + " staged in the inbound queue.");
+      queue.report("Shift plan staged in the inbound queue.");
       queue.focusCard(cardAt(run.processed));
     }, text => { failure = new Error(text); });
     if (failure) throw failure;
-    return staged;
   }
 
   async function addContainer(fields) {
@@ -945,15 +957,17 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     choosingAlternate = false;
     manualDestination = null;
     run.processed++;
+    if (step.pending_queue) queue.replacePending(step.pending_queue, run.processed);
     if (run.processed === 1) {
       map.setBlockSettingsEditable(false);
       onStart();
     }
     run.placed += Number(step.row.status === "placed");
+    run.removed += Number(step.row.status === "removed");
     run.invalid += Number(step.row.status === "invalid");
     run.last = step;
     const trace = {row: step.row, calculation: step.calculation, alternate_rank: step.alternate_rank,
-      inbound_shifts: step.inbound_shifts,
+      inbound_shifts: step.inbound_shifts, shift_returns: step.shift_returns,
       manual_destination: step.manual_destination, displaced: step.placement?.displaced,
       location: step.placement && placementLocation(step.placement)};
     run.traces.push(trace);
@@ -961,7 +975,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     if (step.source_placement) map.applyPlacement(step.source_placement);
     for (const placement of step.shift_placements ?? []) map.applyPlacement(placement);
     if (step.placement) {
-      map.applyPlacement(step.placement);
+      map.applyPlacement(step.placement, step.row);
       if (step.placement.manual) {
         const previousMap = map.element;
         map = createYardMap(branch, branches, {...mapOptions, editable: false});
@@ -1016,6 +1030,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     if (busy || map.blockSettingsBusy()) return;
     const timed = mode === "timed";
     const toEnd = mode === "toEnd";
+    const automatic = timed || toEnd;
     const delayMs = delay.valueAsNumber * 1000;
     const displaced = displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
@@ -1024,16 +1039,17 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       let endDelay = null;
       let delayPending = false;
       track.inert = true;
-      if (timed) {
+      if (automatic) {
         pauseRun = () => {
           paused = true;
           runButton.disabled = true;
           endDelay?.();
         };
         runText.textContent = "Pause";
+        runButton.focus({preventScroll: true});
       }
       if (toEnd) runToEndText.textContent = "Running…";
-      const releaseWakeLock = timed || toEnd ? keepSimulatorAwake() : undefined;
+      const releaseWakeLock = automatic ? keepSimulatorAwake() : undefined;
       try {
         if (toEnd) map.showTrace(null);
         while (!paused && !finished()) {
@@ -1053,8 +1069,8 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
             if (!run.suggestion) throw new Error(suggestionError || "The next assignment is unavailable.");
           }
 
-          delayPending ||= Boolean(run.last.placement);
-          // Rows with no destination can advance while finding the next placement to display.
+          delayPending ||= Boolean(run.last.placement) || run.last.row.status === "removed";
+          // Rows with no yard operation can advance while finding the next one to display.
           if (paused || !delayPending || (!done && !suggestedLocation(run.suggestion))) continue;
           await new Promise(resolve => {
             const timer = setTimeout(resolve, delayMs);
@@ -1070,13 +1086,13 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
         releaseWakeLock?.();
         track.inert = false;
         runToEndText.textContent = runToEndLabel;
-        if (timed) {
+        if (automatic) {
           pauseRun = null;
           runButton.disabled = true;
           runText.textContent = "Run";
-          if (run.suggestion && run.suggestion.forced_equipment_code !== (run.equipmentChoice?.code ?? null)) {
-            run.suggestion = null;
-          }
+        }
+        if (timed && run.suggestion && run.suggestion.forced_equipment_code !== (run.equipmentChoice?.code ?? null)) {
+          run.suggestion = null;
         }
         await update();
       }
@@ -1084,7 +1100,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
       outcome.hidden = false;
       status.textContent = text;
       status.classList.toggle("not-ready", error);
-    }, {keepEnabled: timed ? runButton : null});
+    }, {keepEnabled: automatic ? runButton : null});
   }
 
   next.addEventListener("click", () => run.suggestion ? advance("single") : action(loadSuggestion));
@@ -1240,10 +1256,11 @@ function yardComparisonResults(result) {
   return panel;
 }
 
-function placementLocation(placement, size) {
+function placementLocation(placement, size = placement.size) {
   const slot = placement.stacks?.length === 2 || size === "40" ? "Slots " + (placement.slot - 1) + "–" + placement.slot :
     "Slot " + placement.slot;
-  return "Block " + placement.block + " · Row " + placement.row + " · " + slot + " · Tier " + placement.tier;
+  const row = placement.buffer ? "Temporary buffer" : "Row " + placement.row;
+  return "Block " + placement.block + " · " + row + " · " + slot + " · Tier " + placement.tier;
 }
 
 const traceNumberFormat = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 6});
