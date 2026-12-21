@@ -318,6 +318,34 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         self.assertEqual(result.rejection_reason, RejectionReason.OCCUPIED_ACCESS_BLOCKED)
         self.assertIn(ReceivingLocation(1, 1, '20'), result.equipment_access.isolated_occupied_locations)
 
+    def test_pyramid_support_growth_checks_capacity_of_both_support_cells(self):
+        evaluator = PlacementFeasibility(replace(
+            self.yard.feasibility.settings, stacking_safety_maxima=1,
+            preserve_future_access=False, ignore_stacks_without_legal_next_tier=True,
+        ))
+        policy = BlockBorderAccessPolicy(left=False, right=False)
+        loader = Loader("SL", equipment_type="SL")
+        for size in ("20", "40"):
+            with self.subTest(size=size):
+                support_partner = self.block.getStack(0, 0)
+                support_partner.max_tier = 3
+                self.set_stack(0, 0, '40', count=1)
+                self.set_stack(0, 1, '40', count=1)
+                self.set_stack(1, 0, size, count=2 if size == "40" else 0)
+                self.set_stack(1, 1, size, count=2)
+                self.set_stack(2, 0)
+                self.set_stack(2, 1)
+
+                result = evaluator.evaluate(self.container, self.block, 2, 1,
+                                            border_policy=policy, forced_loader=loader)
+                self.assertEqual(result.rejection_reason, RejectionReason.OCCUPIED_ACCESS_BLOCKED)
+                self.assertIn(ReceivingLocation(1, 1, size), result.equipment_access.isolated_occupied_locations)
+
+                support_partner.max_tier = 1
+                result = evaluator.evaluate(self.container, self.block, 2, 1,
+                                            border_policy=policy, forced_loader=loader)
+                self.assertTrue(result.feasible)
+
     def test_ignoring_infeasible_stacks_checks_both_halves_of_a_forty_foot_stack(self):
         self.set_stack(0, 0)
         self.set_stack(0, 1)

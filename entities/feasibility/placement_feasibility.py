@@ -231,12 +231,30 @@ class PlacementFeasibility:
         if not locations_to_check:
             return access
 
-        infeasible = {
-            location for location in locations_to_check
-            if isinstance(self._next_placement(
+        next_placements = {
+            location: self._next_placement(
                 block, location.row_index, location.slot_index, location.container_size,
-            ), RejectionReason)
+            )
+            for location in locations_to_check
         }
+        infeasible = {location for location, next_placement in next_placements.items()
+                      if isinstance(next_placement, RejectionReason)}
+        infeasible_occupied = infeasible
+        if occupied_access_for_placement:
+            unsafe_occupied = [
+                location for location in access.isolated_occupied_locations
+                if next_placements[location] == RejectionReason.UNSAFE_STACKING
+            ]
+            if unsafe_occupied:
+                if context is None:
+                    context = self.equipment_access.prepare_context(
+                        block, policy, twenty_foot_side_access=twenty_foot_side_access,
+                        reach_stacker_jump_limits=reach_stacker_jump_limits, occupied_access_for_placement=True,
+                    )
+                infeasible_occupied = infeasible.difference(
+                    location for location in unsafe_occupied if self._can_gain_pyramid_support(context, location)
+                )
+
         destination = ReceivingLocation(proposal.row_index, proposal.slot_index, proposal.container_size)
         if destination in access.isolated_locations:
             # Recheck pyramid support for the higher receiving tier at the destination.
@@ -251,9 +269,27 @@ class PlacementFeasibility:
             ),
             isolated_occupied_locations=tuple(
                 location for location in access.isolated_occupied_locations
-                if not occupied_access_for_placement or location not in infeasible
+                if not occupied_access_for_placement or location not in infeasible_occupied
             ),
         )
+
+    def _can_gain_pyramid_support(self, context: EquipmentAccessContext, target: ReceivingLocation) -> bool:
+        block = context.block
+        target_height = block.getStack(target.row_index, target.slot_index).occupiedHeight() + 1
+        support_height = target_height - self.settings.stacking_safety_maxima
+        positions = block.pyramidNeighborPositions(
+            target.row_index, target.slot_index, target.container_size,
+            neighbors=self.settings.stacking_safety_neighbors,
+        )
+        # One cell of support suffices. A 40-foot support may use its other
+        # half outside those cells, so check the entire supporting footprint.
+        supports = {ReceivingLocation(row, slot, "20") for row, slot in positions}
+        supports.update(ReceivingLocation(row, slot if slot % 2 else slot + 1, "40") for row, slot in positions)
+
+        # A support's own pyramid may need growth elsewhere. Keep protection
+        # whenever capacity and equipment access permit that support to grow.
+        return any(self.equipment_access.can_grow_support(context, support, support_height, target)
+                   for support in supports)
 
     @staticmethod
     def _access_rejection(

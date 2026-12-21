@@ -1,5 +1,6 @@
 from collections import deque
 from collections.abc import Iterable, Iterator, Set
+from dataclasses import replace
 from types import MappingProxyType
 
 from ...block import Block
@@ -122,6 +123,40 @@ class EquipmentAccessRule:
             accessible_occupied, self.allow_overcapacity, twenty_foot_side_access,
             reach_stacker_jump_limits, occupied_access_for_placement,
             MappingProxyType({position: frozenset(items) for position, items in children.items()}),
+        )
+
+    def can_grow_support(
+        self, context: EquipmentAccessContext, support: ReceivingLocation, height: int, target: ReceivingLocation,
+    ) -> bool:
+        """Check whether this support can grow without taking away the target's approach."""
+        if support not in context.accessible_locations:
+            return False
+
+        block = context.block
+        grown = PlacementProposal(block.getId(), support.row_index, support.slot_index, height - 1,
+                                  support.container_size)
+        if not context.allow_overcapacity and any(
+            block.getStack(row, slot).getMaxTier() < height for _, row, slot in grown.footprint
+        ):
+            return False
+
+        blocked = frozenset((row, slot) for _, row, slot in grown.footprint if (row, slot) in context.ground)
+        reachable = self._reachable_after(context, blocked) if blocked else context.reachable_ground
+        access = {
+            "receiving": True,
+            "twenty_foot_side_access": context.twenty_foot_side_access,
+            "reach_stacker_jump_limits": context.reach_stacker_jump_limits,
+        }
+        if not self._can_serve(block, target, reachable, context.policy, proposal=grown, **access):
+            return False
+
+        # The first tier was checked in the baseline. All later tiers share the
+        # projected ground network, but each must clear the equipment's reach limits.
+        current_height = block.getStack(support.row_index, support.slot_index).occupiedHeight()
+        return all(
+            self._can_serve(block, support, reachable, context.policy,
+                            proposal=replace(grown, tier_index=tier_below), **access)
+            for tier_below in range(current_height, height - 1)
         )
 
     def evaluate(

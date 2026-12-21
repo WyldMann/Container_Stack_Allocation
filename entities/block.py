@@ -156,6 +156,26 @@ class Block:
         if tier_index < max_maxima: return True
         return self.pyramidHeightDifference(row_index, slot_index, neighbors=neighbors) <= max_maxima
 
+    def pyramidNeighborPositions(
+            self, row_index: int, slot_index: int, container_size: str, *,
+            neighbors: tuple[str, ...] = ("up", "down"),
+    ) -> tuple[tuple[int, int], ...]:
+        """Return the in-block support cells around the full footprint."""
+        if self.slots[row_index][slot_index].getEven() and container_size == "40":
+            raise IndexError
+        first_slot = slot_index - 1 if container_size == "40" else slot_index
+        sides = {
+            "up": tuple((row_index - 1, slot) for slot in range(first_slot, slot_index + 1)),
+            "down": tuple((row_index + 1, slot) for slot in range(first_slot, slot_index + 1)),
+            "left": ((row_index, first_slot - 1),),
+            "right": ((row_index, slot_index + 1),),
+        }
+        return tuple(
+            (row, slot)
+            for direction in neighbors for row, slot in sides[direction]
+            if 0 <= row < len(self.slots) and 0 <= slot < len(self.slots[row])
+        )
+
     def pyramidHeightDifference(
             self, row_index: int, slot_index: int, *,
             neighbors: tuple[str, ...] = ("up", "down"),
@@ -169,20 +189,8 @@ class Block:
         """
         stack = self.slots[row_index][slot_index]
         mode = container_size if container_size is not None else stack.getMode()
-        if stack.getEven() and mode == '40': raise IndexError
-
-        first_slot = slot_index - 1 if mode == '40' else slot_index
-        sides = {
-            "up": tuple((row_index - 1, slot) for slot in range(first_slot, slot_index + 1)),
-            "down": tuple((row_index + 1, slot) for slot in range(first_slot, slot_index + 1)),
-            "left": ((row_index, first_slot - 1),),
-            "right": ((row_index, slot_index + 1),),
-        }
-        support_height = max((
-            self.slots[row][slot].occupiedHeight()
-            for direction in neighbors for row, slot in sides[direction]
-            if 0 <= row < len(self.slots) and 0 <= slot < len(self.slots[row])
-        ), default=0)
+        positions = self.pyramidNeighborPositions(row_index, slot_index, mode, neighbors=neighbors)
+        support_height = max((self.slots[row][slot].occupiedHeight() for row, slot in positions), default=0)
         if resulting_height is None:
             resulting_height = stack.occupiedHeight() + 1
         return max(0, resulting_height - support_height)

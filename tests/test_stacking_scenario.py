@@ -608,6 +608,49 @@ class ScenarioTests(unittest.TestCase):
         self.assertIsNone(automatic["forced_equipment_code"])
         self.assertEqual(automatic["placement"]["equipment"], "RTG1")
 
+    def test_forced_loader_preserves_access_when_pyramid_support_can_grow_independently(self):
+        self.rows["yard_blocks"][0].update(row_count="6", slot_count="1", max_tier="5")
+        equipment = self.set_shift_loader("SL")
+        self.rows["inbound_containers"] = [dict(container_id="ARRIVAL", container_size="20", weight="24000")]
+        settings = tomllib.loads(self.payload["config_toml"])
+        settings["feasibility"].update(
+            preserve_occupied_access_mode="feasibility", destination_access_mode="feasibility",
+            preserve_future_access_mode="off", ignore_stacks_without_legal_next_tier=True,
+            stacking_safety_mode="feasibility", stacking_safety_maxima=2, slot_adjacency_mode="heuristic",
+            reject_heavier_on_lighter=True,
+        )
+        self.payload["config_toml"] = dump_toml(settings)
+
+        for below, stacks, candidate_row in (
+            (True, ((2, 1), (3, 3)), 4),
+            (False, ((6, 2),), 5),
+        ):
+            with self.subTest(below=below):
+                self.rows["block_settings"] = [dict(
+                    block_id="10", above="true", below=str(below).lower(), left="false", right="false",
+                    stacking_start_axis="row", stacking_start_position=str(candidate_row),
+                    stacking_start_half_distance="2", stacking_start_enabled="true",
+                )]
+                self.rows["existing_containers"] = [
+                    dict(container_id=f"STACK{row}-{tier}", container_size="20", branch_id="JKT74", block_code="A",
+                         row_no=str(row), slot_no="1", tier_no=str(tier), weight="2000")
+                    for row, height in stacks for tier in range(1, height + 1)
+                ]
+                self.write_files()
+                session = SimulationSession()
+                preview = session.request({"op": "preview", "draft": self.payload})
+                step = session.request({
+                    "op": "step", "id": preview["simulation"]["id"], "branch": "JKT74",
+                    "position": 1, "forced_equipment_code": equipment,
+                })
+                candidates = {(item["row"], item["slot"]) for item in step["calculation"]["candidates"]}
+                if below:
+                    self.assertNotIn((candidate_row, 1), candidates)
+                    self.assertGreater(step["calculation"]["rejections"]["occupied_access_blocked"], 0)
+                else:
+                    self.assertEqual(step["row"]["status"], "placed")
+                    self.assertEqual((step["placement"]["row"], step["placement"]["slot"]), (candidate_row, 1))
+
     def test_alternate_placement_uses_the_current_candidate_and_exports_its_coordinate(self):
         session = SimulationSession()
         preview = session.request({"op": "preview", "draft": self.payload})
