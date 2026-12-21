@@ -2299,11 +2299,26 @@ test("suggested assignment equipment replans the current container and resets fo
   await heading.waitFor();
   const recommendation = await equipment.locator("option:checked").textContent();
   assert.match(recommendation, /^RTG[12] \(Recommended\)$/);
-  const automaticBlock = recommendation.startsWith("RTG1") ? "A" : "B";
+  const recommendedCode = recommendation.replace(/ \(Recommended\)$/, "");
+  const automaticBlock = recommendedCode === "RTG1" ? "A" : "B";
   const otherRtg = automaticBlock === "A" ? "RTG2" : "RTG1";
   const otherBlock = automaticBlock === "A" ? "B" : "A";
   const proposed = page.getByText(/^Proposed location · Block /);
   assert.doesNotMatch(await proposed.textContent(), /RTG[12]/);
+
+  const forcedOptions = equipment.locator('optgroup[label="Force one machine for this assignment"] option');
+  assert.deepEqual(await forcedOptions.allTextContents(), ["RS1", "RTG1", "RTG2", "SL1"]);
+  await page.evaluate(() => {
+    const suggest = globalThis.suggestStackingAssignment;
+    globalThis.suggestStackingAssignment = async request => {
+      const suggestion = await suggest(request);
+      globalThis.suggestedEquipmentOverride = suggestion.forced_equipment_code;
+      return suggestion;
+    };
+  });
+  await equipment.selectOption(recommendedCode);
+  await page.waitForFunction(code => globalThis.suggestedEquipmentOverride === code, recommendedCode);
+  assert.equal(await equipment.locator("option:checked").textContent(), recommendedCode);
 
   await equipment.selectOption(otherRtg);
   await status.filter({hasText: "Block " + otherBlock}).waitFor();

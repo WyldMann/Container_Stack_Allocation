@@ -728,6 +728,18 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     return move?.destination ?? suggestion?.calculation?.candidates.find(candidate => candidate.selected);
   }
 
+  function setEquipmentOptions(select, automaticLabel, forcedLabel) {
+    const automatic = el("option", automaticLabel);
+    automatic.value = "";
+    select.replaceChildren(automatic);
+    if (equipmentCodes.length) {
+      const forced = el("optgroup");
+      forced.label = forcedLabel;
+      forced.append(...equipmentCodes.map(code => el("option", code)));
+      select.append(forced);
+    }
+  }
+
   function showTrace(preserveSelection = false) {
     const current = tracePicker.value === "current";
     const trace = current ? run.suggestion : run.traces[Number(tracePicker.value)];
@@ -748,12 +760,8 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     equipmentPicker.hidden = !showEquipmentPicker;
     if (showEquipmentPicker) {
       const recommendation = trace.recommended_equipment;
-      const recommendedOption = el("option", (recommendation ?? (equipmentCodes.length ? "Automatic" : "No equipment")) +
-        " (Recommended)");
-      recommendedOption.value = "";
-      equipmentPicker.replaceChildren(recommendedOption, ...equipmentCodes
-        .filter(code => code !== recommendation || code === trace.forced_equipment_code)
-        .map(code => el("option", code)));
+      const automaticLabel = (recommendation ?? (equipmentCodes.length ? "Automatic" : "No equipment")) + " (Recommended)";
+      setEquipmentOptions(equipmentPicker, automaticLabel, "Force one machine for this assignment");
       equipmentPicker.value = trace.forced_equipment_code ?? "";
     }
     next.hidden = !current || (!trace && !suggestionError);
@@ -992,15 +1000,7 @@ async function simulationView(run, branches, id, onStart, stackOptions) {
     dialog.setAttribute("aria-label", title);
     const form = el("form");
     const select = el("select");
-    const automatic = el("option", "Use engine-recommended equipment");
-    automatic.value = "";
-    select.append(automatic);
-    if (equipmentCodes.length) {
-      const forced = el("optgroup");
-      forced.label = "Force one machine for the run";
-      forced.append(...equipmentCodes.map(code => el("option", code)));
-      select.append(forced);
-    }
+    setEquipmentOptions(select, "Use engine-recommended equipment", "Force one machine for the run");
     const equipmentLabel = el("label", "Equipment");
     equipmentLabel.append(select);
     form.append(equipmentLabel);
