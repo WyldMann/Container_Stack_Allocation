@@ -66,7 +66,7 @@ class EquipmentAccessRule:
             preserve_future_access: bool = True,
             twenty_foot_side_access: bool = False,
             destination_side_access: bool | None = None,
-            reach_stacker_jump_limits: tuple[int, int] | None = None,
+            reach_stacker_jump_limits: tuple[int, int, int] | None = None,
             destination_can_jump: bool = True,
             occupied_access_for_placement: bool = False,
     ) -> EquipmentAccessResult:
@@ -91,9 +91,11 @@ class EquipmentAccessRule:
             for location in retained_receiving:
                 accessible_before = self._can_serve(
                     block, location, reachable_before, policy, twenty_foot_side_access=twenty_foot_side_access,
+                    reach_stacker_jump_limits=reach_stacker_jump_limits, receiving=True,
                 )
                 accessible_after = self._can_serve(
                     block, location, reachable_after, policy, twenty_foot_side_access=twenty_foot_side_access,
+                    reach_stacker_jump_limits=reach_stacker_jump_limits, receiving=True, proposal=proposal,
                 )
                 if accessible_before and not accessible_after:
                     isolated.append(location)
@@ -101,7 +103,7 @@ class EquipmentAccessRule:
         isolated_occupied = []
         occupied_limits = reach_stacker_jump_limits
         if occupied_limits is not None and not occupied_access_for_placement:
-            occupied_limits = (occupied_limits[0], 0)
+            occupied_limits = (occupied_limits[0], occupied_limits[1], 0)
         for row_index, row in enumerate(block.getSlots()):
             for slot_index, stack in enumerate(row):
                 if stack.occupancy() == 0 or stack.getMode() == "X":
@@ -264,7 +266,7 @@ class EquipmentAccessRule:
             reachable: set[Position],
             policy: BlockBorderAccessPolicy,
             *, twenty_foot_side_access: bool = False,
-            reach_stacker_jump_limits: tuple[int, int] | None = None,
+            reach_stacker_jump_limits: tuple[int, int, int] | None = None,
             proposal: PlacementProposal | None = None,
             receiving: bool = False,
     ) -> bool:
@@ -307,8 +309,8 @@ class EquipmentAccessRule:
         row, slot = location.row_index, location.slot_index
         target = [(row, working_slot) for working_slot in working_slots]
         lift_tier = max(map(height, target)) + receiving
-        maximum_support, extra_height = reach_stacker_jump_limits
-        if not 1 <= lift_tier <= maximum_support + 1:
+        maximum_obstruction, maximum_tier, placement_offset = reach_stacker_jump_limits
+        if not 1 <= lift_tier <= maximum_tier:
             return False
 
         def inside(row_index, slot_index):
@@ -321,7 +323,8 @@ class EquipmentAccessRule:
             middle = [(r + dr, s + ds) for r, s in target]
             if not all(inside(*position) for position in middle):
                 continue
-            if not 0 < max(map(height, middle)) < lift_tier + extra_height:
+            obstruction = max(map(height, middle))
+            if not (0 < obstruction <= maximum_obstruction and obstruction + (placement_offset if receiving else 0) < lift_tier):
                 continue
             working = [(r + dr, s + ds) for r, s in middle]
             if all(position in reachable or (border_open and not inside(*position)) for position in working):

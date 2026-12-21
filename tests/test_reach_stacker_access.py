@@ -265,7 +265,7 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
 
         for target_tier, intervening, can_reach in (
             (1, 1, True), (1, 2, False), (3, 3, True), (3, 4, False),
-            (4, 4, True), (4, 5, False), (5, 5, True), (5, 6, False), (6, 5, False),
+            (4, 3, True), (4, 4, False), (5, 3, True), (5, 4, False), (6, 3, False),
         ):
             with self.subTest(target_tier=target_tier, intervening=intervening):
                 self.set_stack(self.block, 1, 1, target_tier - 1)
@@ -279,21 +279,22 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
                     )
                     self.assertEqual(result.equipment_access.destination_accessible, expected)
         original_settings = self.yard.feasibility.settings
-        self.yard.feasibility.settings = replace(original_settings, reach_stacker_jump_max_target_height=0)
+        self.yard.feasibility.settings = replace(original_settings, reach_stacker_jump_max_target_height=2,
+                                                   reach_stacker_jump_max_intervening_height=1)
         self.set_stack(self.block, 0, 1, 1)
         self.set_stack(self.block, 1, 1, 0)
         self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 0, '20')), [rs])
-        self.set_stack(self.block, 1, 1, 1)
-        self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 1, '20')), [])
+        self.set_stack(self.block, 1, 1, 2)
+        self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 2, '20')), [])
         self.yard.feasibility.settings = original_settings
 
         self.set_stack(self.block, 1, 1, 4)
         self.block.getStack(0, 1).max_tier = 5
-        self.set_stack(self.block, 0, 1, 5)
+        self.set_stack(self.block, 0, 1, 3)
         result = self.yard.assignContainer(self.incoming)
         self.assertEqual(result.getBestCoordinate(), ('A', 1, 1, 4))
         self.assertIs(result.getBestEquipment(), rs)
-        self.yard.feasibility.settings = replace(original_settings, reach_stacker_jump_max_height_difference=0)
+        self.yard.feasibility.settings = replace(original_settings, reach_stacker_jump_max_intervening_height=2)
         self.assertEqual(self.yard.manualPlacementEquipment(PlacementProposal('A', 1, 1, 4, '20')), [])
         self.yard.feasibility.settings = original_settings
         self.yard.placeContainerWithAssignResult(result)
@@ -331,12 +332,12 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
         self.block.getStack(1, 1).max_tier = 5
         base = replace(
             self.yard.feasibility.settings, stacking_safety=False, reach_stacker_20ft_side_access=False,
-            reach_stacker_jump_max_target_height=3,
+            reach_stacker_jump_max_target_height=5, reach_stacker_jump_max_intervening_height=4,
         )
         target = ReceivingLocation(1, 1, '20')
         for target_height, intervening_height, ignore_full, blocked in (
             (4, 3, False, True),   # Filling the intervening stack cuts off pickup of tier 4.
-            (4, 3, True, False),   # Placement at tier 5 was already beyond the reach limit.
+            (4, 3, True, False),   # Placement at tier 5 stays above the obstruction.
             (3, 4, False, False),  # Pickup of tier 3 was already beyond the allowance.
             (3, 4, True, True),    # Placement at tier 4 loses its approach over the intervening stack.
         ):
@@ -368,6 +369,107 @@ class ReachStackerAccessIntegrationTests(unittest.TestCase):
         expected = self.yard.findCoordsCandidates(self.incoming, rejection_counts=expected_rejections)
         self.assertEqual(actual, expected)
         self.assertEqual(actual_rejections, expected_rejections)
+
+
+class ReachStackerTierEnvelopeTests(unittest.TestCase):
+    def setUp(self):
+        from entities.block import Block
+        from entities.feasibility.equipment_access import EquipmentAccessRule
+        self.block = Block(branch_id='BR', block_id='A', block_code='A', slot_count='4',
+                           row_count='3', max_tier='8', pos_x='0', pos_y='0')
+        self.rule = EquipmentAccessRule()
+        self.policy = BlockBorderAccessPolicy(below=False, left=False, right=False)
+        for row in range(3):
+            for slot in range(4):
+                self.fill(row, slot, 8)
+
+    def fill(self, row, slot, height, size='20'):
+        stack = self.block.getStack(row, slot)
+        stack.containers = [None] * stack.getMaxTier()
+        stack.setMode('0')
+        for tier in range(height):
+            stack.addContainer(SimpleNamespace(getContSize=lambda: size), tier)
+
+    def serve(self, *, receiving, limits=(3, 5, -1), proposal=None, size='20'):
+        return self.rule._can_serve(
+            self.block, ReceivingLocation(1, 1, size),
+            self.rule._reachable_ground(self.block, self.policy, proposal), self.policy,
+            receiving=receiving, reach_stacker_jump_limits=limits, proposal=proposal,
+        )
+
+    def test_three_tier_obstruction_shades_placement_3_to_5_and_pickup_4_to_5(self):
+        self.fill(0, 1, 3)
+        for tier in range(1, 8):
+            with self.subTest(tier=tier):
+                self.fill(1, 1, tier - 1)
+                self.assertEqual(self.serve(receiving=True), tier in (3, 4, 5))
+                self.fill(1, 1, tier)
+                self.assertEqual(self.serve(receiving=False), tier in (4, 5))
+
+    def test_x_and_y_apply_independently_and_zero_disables_reaching_over(self):
+        self.fill(0, 1, 4)
+        self.fill(1, 1, 4)
+        self.assertFalse(self.serve(receiving=True))
+        self.assertTrue(self.serve(receiving=True, limits=(4, 5, -1)))
+        self.fill(0, 1, 1)
+        self.fill(1, 1, 5)
+        self.assertFalse(self.serve(receiving=True))
+        self.assertTrue(self.serve(receiving=True, limits=(3, 6, -1)))
+        self.assertFalse(self.serve(receiving=True, limits=(0, 6, -1)))
+        self.assertFalse(self.serve(receiving=True, limits=(3, 0, -1)))
+
+    def test_negative_offset_only_extends_placement_and_clamps_at_ground(self):
+        self.fill(0, 1, 3)
+        self.fill(1, 1, 0)
+        self.assertFalse(self.serve(receiving=True, limits=(3, 5, -2)))
+        self.assertTrue(self.serve(receiving=True, limits=(3, 5, -3)))
+        self.fill(1, 1, 3)
+        self.assertFalse(self.serve(receiving=False, limits=(3, 5, -3)))
+        self.fill(1, 1, 2)
+        self.assertFalse(self.serve(receiving=True, limits=(3, 5, 0)))
+
+    def test_forty_foot_uses_tallest_intervening_half_and_both_working_cells(self):
+        self.fill(1, 0, 3, '40')
+        self.fill(1, 1, 3, '40')
+        self.fill(0, 0, 3)
+        self.fill(0, 1, 4)
+        self.assertFalse(self.serve(receiving=True, size='40'))
+        self.fill(0, 1, 3)
+        self.assertTrue(self.serve(receiving=True, size='40'))
+        self.assertFalse(self.serve(receiving=False, size='40'))
+        self.fill(1, 0, 4, '40')
+        self.fill(1, 1, 4, '40')
+        self.assertTrue(self.serve(receiving=False, size='40'))
+        self.policy = BlockBorderAccessPolicy(above=False, below=False, left=False, right=False)
+        self.assertFalse(self.serve(receiving=True, size='40'))
+
+    def test_future_access_accepts_replacement_jump_and_detects_x_height_crossing(self):
+        self.fill(0, 1, 0)
+        self.fill(1, 1, 2)
+        target = ReceivingLocation(1, 1, '20')
+        result = self.rule.evaluate(self.block, PlacementProposal('A', 0, 1, 0, '20'), self.policy,
+                                    reach_stacker_jump_limits=(3, 5, -1))
+        self.assertNotIn(target, result.isolated_locations)
+        self.fill(0, 1, 3)
+        self.fill(1, 1, 3)
+        result = self.rule.evaluate(self.block, PlacementProposal('A', 0, 1, 3, '20'), self.policy,
+                                    reach_stacker_jump_limits=(3, 5, -1))
+        self.assertIn(target, result.isolated_locations)
+
+    def test_dead_space_stops_at_target_tier_y(self):
+        self.fill(0, 1, 3)
+        self.fill(1, 1, 2)
+        # Five vacancies at the exterior stack are reachable directly; three of
+        # six target vacancies can be filled at tiers 3, 4 and 5.
+        self.assertEqual(self.rule.inaccessible_tiers(self.block, self.policy,
+                                                      reach_stacker_jump_limits=(3, 5, -1)), 3)
+        self.assertEqual(self.rule.inaccessible_tiers(self.block, self.policy,
+                                                      reach_stacker_jump_limits=(2, 5, -1)), 6)
+
+    def test_direct_service_keeps_its_existing_height_behavior(self):
+        self.fill(0, 1, 0)
+        self.fill(1, 1, 6)
+        self.assertTrue(self.serve(receiving=True, limits=(0, 0, 0)))
 
 
 if __name__ == '__main__':

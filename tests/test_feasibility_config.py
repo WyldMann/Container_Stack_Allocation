@@ -99,22 +99,49 @@ equipment_access = false
                 self.assertEqual(parse_config(document).to_document(), document)
 
     def test_reach_stacker_jump_defaults_and_config_overrides(self):
-        self.assertEqual(self.load_text("").reach_stacker_jump_limits, (4, 1))
+        self.assertEqual(self.load_text("").reach_stacker_jump_limits, (3, 5, -1))
         options = {
-            "reach_stacker_jump_max_target_height": 3,
-            "reach_stacker_jump_max_height_difference": 0,
+            "reach_stacker_jump_max_intervening_height": 2,
+            "reach_stacker_jump_max_target_height": 4,
+            "reach_stacker_jump_placement_offset": -2,
         }
         settings = parse_config({"feasibility": options})
         exported = settings.to_document()
-        self.assertEqual(parse_config(exported).feasibility.reach_stacker_jump_limits, (3, 0))
-        self.assertEqual(
-            parse_config({"feasibility": options | {"reach_stacker_jump_max_target_height": 0}})
-            .feasibility.reach_stacker_jump_limits, (0, 0),
-        )
-        for name, value in (("reach_stacker_jump_max_target_height", -1),
-                            ("reach_stacker_jump_max_height_difference", -1)):
-            with self.subTest(name=name), self.assertRaisesRegex(ConfigurationError, name):
-                parse_config({"feasibility": {name: value}})
+        self.assertEqual(parse_config(exported).feasibility.reach_stacker_jump_limits, (2, 4, -2))
+        self.assertEqual(parse_config({"feasibility": {"reach_stacker_jump_max_intervening_height": 0,
+                                                      "reach_stacker_jump_placement_offset": 0}})
+                         .feasibility.reach_stacker_jump_limits, (0, 5, 0))
+        for name, invalid in (("reach_stacker_jump_max_target_height", -1),
+                              ("reach_stacker_jump_max_intervening_height", -1),
+                              ("reach_stacker_jump_placement_offset", 1)):
+            for value in (invalid, 1.5, True, "2", None):
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ConfigurationError, name):
+                    parse_config({"feasibility": {name: value}})
+
+    def test_reach_stacker_linked_ranges_reject_invalid_combinations(self):
+        for x, y, z in ((3, 3, -1), (4, 3, -1), (0, 0, 0), (0, 1, -1), (3, 5, -4)):
+            with self.subTest(x=x, y=y, z=z), self.assertRaises(ConfigurationError):
+                parse_config({"feasibility": {"reach_stacker_jump_max_intervening_height": x,
+                                             "reach_stacker_jump_max_target_height": y,
+                                             "reach_stacker_jump_placement_offset": z}})
+        for x, y, z in ((0, 1, 0), (1, 2, -1), (3, 4, -3), (3, 5, 0)):
+            with self.subTest(x=x, y=y, z=z):
+                options = dict(reach_stacker_jump_max_intervening_height=x,
+                               reach_stacker_jump_max_target_height=y, reach_stacker_jump_placement_offset=z)
+                settings = parse_config({"feasibility": options})
+                self.assertEqual(settings.feasibility.reach_stacker_jump_limits, (x, y, z))
+                self.assertEqual(parse_config(settings.to_document()).feasibility.reach_stacker_jump_limits, (x, y, z))
+
+    def test_legacy_reach_settings_migrate_into_linked_ranges(self):
+        settings = self.load_text("[feasibility]\nreach_stacker_jump_max_target_height = 4\n"
+                                  "reach_stacker_jump_max_height_difference = 1\n")
+        self.assertEqual(settings.reach_stacker_jump_limits, (4, 5, -1))
+        exported = parse_config({"feasibility": {"reach_stacker_jump_max_height_difference": 2}}).to_document()
+        self.assertNotIn("reach_stacker_jump_max_height_difference", exported["feasibility"])
+        self.assertEqual(parse_config(exported).feasibility.reach_stacker_jump_limits, (4, 5, -2))
+        with self.assertRaisesRegex(ConfigurationError, "mix legacy"):
+            parse_config({"feasibility": {"reach_stacker_jump_max_height_difference": 1,
+                                         "reach_stacker_jump_placement_offset": -1}})
 
     def test_stacking_safety_maxima_defaults_and_round_trips(self):
         self.assertEqual(self.load_text("").stacking_safety_maxima, 2)

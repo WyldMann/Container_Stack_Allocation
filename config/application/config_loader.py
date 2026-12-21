@@ -62,9 +62,24 @@ def _read_section(
 
 def _parse_feasibility(document: dict) -> FeasibilitySettings:
     section = _read_section(
-        document, "feasibility", {field.name for field in fields(FeasibilitySettings)} | {"require_slot_adjacency"},
+        document, "feasibility", {field.name for field in fields(FeasibilitySettings)}
+        | {"require_slot_adjacency", "reach_stacker_jump_max_height_difference"},
         _FEASIBILITY_ALIASES,
     )
+
+    legacy_reach = "reach_stacker_jump_max_height_difference"
+    if legacy_reach in section:
+        if any(name in section for name in ("reach_stacker_jump_max_intervening_height",
+                                            "reach_stacker_jump_placement_offset")):
+            raise ConfigurationError("Do not mix legacy reach stacker height difference with x/z settings.")
+        extra = section.pop(legacy_reach)
+        support = section.get("reach_stacker_jump_max_target_height", 4)
+        if type(extra) is not int or extra < 0 or type(support) is not int or support < 0:
+            raise ConfigurationError("Legacy reach stacker heights must be non-negative integers.")
+        # Bring old saved settings into the linked ranges x < y and -x <= z <= 0.
+        section.update(reach_stacker_jump_max_intervening_height=support,
+                       reach_stacker_jump_max_target_height=support + 1,
+                       reach_stacker_jump_placement_offset=-min(extra, support))
 
     if "require_slot_adjacency" in section and "slot_adjacency_mode" in section:
         raise ConfigurationError("Set either feasibility.require_slot_adjacency or feasibility.slot_adjacency_mode.")

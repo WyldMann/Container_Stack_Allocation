@@ -614,7 +614,8 @@ class _ShiftPlanner(_RelocationSearch):
         # Pickup jumps require the intervening stacks to fit below the target.
         # Ignore obstructions farther along the approach to keep the bound conservative.
         tier = self.target.tier_index
-        height = tier if machine.is_reach_stacker and tier <= settings.reach_stacker_jump_max_target_height else 0
+        height = (min(tier, settings.reach_stacker_jump_max_intervening_height)
+                  if machine.is_reach_stacker and tier + 1 <= settings.reach_stacker_jump_max_target_height else 0)
         for row_step, slot_step, open_border in self.rule._approaches(self._policy(block_id), use_sides):
             row = self.target.row_index + row_step
             slots = tuple(slot + slot_step for _, _, slot in self.target.footprint)

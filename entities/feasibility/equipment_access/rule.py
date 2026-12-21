@@ -28,7 +28,7 @@ class EquipmentAccessRule:
     def inaccessible_tiers(
         self, block: Block, policy: BlockBorderAccessPolicy,
         *, overhead: bool = False, twenty_foot_side_access: bool = False,
-        reach_stacker_jump_limits: tuple[int, int] | None = None,
+        reach_stacker_jump_limits: tuple[int, int, int] | None = None,
     ) -> int:
         """Count vacant tier positions a machine cannot fill from the current layout."""
         rows = block.getSlots()
@@ -86,13 +86,13 @@ class EquipmentAccessRule:
             reach_stacker_jump_limits=reach_stacker_jump_limits,
         )):
             return height + 1
-        # The jump's clearance improves as the target grows, up to the support height limit.
-        return min(capacity, reach_stacker_jump_limits[0] + 1)
+        # Clearance improves as the target grows, up to the absolute target tier y.
+        return min(capacity, reach_stacker_jump_limits[1])
 
     def prepare_context(
         self, block: Block, policy: BlockBorderAccessPolicy,
         *, twenty_foot_side_access: bool = False,
-        reach_stacker_jump_limits: tuple[int, int] | None = None,
+        reach_stacker_jump_limits: tuple[int, int, int] | None = None,
         occupied_access_for_placement: bool = False,
     ) -> EquipmentAccessContext:
         """Prepare baseline data; reuse only while the block remains unchanged."""
@@ -105,7 +105,8 @@ class EquipmentAccessRule:
         accessible = frozenset(
             location for location in receiving
             if self._can_serve(block, location, reachable, policy,
-                               twenty_foot_side_access=twenty_foot_side_access)
+                               twenty_foot_side_access=twenty_foot_side_access,
+                               reach_stacker_jump_limits=reach_stacker_jump_limits, receiving=True)
         )
         occupied = self._occupied_locations(block, ground)
         protected_occupied = receiving.intersection(occupied) if occupied_access_for_placement else occupied
@@ -171,7 +172,7 @@ class EquipmentAccessRule:
         require_destination_access: bool = False,
         twenty_foot_side_access: bool = False,
         destination_side_access: bool | None = None,
-        reach_stacker_jump_limits: tuple[int, int] | None = None,
+        reach_stacker_jump_limits: tuple[int, int, int] | None = None,
         destination_can_jump: bool = True,
         occupied_access_for_placement: bool = False,
     ) -> EquipmentAccessResult:
@@ -212,14 +213,14 @@ class EquipmentAccessRule:
         reachable_after = self._reachable_after(context, blocked) if blocked else context.reachable_ground
         lost_ground = context.reachable_ground - reachable_after if blocked else frozenset()
         ground_affected = self._affected_locations(lost_ground, distance=2 if reach_stacker_jump_limits else 1)
+        affected = ground_affected
+        if reach_stacker_jump_limits is not None:
+            height_changes = ((row, slot) for _, row, slot in proposal.footprint)
+            affected = affected | self._affected_locations(height_changes, distance=1)
         occupied = frozenset()
         if preserve_occupied_access:
-            affected = ground_affected
-            if reach_stacker_jump_limits is not None:
-                height_changes = ((row, slot) for _, row, slot in proposal.footprint)
-                affected = affected | self._affected_locations(height_changes, distance=1)
             occupied = context.accessible_occupied_locations & affected
-        receiving = context.accessible_locations & ground_affected if preserve_future_access else frozenset()
+        receiving = context.accessible_locations & affected if preserve_future_access else frozenset()
         if receiving or (occupied and occupied_access_for_placement):
             removed, _ = self._receiving_changes(block, proposal, context)
             receiving = receiving - removed
@@ -247,7 +248,7 @@ class EquipmentAccessRule:
             isolated_occupied = tuple(lost_access(
                 occupied, occupied_jump_limits, receiving=occupied_access_for_placement,
             ))
-            isolated_receiving = tuple(lost_access(receiving))
+            isolated_receiving = tuple(lost_access(receiving, reach_stacker_jump_limits, receiving=True))
         return EquipmentAccessResult(
             isolated_locations=isolated_receiving,
             destination_accessible=destination_accessible,
@@ -255,8 +256,8 @@ class EquipmentAccessRule:
         )
 
     @staticmethod
-    def _pickup_limits(jump_limits: tuple[int, int] | None) -> tuple[int, int] | None:
-        return None if jump_limits is None else (jump_limits[0], 0)
+    def _pickup_limits(jump_limits: tuple[int, int, int] | None) -> tuple[int, int, int] | None:
+        return None if jump_limits is None else (jump_limits[0], jump_limits[1], 0)
 
     @staticmethod
     def _affected_locations(positions: Iterable[Position], *, distance: int) -> set[ReceivingLocation]:
@@ -458,7 +459,7 @@ class EquipmentAccessRule:
         self, block: Block, location: ReceivingLocation,
         reachable: Set[Position], policy: BlockBorderAccessPolicy,
         *, twenty_foot_side_access: bool = False,
-        reach_stacker_jump_limits: tuple[int, int] | None = None,
+        reach_stacker_jump_limits: tuple[int, int, int] | None = None,
         proposal: PlacementProposal | None = None,
         receiving: bool = False,
     ) -> bool:
@@ -486,13 +487,14 @@ class EquipmentAccessRule:
 
         if reach_stacker_jump_limits is None:
             return False
-        max_support_height, max_difference = reach_stacker_jump_limits
-        support_height = max(self._stack_height(block, row, target_slot, proposal) for target_slot in target_slots)
-        # The top container is included in an occupied stack when checking pickup.
-        if not receiving:
-            support_height -= 1
-        if not 0 <= support_height <= max_support_height:
+        max_intervening_height, max_target_tier, placement_offset = reach_stacker_jump_limits
+        target_tier = max(self._stack_height(block, row, target_slot, proposal) for target_slot in target_slots)
+        if receiving:
+            target_tier += 1
+        if not 1 <= target_tier <= max_target_tier:
             return False
+        # Pickup must clear the obstruction; placement may descend by -z tiers.
+        offset = placement_offset if receiving else 0
 
         for row_step, slot_step, open_border in self._approaches(policy, use_sides):
             intervening_row = row + row_step
@@ -515,6 +517,7 @@ class EquipmentAccessRule:
                 self._stack_height(block, intervening_row, intervening_slot, proposal)
                 for intervening_slot in intervening_slots
             )
-            if 0 < intervening_height <= support_height + max_difference:
+            if (0 < intervening_height <= max_intervening_height
+                    and intervening_height + offset < target_tier):
                 return True
         return False

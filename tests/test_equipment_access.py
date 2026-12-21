@@ -54,7 +54,7 @@ class EquipmentAccessTests(unittest.TestCase):
 
         self.assertEqual(self.rule.inaccessible_tiers(self.block, self.policy), 4)
         self.assertEqual(self.rule.inaccessible_tiers(
-            self.block, self.policy, reach_stacker_jump_limits=(1, 1),
+            self.block, self.policy, reach_stacker_jump_limits=(2, 2, -1),
         ), 2)
         self.assertEqual(self.rule.inaccessible_tiers(self.block, self.policy, overhead=True), 0)
 

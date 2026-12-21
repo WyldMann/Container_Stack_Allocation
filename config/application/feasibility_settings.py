@@ -25,8 +25,9 @@ class FeasibilitySettings:
     stacking_safety_neighbor_right: bool = False
     stacking_safety_penalty_start: int | None = None
     reach_stacker_20ft_side_access: bool = False
-    reach_stacker_jump_max_target_height: int = 4
-    reach_stacker_jump_max_height_difference: int = 1
+    reach_stacker_jump_max_intervening_height: int = 3
+    reach_stacker_jump_max_target_height: int = 5
+    reach_stacker_jump_placement_offset: int = -1
     heavy_container_start_mode: str = "off"
     heavy_container_20ft_threshold: float = 24000
     heavy_container_40ft_threshold: float = 28000
@@ -45,10 +46,16 @@ class FeasibilitySettings:
             raise ValueError("inbound_max_shifts must be a non-negative integer.")
         if type(self.stacking_safety_maxima) is not int or self.stacking_safety_maxima < 1:
             raise ValueError("stacking_safety_maxima must be a positive integer.")
-        if type(self.reach_stacker_jump_max_target_height) is not int or self.reach_stacker_jump_max_target_height < 0:
-            raise ValueError("reach_stacker_jump_max_target_height must be a non-negative integer.")
-        if type(self.reach_stacker_jump_max_height_difference) is not int or self.reach_stacker_jump_max_height_difference < 0:
-            raise ValueError("reach_stacker_jump_max_height_difference must be a non-negative integer.")
+        if type(self.reach_stacker_jump_max_target_height) is not int or self.reach_stacker_jump_max_target_height < 1:
+            raise ValueError("reach_stacker_jump_max_target_height must be a positive integer.")
+        if type(self.reach_stacker_jump_max_intervening_height) is not int or self.reach_stacker_jump_max_intervening_height < 0:
+            raise ValueError("reach_stacker_jump_max_intervening_height must be a non-negative integer.")
+        if type(self.reach_stacker_jump_placement_offset) is not int or self.reach_stacker_jump_placement_offset > 0:
+            raise ValueError("reach_stacker_jump_placement_offset must be a non-positive integer.")
+        if self.reach_stacker_jump_max_intervening_height >= self.reach_stacker_jump_max_target_height:
+            raise ValueError("reach_stacker_jump_max_intervening_height (x) must be less than reach_stacker_jump_max_target_height (y).")
+        if self.reach_stacker_jump_placement_offset < -self.reach_stacker_jump_max_intervening_height:
+            raise ValueError("reach_stacker_jump_placement_offset (z) must be at least -reach_stacker_jump_max_intervening_height (-x).")
         for name in ("heavy_container_20ft_threshold", "heavy_container_40ft_threshold"):
             value = getattr(self, name)
             if type(value) not in (int, float):
@@ -103,8 +110,10 @@ class FeasibilitySettings:
             )
 
     @property
-    def reach_stacker_jump_limits(self) -> tuple[int, int]:
-        return self.reach_stacker_jump_max_target_height, self.reach_stacker_jump_max_height_difference
+    def reach_stacker_jump_limits(self) -> tuple[int, int, int]:
+        """Maximum obstruction height x, target tier y, and placement offset z."""
+        return (self.reach_stacker_jump_max_intervening_height,
+                self.reach_stacker_jump_max_target_height, self.reach_stacker_jump_placement_offset)
 
     @property
     def stacking_safety_neighbors(self) -> tuple[str, ...]:

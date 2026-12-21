@@ -183,7 +183,7 @@ class EquipmentAccessContextTests(unittest.TestCase):
         for occupied_access_for_placement in (False, True):
             with self.subTest(occupied_access_for_placement=occupied_access_for_placement):
                 self.assert_generated_layouts_match_reference(
-                    twenty_foot_side_access=True, reach_stacker_jump_limits=(3, 1),
+                    twenty_foot_side_access=True, reach_stacker_jump_limits=(3, 4, -1),
                     occupied_access_for_placement=occupied_access_for_placement,
                 )
 

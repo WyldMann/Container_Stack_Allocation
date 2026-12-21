@@ -208,7 +208,7 @@ class PlacementFeasibility:
         require_destination_access: bool = False,
         twenty_foot_side_access: bool = False,
         destination_side_access: bool | None = None,
-        reach_stacker_jump_limits: tuple[int, int] | None = None,
+        reach_stacker_jump_limits: tuple[int, int, int] | None = None,
         destination_can_jump: bool = True,
     ) -> EquipmentAccessResult:
         if policy is None:
