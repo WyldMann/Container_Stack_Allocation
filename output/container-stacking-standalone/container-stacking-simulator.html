@@ -296,10 +296,12 @@
                   <path class="reach-arrow"></path>
                   <use href="#reach-height-scene"/>
                   <path class="reach-height-motion"></path>
-                  <path class="reach-height-dimension" data-reach-dimension="support"></path>
-                  <path class="reach-height-dimension" data-reach-dimension="extra"></path>
-                  <text class="reach-height-label reach-height-limit" data-reach-limit="support" x="35" text-anchor="end"></text>
-                  <text class="reach-height-label reach-height-limit" data-reach-limit="extra" x="205"></text>
+                  <path class="reach-height-dimension" data-reach-dimension="target"></path>
+                  <path class="reach-height-dimension" data-reach-dimension="offset"></path>
+                  <path class="reach-height-dimension" data-reach-dimension="intervening"></path>
+                  <text class="reach-height-label reach-height-limit" data-reach-limit="target" x="35" text-anchor="end"></text>
+                  <text class="reach-height-label reach-height-limit" data-reach-limit="intervening" x="209"></text>
+                  <text class="reach-height-label reach-height-limit" data-reach-limit="offset" x="85" y="158" text-anchor="middle"></text>
                 </g>
               </svg>
             </div>
@@ -311,7 +313,7 @@
             </div>
           </div>
           <div>
-            <p class="placement-help">The height on the left counts the tiers below the highlighted container. The height on the right shows the allowed extra tiers above that level. Pickup allows zero extra tiers.</p>
+            <p class="placement-help">Shaded target tiers are accessible when reaching over the illustrated stack at height x. The target limit y counts from ground tier 1. Set 0 &le; x &lt; y and &minus;x &le; z &le; 0. Pickup always uses offset 0. Open borders and reachable working space are still required.</p>
             <p class="placement-help" data-reach-height-abbreviated hidden>Tall stacks are abbreviated in the drawing. The labels show their configured tier limits.</p>
           </div>
         </div>

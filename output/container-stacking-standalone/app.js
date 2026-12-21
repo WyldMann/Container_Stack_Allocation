@@ -38,8 +38,9 @@ const feasibilitySwitchDefaults = new Map([
   [reachStackerSideAccessPath, false], [rejectHeavierPath, true]
 ]);
 const reachStackerHeightSettings = {
-  support: {path: "feasibility.reach_stacker_jump_max_target_height", minimum: 0n, defaultValue: "4"},
-  extra: {path: "feasibility.reach_stacker_jump_max_height_difference", minimum: 0n, defaultValue: "1"}
+  intervening: {path: "feasibility.reach_stacker_jump_max_intervening_height", minimum: 0n, defaultValue: "3"},
+  target: {path: "feasibility.reach_stacker_jump_max_target_height", minimum: 1n, defaultValue: "5"},
+  offset: {path: "feasibility.reach_stacker_jump_placement_offset", maximum: 0n, defaultValue: "-1"}
 };
 const integerFeasibilitySettings = [
   ...Object.values(reachStackerHeightSettings),
@@ -177,8 +178,9 @@ const placementGroups = [
   options: {
     [reachStackerSideAccessPath]: ["Allow reach stackers to access 20 ft containers from the side",
       "Allow left and right approaches when reachable working space is available. Turn off to require an approach from above or below."],
-    [reachStackerHeightSettings.support.path]: ["Maximum tiers below target", "Count the tiers beneath the container being placed or picked up."],
-    [reachStackerHeightSettings.extra.path]: ["Maximum extra tiers for placement", "How many tiers the intervening stack may rise above the bottom of the target container."],
+    [reachStackerHeightSettings.intervening.path]: ["Maximum intervening height (x)", "Whole number from 0 to y - 1. Zero disables reaching over stacks."],
+    [reachStackerHeightSettings.target.path]: ["Maximum target tier (y)", "Highest target tier, counted from ground tier 1. Must be greater than x."],
+    [reachStackerHeightSettings.offset.path]: ["Placement offset (z)", "Whole number from -x to 0. A value of -1 permits placement at the intervening stack's top tier. Pickup must remain above it."],
     "feasibility.destination_access_mode": ["Unreachable destinations",
       "Check whether equipment can reach the destination before placement."],
     "feasibility.preserve_occupied_access_mode": ["Loss of access to occupied stacks",
@@ -533,92 +535,84 @@ function equipmentReachDiagram(rows) {
   input.addEventListener("input", update);
   update();
   diagram.querySelector(".reach-stacker-side-setting").append(option);
-  const [supportOption] = rows.get(reachStackerHeightSettings.support.path);
-  const [extraOption] = rows.get(reachStackerHeightSettings.extra.path);
-  diagram.querySelector(".reach-height-settings").append(supportOption, extraOption);
-  const supportInput = supportOption.querySelector("input");
-  const extraInput = extraOption.querySelector("input");
+  const heightInputs = Object.values(reachStackerHeightSettings).map(({path}) => {
+    const [option] = rows.get(path);
+    diagram.querySelector(".reach-height-settings").append(option);
+    return option.querySelector("input");
+  });
   const placement = diagram.querySelector('[data-reach-height="placement"]');
   const pickup = diagram.querySelector('[data-reach-height="pickup"]');
-  pickup.append(placement.querySelector("[data-reach-height-drawing]").cloneNode(true));
   const abbreviated = diagram.querySelector("[data-reach-height-abbreviated]");
+  pickup.append(placement.querySelector("[data-reach-height-drawing]").cloneNode(true));
   function updateHeight() {
-    const supportLimit = BigInt(supportInput.dataset.currentValue);
-    const extraLimit = BigInt(extraInput.dataset.currentValue);
-    const maxDrawnTiers = 10n;
-    const support = Number(supportLimit > maxDrawnTiers ? maxDrawnTiers : supportLimit);
-    const extra = Number(extraLimit > maxDrawnTiers ? maxDrawnTiers : extraLimit);
-    abbreviated.hidden = supportLimit <= maxDrawnTiers && extraLimit <= maxDrawnTiers;
-    const tallest = support + Math.max(1, extra);
-    const tierHeight = Math.min(15, 90 / tallest);
-    const highestRoof = 121 - tallest * tierHeight;
-    const viewTop = Math.min(0, Math.floor(reachHeightBoomTip(highestRoof)) - 8);
-    drawReachHeight(placement, {supportLimit, extraLimit, support, extra, tierHeight, viewTop});
-    drawReachHeight(pickup, {supportLimit, extraLimit: 0n, support, extra: 0, tierHeight, viewTop});
+    syncReachHeightRanges(heightInputs);
+    const [x, y, z] = heightInputs.map(input => BigInt(input.dataset.currentValue));
+    abbreviated.hidden = x <= 10n && y <= 10n && z >= -10n;
+    drawReachHeight(placement, {x, y, z});
+    drawReachHeight(pickup, {x, y, z: 0n});
   }
-  supportInput.addEventListener("input", updateHeight);
-  extraInput.addEventListener("input", updateHeight);
+  for (const input of heightInputs) input.addEventListener("input", updateHeight);
   updateHeight();
   return diagram;
 }
 
-function reachHeightBoomTip(interveningRoof) {
-  // Keep the boom above the edge of the intervening stack nearest the machine.
-  const edgeFraction = (190 - 85) / (251 - 85);
-  return Math.min(26, (interveningRoof - 4 - 84 * edgeFraction) / (1 - edgeFraction));
+function syncReachHeightRanges([intervening, target, offset]) {
+  const y = BigInt(target.dataset.currentValue);
+  const x = BigInt(intervening.dataset.currentValue) < y ? BigInt(intervening.dataset.currentValue) : y - 1n;
+  intervening.max = String(y - 1n);
+  target.min = String(x + 1n);
+  offset.min = String(-x);
+  if (BigInt(intervening.dataset.currentValue) !== x) intervening.commitIntegerValue(x);
+  if (BigInt(offset.dataset.currentValue) < -x) offset.commitIntegerValue(-x);
+  for (const input of [intervening, target, offset]) input.validateInteger();
 }
 
-function drawReachHeight(svg, {supportLimit, extraLimit, support, extra, tierHeight, viewTop}) {
+function drawReachHeight(svg, {x, y, z}) {
   const ground = 121;
-  const supportRoof = ground - support * tierHeight;
-  const targetRoof = supportRoof - tierHeight;
-  const interveningRoof = supportRoof - extra * tierHeight;
-  const tip = reachHeightBoomTip(Math.min(targetRoof, interveningRoof));
+  const drawnX = Number(x > 10n ? 10n : x);
+  const drawnY = Number(y > 10n ? 10n : y);
+  const tierHeight = Math.min(18, 90 / Math.max(1, drawnX, drawnY));
+  const targetRoof = ground - drawnY * tierHeight;
+  const interveningRoof = ground - drawnX * tierHeight;
+  const lowestSupport = x + z > 0n ? x + z : 0n;
+  const offsetFloor = ground - Number(lowestSupport > 10n ? 10n : lowestSupport) * tierHeight;
   const pickingUp = svg.dataset.reachHeight === "pickup";
-  const interveningHeight = supportLimit + extraLimit;
-  const tierLabel = value => value + (value === 1n ? " tier" : " tiers");
-  svg.setAttribute("viewBox", "0 " + viewTop + " 308 " + (150 - viewTop));
+  const minimumTier = lowestSupport + 1n;
+  const hasAccess = x > 0n && minimumTier <= y;
+  const edgeFraction = (190 - 85) / (251 - 85);
+  const tip = Math.min(18, (interveningRoof - 4 - 84 * edgeFraction) / (1 - edgeFraction));
+  const viewTop = Math.min(0, Math.floor(tip) - 8);
+  svg.setAttribute("viewBox", "0 " + viewTop + " 308 " + (170 - viewTop));
   svg.querySelector("title").textContent = (pickingUp ? "Pickup" : "Placement") +
-    " limit. Target container on tier " + (supportLimit + 1n) + ", with " + tierLabel(supportLimit) + " beneath it. " +
-    (interveningHeight > 0n ? "Maximum intervening stack height in tiers is " + interveningHeight + "." :
-      "No intervening stack is allowed.");
-
-  for (const [stack, left, count] of [["target", 54, support + 1], ["intervening", 128, support + extra]]) {
+    " over an intervening stack of " + x + " tiers. " +
+    (hasAccess ? "Accessible target tiers " + minimumTier + " through " + y + "." : "No target tiers accessible.") +
+    " Shaded tiers are accessible. Target limit y = " + y + "; offset z = " + z + ".";
+  for (const [stack, left, count] of [["target", 54, drawnY], ["intervening", 128, drawnX]]) {
     const tiers = [];
     for (let tier = 1; tier <= count; tier++) {
       const container = document.createElementNS(svg.namespaceURI, "use");
       container.setAttribute("href", "#reach-height-tier");
       container.classList.add("reach-height-tier");
-      if (stack === "target" && tier === count) container.classList.add("reach-height-target");
+      if (stack === "target" && hasAccess && BigInt(tier) >= minimumTier) container.classList.add("reach-height-target");
       container.setAttribute("transform", "translate(" + left + " " + (ground - tier * tierHeight) + ") scale(1 " + (tierHeight / 15) + ")");
       tiers.push(container);
     }
     svg.querySelector('[data-reach-stack="' + stack + '"]').replaceChildren(...tiers);
   }
-
   svg.querySelector(".reach-height-boom").setAttribute("d", "M251 84 85 " + tip);
-  svg.querySelector(".reach-arrow").setAttribute("d", "M85 " + tip + "v13m-12 0h24");
-  const upper = tip + 20;
-  const lower = targetRoof - 4;
-  svg.querySelector(".reach-height-motion").setAttribute("d", pickingUp ?
-    "M85 " + lower + "V" + upper + "m-4 4 4-4 4 4" :
-    "M85 " + upper + "V" + lower + "m-4-4 4 4 4-4");
-  svg.querySelector('[data-reach-dimension="support"]').setAttribute("d",
-    support ? "M38 " + supportRoof + "h11m-6 0V121m-5 0h11" : "M38 121h11");
-  svg.querySelector('[data-reach-dimension="extra"]').setAttribute("d",
-    extra ? "M192 " + interveningRoof + "h11m-5 0V" + supportRoof + "m-6 0h11" :
-      "M117 " + supportRoof + "h10m64 0h12");
-  const boomAtLabelEnd = tip + (84 - tip) * ((237 - 85) / (251 - 85));
-  const clearanceLabelY = Math.min(97, Math.max(supportRoof + 12, boomAtLabelEnd + 14));
-  for (const [dimension, value, baseline] of [
-    ["support", supportLimit, (supportRoof + ground) / 2 + 4], ["extra", extraLimit, clearanceLabelY]
-  ]) {
-    const label = svg.querySelector('[data-reach-limit="' + dimension + '"]');
-    label.textContent = tierLabel(value);
-    label.setAttribute("y", baseline);
-    if (label.textContent.length > 6) label.setAttribute("textLength", "32");
-    else label.removeAttribute("textLength");
+  svg.querySelector(".reach-arrow").setAttribute("d", "M85 " + tip + "v8m-12 0h24");
+  svg.querySelector(".reach-height-motion").setAttribute("d", "");
+  for (const [dimension, left, roof] of [["target", 38, targetRoof], ["intervening", 202, interveningRoof]]) {
+    svg.querySelector('[data-reach-dimension="' + dimension + '"]').setAttribute("d",
+      "M" + left + " " + roof + "h8m-4 0V121m-4 0h8");
   }
+  svg.querySelector('[data-reach-dimension="offset"]').setAttribute("d",
+    "M119 " + interveningRoof + "h7m-3.5 0V" + offsetFloor + "m-3.5 0h7");
+  svg.querySelector('[data-reach-limit="target"]').textContent = "y = " + y;
+  svg.querySelector('[data-reach-limit="target"]').setAttribute("y", (targetRoof + ground) / 2 + 4);
+  svg.querySelector('[data-reach-limit="intervening"]').textContent = "x = " + x;
+  svg.querySelector('[data-reach-limit="intervening"]').setAttribute("y", 128);
+  svg.querySelector('[data-reach-limit="offset"]').textContent = "z = " + z;
 }
 
 function updateEquipmentReachOutcomes(outcome) {
@@ -1217,34 +1211,62 @@ function addFeasibilitySwitch(rows, fields, path, source, {start, prefix, suffix
 }
 
 function addIntegerFeasibilitySettings(rows, fields, sources, {start, prefix, suffix, qualified}) {
-  for (const {path, minimum, defaultValue} of integerFeasibilitySettings) {
+  for (const {path, minimum, maximum, defaultValue} of integerFeasibilitySettings) {
     const source = sources.get(path);
     const literal = source?.value ?? defaultValue;
     const parsed = tomlInteger.test(literal) ? BigInt(literal.replaceAll("_", "")) : null;
     const input = el("input");
     input.type = "number";
-    input.min = String(minimum);
+    if (minimum !== undefined) input.min = String(minimum);
+    if (maximum !== undefined) input.max = String(maximum);
     input.step = "1";
     input.required = true;
     input.inputMode = "numeric";
-    input.dataset.currentValue = parsed !== null && parsed >= minimum ? String(parsed) : defaultValue;
-    input.value = parsed === null ? literal : String(parsed);
+    const inRange = value => (!input.min || value >= BigInt(input.min)) && (!input.max || value <= BigInt(input.max));
+    const bounded = value => {
+      if (input.min && value < BigInt(input.min)) value = BigInt(input.min);
+      if (input.max && value > BigInt(input.max)) value = BigInt(input.max);
+      return value;
+    };
+    input.dataset.currentValue = parsed === null ? defaultValue : String(bounded(parsed));
+    input.value = parsed === null ? literal : input.dataset.currentValue;
     const row = el("label", undefined, "toml-setting");
     row.append(el("span"), input);
     const option = addPlacementOption(rows, path, row, input);
-    const warning = el("p", "Enter a whole number of " + minimum + " or greater.", "placement-help error");
+    const warning = el("p", minimum === undefined ? "Enter a whole number of " + maximum + " or less." :
+      "Enter a whole number of " + minimum + " or greater.", "placement-help error");
     warning.id = input.getAttribute("aria-describedby") + "-error";
     input.setAttribute("aria-describedby", input.getAttribute("aria-describedby") + " " + warning.id);
     warning.setAttribute("aria-live", "polite");
     option.append(warning);
-    let edited = false;
+    let edited = parsed !== null && !inRange(parsed);
     function validate() {
-      const valid = /^\d+$/.test(input.value) && BigInt(input.value) >= minimum;
+      warning.textContent = input.min && input.max ? "Enter a whole number from " + input.min + " to " + input.max + "." :
+        input.min ? "Enter a whole number of " + input.min + " or greater." : "Enter a whole number of " + input.max + " or less.";
+      const valid = /^-?\d+$/.test(input.value) && inRange(BigInt(input.value));
       input.setAttribute("aria-invalid", String(!valid));
       input.setCustomValidity(valid ? "" : warning.textContent);
       warning.hidden = valid;
       return valid;
     }
+    input.validateInteger = validate;
+    input.commitIntegerValue = next => {
+      input.value = input.dataset.currentValue = String(bounded(BigInt(next)));
+      edited = true;
+      validate();
+    };
+    function commitNumber() {
+      const next = /^-?\d+$/.test(input.value) ? BigInt(input.value) : BigInt(input.dataset.currentValue);
+      input.commitIntegerValue(next);
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+    }
+    input.addEventListener("blur", commitNumber);
+    input.addEventListener("change", commitNumber);
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      commitNumber();
+    });
     validate();
     input.addEventListener("input", () => {
       if (validate()) {
@@ -1329,6 +1351,55 @@ function addMissingStackingNeighbors(rows, fields, source, offset) {
   }
 }
 
+// Upgrade saved two-variable TOMLs into x < y and -x <= z <= 0.
+function migrateLegacyReachToml(source) {
+  const oldKey = "reach_stacker_jump_max_height_difference";
+  const targetPath = reachStackerHeightSettings.target.path;
+  const ranges = new Map();
+  let section = "";
+  for (let offset = 0; offset < source.length;) {
+    let end = source.indexOf("\n", offset);
+    if (end < 0) end = source.length;
+    const line = source.slice(offset, end);
+    const table = tomlTable.exec(line.trim());
+    if (table) section = table[1];
+    const match = tomlAssignment.exec(line);
+    if (match) {
+      const start = offset + match[1].length;
+      const boundary = tomlValueEnd(source, start);
+      const parts = tomlParts([section, match[2]].filter(Boolean).join("."));
+      const literal = source.slice(start, boundary).trimEnd();
+      if (parts.length === 2 && parts[0] === "feasibility") {
+        ranges.set(parts.join("."), {start, end: start + literal.length, value: literal,
+          prefix: match[1], inline: false});
+      } else if (parts.join(".") === "feasibility") {
+        readInlinePlacementOptions(new Map(), "feasibility", literal, start, (path, range, prefix) =>
+          ranges.set(path, {...range, prefix, inline: true}));
+      }
+      end = source.indexOf("\n", boundary);
+      if (end < 0) end = source.length;
+    }
+    offset = end + 1;
+  }
+  const old = ranges.get("feasibility." + oldKey);
+  if (!old || ranges.has(reachStackerHeightSettings.intervening.path) || ranges.has(reachStackerHeightSettings.offset.path)) return source;
+  const target = ranges.get(targetPath);
+  const extra = tomlInteger.test(old.value) ? BigInt(old.value.replaceAll("_", "")) : -1n;
+  const support = !target ? 4n : tomlInteger.test(target.value) ? BigInt(target.value.replaceAll("_", "")) : -1n;
+  if (extra < 0n || support < 0n) return source;
+  const prefix = key => old.prefix.replace(oldKey, key);
+  const separator = old.inline ? ", " : "\n";
+  let replacement = prefix("reach_stacker_jump_max_intervening_height") + support + separator +
+    prefix("reach_stacker_jump_placement_offset") + (- (extra < support ? extra : support));
+  if (!target) replacement += separator + prefix("reach_stacker_jump_max_target_height") + (support + 1n);
+  const edits = [{start: old.start - old.prefix.length, end: old.end, value: replacement}];
+  if (target) edits.push({...target, value: String(support + 1n)});
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    source = source.slice(0, edit.start) + edit.value + source.slice(edit.end);
+  }
+  return source;
+}
+
 function showToml(kind, text, loadedFrom) {
   const previousMaxima = tomlDocuments.config?.placementRows.get("feasibility.stacking_safety_maxima")?.[0]
     .querySelector("input")?.dataset.currentValue ?? "2";
@@ -1336,7 +1407,8 @@ function showToml(kind, text, loadedFrom) {
     .querySelector("input")?.dataset.currentValue ?? "0";
   const previousLimitMultiplier = tomlDocuments.config?.placementRows.get("heuristic.stacking_safety_limit_multiplier")?.[0]
     .querySelector('input[type="range"]')?.value ?? "0.25";
-  const source = text.replace(/\r\n?/g, "\n");
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const source = kind === "config" ? migrateLegacyReachToml(normalized) : normalized;
   const fields = [];
   const csvPaths = new Map();
   const ruleControls = {};
