@@ -165,17 +165,17 @@ test("the preview button resets the active simulation and returns to Generate pr
   ), true);
   const originalInputs = await page.evaluate(() => buildDraft());
   await button(page, "Place container").click();
-  await feedback(page, "1 of 2 processed · 1 placed").waitFor();
+  await feedback(page, "1 of 2 processed Â· 1 placed").waitFor();
 
   page.once("dialog", dialog => dialog.dismiss());
   await reset.click();
-  await feedback(page, "1 of 2 processed · 1 placed").waitFor();
+  await feedback(page, "1 of 2 processed Â· 1 placed").waitFor();
   page.once("dialog", async dialog => {
     assert.match(dialog.message(), /clears simulation progress/);
     await dialog.accept();
   });
   await reset.click();
-  await feedback(page, "0 of 2 processed · 0 placed").waitFor();
+  await feedback(page, "0 of 2 processed Â· 0 placed").waitFor();
   assert.equal(await reset.isEnabled(), true);
   assert.deepEqual(await page.evaluate(() => buildDraft()), originalInputs);
 
@@ -250,7 +250,7 @@ test("mobile simulation actions stay compact and map zoom remains reachable", as
   await page.getByRole("spinbutton", {name: "Delay (s)"}).fill("60");
   await button(page, "Run").click();
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "1 of 2 processed · 1 placed").waitFor();
+  await feedback(page, "1 of 2 processed Â· 1 placed").waitFor();
   await page.keyboard.press("Escape");
   assert.equal(await more.getAttribute("aria-expanded"), "false");
   await more.click();
@@ -530,11 +530,11 @@ test("container size clustering edits and previews independent size multipliers"
   assert.equal(await twenty.inputValue(), "0.0");
   assert.equal(await forty.inputValue(), "1.0");
   await forty.fill("2.0");
-  await graph.getByText(/Matching support at distance 0 · 1\.587×/).waitFor();
+  await graph.getByText(/Matching support at distance 0 Â· 1\.587Ã—/).waitFor();
   await size.selectOption("20");
-  await graph.getByText("Clustering is off for 20 ft containers · 1× for any neighbor.").waitFor();
+  await graph.getByText("Clustering is off for 20 ft containers Â· 1Ã— for any neighbor.").waitFor();
   await twenty.fill("1.0");
-  await graph.getByText(/Matching support at distance 0 · 1\.26×/).waitFor();
+  await graph.getByText(/Matching support at distance 0 Â· 1\.26Ã—/).waitFor();
   const edited = await config();
   assert.match(edited, /^size_cluster_20ft_multiplier = 1\.0$/m);
   assert.match(edited, /^size_cluster_40ft_multiplier = 2\.0$/m);
@@ -548,7 +548,7 @@ test("container size clustering edits and previews independent size multipliers"
   assert.equal(await twenty.inputValue(), "0.0");
   assert.equal(await forty.inputValue(), "1.0");
   await size.selectOption("20");
-  await graph.getByText("Clustering is off for 20 ft containers · 1× for any neighbor.").waitFor();
+  await graph.getByText("Clustering is off for 20 ft containers Â· 1Ã— for any neighbor.").waitFor();
   await twenty.fill("0.5");
   await forty.fill("1.25");
   const inline = "heuristic = {size_cluster_20ft_multiplier = 0.5, size_cluster_40ft_multiplier = 1.25}\n";
@@ -748,9 +748,9 @@ test("slot adjacency previews decay, switches modes and preserves legacy TOML", 
   const config = () => page.evaluate(() => buildDraft().config_toml);
   assert.equal(await modes.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
   assert.equal(await half.inputValue(), "1.0");
-  assert.match(await note.textContent(), /0\.5×.*0\.25×/);
+  assert.match(await note.textContent(), /0\.5Ã—.*0\.25Ã—/);
   await half.fill("0.5");
-  assert.match(await note.textContent(), /0\.25×.*0\.0625×/);
+  assert.match(await note.textContent(), /0\.25Ã—.*0\.0625Ã—/);
   assert.match(await config(), /^hl_slot_adjacency = 0\.5$/m);
   for (const [label, mode, pattern] of [["Reject", "feasibility", /rejection/], ["Off", "off", /full score/]]) {
     await modes.getByText(label, {exact: true}).click();
@@ -937,13 +937,13 @@ test("block settings grey inactive preferences and lock the full settings group 
   await aRow.getByText("Choose a whole number from 1 to 2.", {exact: true}).waitFor();
   await start.fill("2");
   await start.press("Tab");
-  await aRow.getByText("Row 2 1× · 2 rows away 0.5×", {exact: true}).waitFor();
+  await aRow.getByText("Row 2 1Ã— Â· 2 rows away 0.5Ã—", {exact: true}).waitFor();
   await half.fill("1.5");
   await half.press("Tab");
-  await aRow.getByText("Row 2 1× · 1.5 rows away 0.5×", {exact: true}).waitFor();
+  await aRow.getByText("Row 2 1Ã— Â· 1.5 rows away 0.5Ã—", {exact: true}).waitFor();
   await slotNumber.fill("3");
   await slotNumber.press("Tab");
-  await aSlot.getByText("Slot 3 1× · 2 slots away 0.5×", {exact: true}).waitFor();
+  await aSlot.getByText("Slot 3 1Ã— Â· 2 slots away 0.5Ã—", {exact: true}).waitFor();
   assert.equal(await heatmapValue(1, 1), "1.50");
   await a.getByRole("switch", {name: "Block A above border access"}).click();
   await page.waitForFunction(() => !document.querySelector("dialog[open] .yard-block-save").disabled);
@@ -953,13 +953,13 @@ test("block settings grey inactive preferences and lock the full settings group 
   assert.equal(await save.isDisabled(), true);
   assert.deepEqual(saved.map(({branch, block_id}) => [branch, block_id]), [["JKT74", "10"]]);
   await enabled(aRow).click();
-  await aRow.getByText("Active preference · Row 2", {exact: true}).waitFor();
+  await aRow.getByText("Active preference Â· Row 2", {exact: true}).waitFor();
   assert.equal(await heatmapValue(1, 1), "0.94");
   assert.notEqual(await optionsBackground(aRow), offBackground);
   assert.equal(await optionsBackground(aSlot), offBackground);
   assert.equal(await enabled(aSlot).isChecked(), false);
   await enabled(aSlot).click();
-  await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
+  await aSlot.getByText("Active preference Â· Slot 3", {exact: true}).waitFor();
   assert.equal(await enabled(aRow).isChecked(), true);
   assert.equal(await heatmapValue(1, 1), "0.47");
   assert.equal(await heatmapValue(2, 3), "1.50");
@@ -970,7 +970,7 @@ test("block settings grey inactive preferences and lock the full settings group 
   await button(page, "Block B settings").click();
   assert.equal(await enabled(bSlot).isChecked(), false);
   await enabled(bSlot).click();
-  await bSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
+  await bSlot.getByText("Active preference Â· Slot 3", {exact: true}).waitFor();
   await button(b, "Close").click();
   await button(page, "Block A settings").click();
   assert.equal(await enabled(aRow).isChecked(), true);
@@ -991,7 +991,7 @@ test("block settings grey inactive preferences and lock the full settings group 
   assert.match(toml, /\[stacking_start_by_block\."OTHER"\]\n"10" = \{axis = "off"\}/);
 
   await enabled(aSlot).click();
-  await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
+  await aSlot.getByText("Active preference Â· Slot 3", {exact: true}).waitFor();
   const editableSlotInput = await background(slotNumber);
   const editableHeatmapColor = await heatmapColor(1, 1);
   await button(a, "Close").click();
@@ -1043,7 +1043,7 @@ test("distance patterns can be edited, reordered, and previewed independently on
   await patternToggle(slot).check();
   await button(slot, "Add interval").click();
   await rate(slot, 2).fill("-1");
-  await chartIntervals(slot).getByText("2 steps · Rate -1", {exact: true}).waitFor();
+  await chartIntervals(slot).getByText("2 steps Â· Rate -1", {exact: true}).waitFor();
   assert.equal(await cell(1, 3).textContent(), "0.50");
   await rate(slot, 2).press("Tab");
   await waitForValue(1, 3, "0.25");
@@ -1058,7 +1058,7 @@ test("distance patterns can be edited, reordered, and previewed independently on
 
   await patternToggle(row).check();
   await rate(row, 1).fill("0");
-  await chartIntervals(row).getByText("2 steps · Rate 0", {exact: true}).waitFor();
+  await chartIntervals(row).getByText("2 steps Â· Rate 0", {exact: true}).waitFor();
   const rowChart = row.locator(".placement-graph");
   const dropsToOriginal = await rowChart.locator("svg").evaluate(svg => {
     const original = Array.from(svg.querySelector(".original-decay").points);
@@ -1071,7 +1071,7 @@ test("distance patterns can be edited, reordered, and previewed independently on
   await rate(row, 1).press("Tab");
   await waitForValue(2, 3, "0.25");
   await rowLength.fill("9");
-  await chartIntervals(row).getByText("9 steps · Rate 0", {exact: true}).waitFor();
+  await chartIntervals(row).getByText("9 steps Â· Rate 0", {exact: true}).waitFor();
   await rowChart.getByText(/Pattern repeats every 9 steps/).waitFor();
   await rowLength.press("Tab");
   await patternToggle(slot).uncheck();
@@ -1102,7 +1102,7 @@ test("equipment access controls can edit a TOML with legacy loader keys", async 
   await openPlacementSettings(page);
   await page.getByRole("switch", {name: "Advanced Settings", exact: true}).check();
   const group = page.getByRole("group", {name: "Equipment access", exact: true});
-  await group.getByText(/When the block’s RTG serves the placement/).waitFor();
+  await group.getByText(/When the blockâ€™s RTG serves the placement/).waitFor();
   for (const name of ["Loss of access to occupied stacks", "Loss of access to future receiving locations"]) {
     assert.equal(await group.getByRole("radiogroup", {name, exact: true}).count(), 1);
   }
@@ -1124,31 +1124,31 @@ test("equipment access controls can edit a TOML with legacy loader keys", async 
   const rtg = diagram.getByRole("img", {name: /^The crane spans the yard rows/});
   assert.equal(await modes.getByRole("radio", {name: "Reduce score"}).isChecked(), true);
   assert.equal(await weight.inputValue(), "0.6");
-  assert.deepEqual(await blockedLabels.allTextContents(), ["0.6×", "0.6×", "0.6×"]);
-  assert.equal(await sideLabel.textContent(), "1×");
-  assert.deepEqual(await rtg.locator(".reach-destination-label").allTextContents(), ["1×", "1×"]);
+  assert.deepEqual(await blockedLabels.allTextContents(), ["0.6Ã—", "0.6Ã—", "0.6Ã—"]);
+  assert.equal(await sideLabel.textContent(), "1Ã—");
+  assert.deepEqual(await rtg.locator(".reach-destination-label").allTextContents(), ["1Ã—", "1Ã—"]);
   await weight.fill("0.7");
-  assert.deepEqual(await blockedLabels.allTextContents(), ["0.7×", "0.7×", "0.7×"]);
+  assert.deepEqual(await blockedLabels.allTextContents(), ["0.7Ã—", "0.7Ã—", "0.7Ã—"]);
   assert.equal(await page.evaluate(() => buildDraft().config_toml), text.replace("0.6", "0.7"));
   await sideAccess.uncheck();
-  assert.equal(await sideLabel.textContent(), "0.7×");
+  assert.equal(await sideLabel.textContent(), "0.7Ã—");
   await sideAccess.check();
   await modes.getByText("Reject", {exact: true}).click();
   assert.equal(await visibleCrosses.count(), 3);
   assert.deepEqual(await blockedLabels.allTextContents(), ["", "", ""]);
-  assert.equal(await sideLabel.textContent(), "1×");
-  assert.deepEqual(await rtg.locator(".reach-destination-label").allTextContents(), ["1×", "1×"]);
+  assert.equal(await sideLabel.textContent(), "1Ã—");
+  assert.deepEqual(await rtg.locator(".reach-destination-label").allTextContents(), ["1Ã—", "1Ã—"]);
   assert.match(await page.evaluate(() => buildDraft().config_toml), /loader_destination_access_mode = "feasibility"/);
   await modes.getByText("Off", {exact: true}).click();
   assert.equal(await visibleCrosses.count(), 0);
   await sideAccess.uncheck();
-  assert.deepEqual(await diagram.locator(".reach-destination-label").allTextContents(), Array(9).fill("1×"));
+  assert.deepEqual(await diagram.locator(".reach-destination-label").allTextContents(), Array(9).fill("1Ã—"));
   assert.equal(await visibleCrosses.count(), 0);
   assert.match(await page.evaluate(() => buildDraft().config_toml), /loader_destination_access_mode = "off"/);
   await sideAccess.check();
   await modes.getByText("Reduce score", {exact: true}).click();
-  assert.deepEqual(await blockedLabels.allTextContents(), ["0.7×", "0.7×", "0.7×"]);
-  assert.equal(await sideLabel.textContent(), "1×");
+  assert.deepEqual(await blockedLabels.allTextContents(), ["0.7Ã—", "0.7Ã—", "0.7Ã—"]);
+  assert.equal(await sideLabel.textContent(), "1Ã—");
   assert.match(await page.evaluate(() => buildDraft().config_toml), /loader_destination_access_mode = "heuristic"/);
 });
 
@@ -1385,7 +1385,7 @@ test("optional container details match the focused card and survive placement", 
   await page.getByText(/Simulation complete.*1 placed/).waitFor();
   assert.deepEqual(await containerDetails(page), {...details, Status: "placed"});
 
-  await page.getByRole("button", {name: /^Block A, row \d, Slots \d\d–\d\d,/}).click();
+  await page.getByRole("button", {name: /^Block A, row \d, Slots \d\dâ€“\d\d,/}).click();
   await button(page.locator(".yard-tier-table"), "MAN-40").click();
   await page.getByRole("region", {name: "Yard container details", exact: true})
     .getByText("Accessible", {exact: true}).waitFor();
@@ -1393,7 +1393,7 @@ test("optional container details match the focused card and survive placement", 
   const expectedYardFields = {...details};
   delete expectedYardFields.Status;
   delete expectedYardFields.Source;
-  assert.match(Location, /^JKT74 · A · Row \d\d · Slots \d\d–\d\d · Tier \d+$/);
+  assert.match(Location, /^JKT74 Â· A Â· Row \d\d Â· Slots \d\dâ€“\d\d Â· Tier \d+$/);
   assert.equal(pickupAccess, "Accessible");
   assert.deepEqual(yardFields, expectedYardFields);
 
@@ -1403,7 +1403,7 @@ test("optional container details match the focused card and survive placement", 
   await select("Size").selectOption("20");
   await button(page, "Add to queue").click();
   await feedback(page, "QUICK-20 added to the inbound queue.").waitFor();
-  assert.equal((await containerDetails(page)).Weight, "—");
+  assert.equal((await containerDetails(page)).Weight, "â€”");
 });
 
 test("editing the focused queue card uses dropdowns and refreshes the next placement", async t => {
@@ -1476,7 +1476,7 @@ test("the dummy option disables optional details and leaves drafted values for a
   await feedback(page, "DUMMY-INBOUND-1 added to the inbound queue.").waitFor();
   const details = await containerDetails(page);
   assert.equal(details.Size, "20 ft");
-  assert.equal(details.Vessel, "—");
+  assert.equal(details.Vessel, "â€”");
   assert.equal(details.Source, "Dummy container");
 });
 
@@ -1496,7 +1496,7 @@ test("tier contents keep their columns and open container details and trace belo
     ["Tier", "Container", "Size", "Fill", "Op.", "Grade", "Weight"]);
   assert.equal(await details.isHidden(), true);
   await oldContainer.press("Enter");
-  await details.getByRole("heading", {name: "Container details · OLD"}).waitFor();
+  await details.getByRole("heading", {name: "Container details Â· OLD"}).waitFor();
   await details.getByText("Accessible", {exact: true}).waitFor();
   assert.equal(await oldContainer.getAttribute("aria-expanded"), "true");
   assert.equal((await containerDetails(page, "Yard container details")).Weight, "100");
@@ -1528,7 +1528,7 @@ test("tier contents keep their columns and open container details and trace belo
 
   await button(page, "Place container").click();
   await status.filter({hasText: "#2 DUMMY-INBOUND-2"}).waitFor();
-  const pairedStack = page.getByRole("button", {name: /^Block A, row \d, Slots \d\d–\d\d,/});
+  const pairedStack = page.getByRole("button", {name: /^Block A, row \d, Slots \d\dâ€“\d\d,/});
   await pairedStack.click();
   assert.equal(await contents.getByText("View trace", {exact: true}).count(), 0);
   await button(contents, "NEW01").click();
@@ -1548,7 +1548,7 @@ test("tier contents keep their columns and open container details and trace belo
   await button(page, "Place container").click();
   await status.filter({hasText: "#2 DUMMY-INBOUND-2 placed"}).waitFor();
   await button(contents, "DUMMY-INBOUND-2").click();
-  await details.getByRole("heading", {name: "Container details · DUMMY-INBOUND-2"}).waitFor();
+  await details.getByRole("heading", {name: "Container details Â· DUMMY-INBOUND-2"}).waitFor();
   await details.getByText("20 ft", {exact: true}).waitFor();
   assert.equal(await details.getByText("View trace", {exact: true}).count(), 0);
 });
@@ -1558,7 +1558,7 @@ test("queue move is disabled for buried containers and makes an accessible conta
   const contents = page.locator(".yard-tier-table");
   const details = page.locator(".yard-tier-table + .yard-container-details");
   const queueMove = button(details, "Queue move container");
-  const stack = page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/});
+  const stack = page.getByRole("button", {name: /^Block A, row 1, Slots 01â€“02,/});
   await stack.click();
   await button(contents, "OLD").click();
   await details.getByText("Not accessible", {exact: true}).waitFor();
@@ -1612,7 +1612,7 @@ test("the shift plan displays lift order without staging destinations or equipme
   const idle = panel.getByText("Select a container and choose Add to shift plan.");
   const tierContents = page.locator(".yard-tier-table");
   await idle.waitFor();
-  await map.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/}).click();
+  await map.getByRole("button", {name: /^Block A, row 1, Slots 01â€“02,/}).click();
   await button(tierContents, "OLD").click();
   const trigger = button(page, "Add to shift plan");
   assert.equal(await panel.isVisible(), true);
@@ -1622,7 +1622,7 @@ test("the shift plan displays lift order without staging destinations or equipme
   assert.equal(await button(panel, "Start planning").textContent(), "Start planning");
   assert.deepEqual(operations.filter(op => op.startsWith("container_shift_")), []);
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · 2 shifts").waitFor();
+  await panel.getByText("Clearance order ready Â· 2 shifts").waitFor();
   assert.deepEqual(operations.filter(op => op.startsWith("container_shift_")), ["container_shift_clearance"]);
   assert.equal(await button(panel, "Find staging locations").count(), 0);
   assert.equal(await panel.getByRole("combobox").count(), 0);
@@ -1639,7 +1639,7 @@ test("the shift plan displays lift order without staging destinations or equipme
   await button(settings, "Close").click();
   await panel.getByText("Choose Start planning to calculate the lift order.").waitFor();
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · 2 shifts").waitFor();
+  await panel.getByText("Clearance order ready Â· 2 shifts").waitFor();
   const rows = panel.locator("tbody tr");
   await button(panel, "Show lift 2 for LOWER").click();
   assert.equal(await map.locator(".yard-shift-marker").count(), 1);
@@ -1651,7 +1651,7 @@ test("the shift plan displays lift order without staging destinations or equipme
   await button(tierContents, "UPPER").click();
   await trigger.click();
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · no shifts needed", {exact: true}).waitFor();
+  await panel.getByText("Clearance order ready Â· no shifts needed", {exact: true}).waitFor();
   assert.equal(await rows.count(), 1);
   page.once("dialog", dialog => dialog.accept());
   await button(page, "Remove top container").click();
@@ -1659,7 +1659,7 @@ test("the shift plan displays lift order without staging destinations or equipme
   await button(tierContents, "OLD").click();
   await trigger.click();
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · 1 shift").waitFor();
+  await panel.getByText("Clearance order ready Â· 1 shift").waitFor();
   assert.equal(await rows.count(), 2);
 });
 
@@ -1667,18 +1667,18 @@ test("adding a shift target replaces the previous target and its lift order", as
   const page = await openPreview(t, 0, {width: 1200, height: 900}, {shiftTarget: true});
   const panel = page.locator(".yard-shift-plan");
   const queue = panel.getByRole("list", {name: "Shift target"});
-  await page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/}).click();
+  await page.getByRole("button", {name: /^Block A, row 1, Slots 01â€“02,/}).click();
   await button(page.locator(".yard-tier-table"), "OLD").click();
   await button(page, "Add to shift plan").click();
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · 2 shifts").waitFor();
+  await panel.getByText("Clearance order ready Â· 2 shifts").waitFor();
   await button(page.locator(".yard-tier-table"), "LOWER").click();
   await button(page, "Add to shift plan").click();
   assert.deepEqual(await queue.locator("strong").allTextContents(), ["LOWER"]);
   assert.equal(await panel.locator("tbody tr").count(), 0);
   assert.equal(await button(panel, "Stage shift plan").count(), 0);
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · 1 shift", {exact: true}).waitFor();
+  await panel.getByText("Clearance order ready Â· 1 shift", {exact: true}).waitFor();
   assert.deepEqual(await panel.locator("tbody tr td:nth-child(2)").allTextContents(), ["UPPER", "LOWER"]);
 });
 
@@ -1690,7 +1690,7 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   });
   const panel = page.locator(".yard-shift-plan");
   const queue = page.locator(".inbound-track");
-  await page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/}).click();
+  await page.getByRole("button", {name: /^Block A, row 1, Slots 01â€“02,/}).click();
   await button(page.locator(".yard-tier-table"), "OLD").click();
   await button(page, "Add to shift plan").click();
   async function actionPositions(name) {
@@ -1722,18 +1722,18 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   assert.deepEqual(await staged.locator("strong").allTextContents(), ["UPPER", "LOWER"]);
   const pickup = groups.locator(".inbound-lift-on");
   assert.deepEqual(await groups.locator(".inbound-card strong").allTextContents(), ["UPPER", "LOWER", "OLD"]);
-  await pickup.getByText("#3 · Lift on / delete", {exact: true}).waitFor();
-  await pickup.getByText("From A · Row 1 · Slots 1–2 · Tier 1", {exact: true}).waitFor();
+  await pickup.getByText("#3 Â· Lift on / delete", {exact: true}).waitFor();
+  await pickup.getByText("From A Â· Row 1 Â· Slots 1â€“2 Â· Tier 1", {exact: true}).waitFor();
   assert.equal(operations.includes("container_shift_plan"), false);
   assert.equal(await staged.getByText("Destination assigned when current").count(), 0);
   assert.deepEqual(await staged.locator(".inbound-meta").allTextContents(), [
-    "From A · Row 1 · Slots 1–2 · Tier 3", "From A · Row 1 · Slots 1–2 · Tier 2",
+    "From A Â· Row 1 Â· Slots 1â€“2 Â· Tier 3", "From A Â· Row 1 Â· Slots 1â€“2 Â· Tier 2",
   ]);
-  const sourceStack = page.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/});
+  const sourceStack = page.getByRole("button", {name: /^Block A, row 1, Slots 01â€“02,/});
   await sourceStack.getByText("From", {exact: true}).waitFor();
   assert.equal(await groups.locator('.inbound-card[draggable="true"]').count(), 0);
-  await page.locator(".inbound-queue").getByText("2 move orders · 1 lift-on order · 2 inbound containers", {exact: true}).waitFor();
-  await page.getByRole("button", {name: /^Block B, row 1, Slots 01–02,/}).click();
+  await page.locator(".inbound-queue").getByText("2 move orders Â· 1 lift-on order Â· 2 inbound containers", {exact: true}).waitFor();
+  await page.getByRole("button", {name: /^Block B, row 1, Slots 01â€“02,/}).click();
   await button(page.locator(".yard-tier-table"), "OTHER").click();
   await button(page, "Add to shift plan").click();
   await panel.getByText("Finish the staged shift before planning another.").waitFor();
@@ -1754,7 +1754,7 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   assert.equal(await staged.getByText(/Moved/).count(), 0);
   const equipment = page.getByRole("combobox", {name: "Suggested assignment equipment"});
   await equipment.selectOption("SL1");
-  await page.locator(".simulation-outcome").getByText(/UPPER · SL1 · /).waitFor();
+  await page.locator(".simulation-outcome").getByText(/UPPER Â· SL1 Â· /).waitFor();
   for (let index = 0; index < 2; index++) {
     await button(page, "Execute move order").click();
     await staged.nth(index).getByText(/Moved/).waitFor();
@@ -1765,7 +1765,7 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   assert.equal(await button(page, "Delete container").isDisabled(), true);
   await equipment.selectOption("RTG2");
   const liftOn = button(page, "Lift on / delete container");
-  await page.getByText(/#3 OLD · RTG2 cannot lift OLD at its current location/).waitFor();
+  await page.getByText(/#3 OLD Â· RTG2 cannot lift OLD at its current location/).waitFor();
   assert.equal(await liftOn.isDisabled(), true);
   await button(page.locator(".yard-tier-table"), "OLD").waitFor();
   await equipment.selectOption("");
@@ -1773,11 +1773,11 @@ test("one staged shift shows initial coordinates and honors equipment overrides"
   await pickup.getByText(/Removed/).waitFor();
   await queue.locator('[aria-current="step"]').getByText("NEW02").waitFor();
   assert.equal(await page.locator(".yard-shift-marker").getByText("From", {exact: true}).count(), 0);
-  await feedback(page, "3 of 5 processed · 2 placed · 1 removed").waitFor();
+  await feedback(page, "3 of 5 processed Â· 2 placed Â· 1 removed").waitFor();
   await page.getByLabel("View assignment").selectOption("2");
-  await page.getByText(/#3 OLD removed · Block A · Row 1 · Slots 1–2 · Tier 1/).waitFor();
+  await page.getByText(/#3 OLD removed Â· Block A Â· Row 1 Â· Slots 1â€“2 Â· Tier 1/).waitFor();
   await button(panel, "Start planning").click();
-  await panel.getByText(/^Clearance order ready · [1-9]/).waitFor();
+  await panel.getByText(/^Clearance order ready Â· [1-9]/).waitFor();
 });
 
 test("an accessible shift target can be queued and lifted on by Run to end", async t => {
@@ -1788,14 +1788,14 @@ test("an accessible shift target can be queued and lifted on by Run to end", asy
   await button(page.locator(".yard-tier-table"), "OLD").click();
   await button(page, "Add to shift plan").click();
   await button(panel, "Start planning").click();
-  await panel.getByText("Clearance order ready · no shifts needed", {exact: true}).waitFor();
+  await panel.getByText("Clearance order ready Â· no shifts needed", {exact: true}).waitFor();
   await button(panel, "Stage shift plan").click();
   await page.locator('[aria-current="step"].inbound-lift-on').getByText("OLD", {exact: true}).waitFor();
   await button(page.locator(".yard-tier-table"), "OLD").waitFor();
   await button(page, "Run to end").click();
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "Simulation complete · 0 placed · 1 removed · 0 unplaced · 0 invalid").waitFor();
-  await page.locator(".inbound-lift-on").getByText("RTG1 · Removed", {exact: true}).waitFor();
+  await feedback(page, "Simulation complete Â· 0 placed Â· 1 removed Â· 0 unplaced Â· 0 invalid").waitFor();
+  await page.locator(".inbound-lift-on").getByText("RTG1 Â· Removed", {exact: true}).waitFor();
   await page.getByRole("button", {name: /^Block A, row 1, Slot 01, 0\//}).waitFor();
 });
 
@@ -1809,16 +1809,16 @@ async function checkBufferReturns(t, bufferEquipment) {
   const group = page.getByRole("list", {name: "Shifting operations for OLD"});
   const grid = page.getByRole("table", {name: "Stack grid for block A"});
   const buffer = grid.locator(".yard-buffer-row");
-  const stack = grid.getByRole("button", {name: /^Block A, row 1, Slots 01–02,/});
-  const bufferStack = buffer.getByRole("button", {name: /^Block A, temporary buffer, Slots 01–02,/});
+  const stack = grid.getByRole("button", {name: /^Block A, row 1, Slots 01â€“02,/});
+  const bufferStack = buffer.getByRole("button", {name: /^Block A, temporary buffer, Slots 01â€“02,/});
   const inspector = page.locator(".yard-inspector");
   await stack.click();
   await button(page.locator(".yard-tier-table"), "OLD").click();
   await button(page, "Add to shift plan").click();
   await button(panel, "Start planning").click();
   await button(panel, "Stage shift plan").click();
-  await buffer.getByText("Proposed · Tier 1").waitFor();
-  await buffer.locator('td[colspan="2"]').getByText("0/∞", {exact: true}).waitFor();
+  await buffer.getByText("Proposed Â· Tier 1").waitFor();
+  await buffer.locator('td[colspan="2"]').getByText("0/âˆž", {exact: true}).waitFor();
   await stack.focus();
   await stack.press("ArrowDown");
   assert.equal(await bufferStack.evaluate(tile => tile === document.activeElement), true);
@@ -1828,30 +1828,30 @@ async function checkBufferReturns(t, bufferEquipment) {
   await bufferStack.press("ArrowUp");
   assert.equal(await stack.evaluate(tile => tile === document.activeElement), true);
   await button(page, "Execute move order").click();
-  await buffer.getByText("Proposed · Tier 2").waitFor();
-  await group.getByText("#4 · Return move order", {exact: true}).waitFor();
+  await buffer.getByText("Proposed Â· Tier 2").waitFor();
+  await group.getByText("#4 Â· Return move order", {exact: true}).waitFor();
   assert.deepEqual(await group.locator(".inbound-card strong").allTextContents(), ["UPPER", "LOWER", "OLD", "UPPER"]);
   await button(page, "Execute move order").click();
-  await bufferStack.getByText("2/∞", {exact: true}).waitFor();
+  await bufferStack.getByText("2/âˆž", {exact: true}).waitFor();
   await bufferStack.click();
-  await inspector.getByText("2 occupied · No tier limit", {exact: true}).waitFor();
+  await inspector.getByText("2 occupied Â· No tier limit", {exact: true}).waitFor();
   const tiers = inspector.locator(".yard-tier-table tbody tr");
   assert.deepEqual(await tiers.locator("td:nth-child(2)").allTextContents(), ["LOWER", "UPPER"]);
   assert.deepEqual(await tiers.locator("td:nth-child(3)").allTextContents(), ["40 ft", "40 ft"]);
   assert.deepEqual(await tiers.locator("td:nth-child(7)").allTextContents(), ["100", "100"]);
   assert.equal(await inspector.getByRole("button").count(), 0);
-  await group.getByText("#5 · Return move order", {exact: true}).waitFor();
+  await group.getByText("#5 Â· Return move order", {exact: true}).waitFor();
   assert.deepEqual(await group.locator(".inbound-card strong").allTextContents(), ["UPPER", "LOWER", "OLD", "LOWER", "UPPER"]);
-  await page.locator(".inbound-queue").getByText("4 move orders · 1 lift-on order · 1 inbound container", {exact: true}).waitFor();
+  await page.locator(".inbound-queue").getByText("4 move orders Â· 1 lift-on order Â· 1 inbound container", {exact: true}).waitFor();
   const returns = page.getByRole("table", {name: "Returns after lift-on"});
   await returns.waitFor();
   assert.deepEqual(await returns.locator("tbody tr td:first-child").allTextContents(), ["LOWER", "UPPER"]);
   await button(page, "Lift on / delete container").click();
   await group.locator('[aria-current="step"]').getByText("LOWER", {exact: true}).waitFor();
-  await bufferStack.getByText("2/∞", {exact: true}).waitFor();
+  await bufferStack.getByText("2/âˆž", {exact: true}).waitFor();
   await button(page, "Execute move order").click();
   await group.locator('[aria-current="step"]').getByText("UPPER", {exact: true}).waitFor();
-  await bufferStack.getByText("1/∞", {exact: true}).waitFor();
+  await bufferStack.getByText("1/âˆž", {exact: true}).waitFor();
   await button(page, "Execute move order").click();
   await buffer.waitFor({state: "hidden"});
   await page.locator('.inbound-card[aria-current="step"]').getByText("NEW01", {exact: true}).waitFor();
@@ -1908,7 +1908,7 @@ test("simulation action buttons keep their positions when labels and visibility 
   await delay.fill("60");
   await button(page, "Run").click();
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "2 of 3 processed · 2 placed").waitFor();
+  await feedback(page, "2 of 3 processed Â· 2 placed").waitFor();
   assert.equal(await delay.isDisabled(), true);
   assert.deepEqual(await actionBounds(), initial);
   await button(page, "Pause").click();
@@ -1969,9 +1969,9 @@ test("timed run focuses the next placement during the configured delay", async t
   await page.clock.runFor(249);
   assert.deepEqual(await requestedSteps(), [1, 2, 3, 4]);
   await page.clock.runFor(1);
-  await feedback(page, "5 of 5 processed · 4 placed").waitFor();
+  await feedback(page, "5 of 5 processed Â· 4 placed").waitFor();
   await page.clock.runFor(250);
-  await feedback(page, "Simulation complete · 4 placed · 0 unplaced · 1 invalid").waitFor();
+  await feedback(page, "Simulation complete Â· 4 placed Â· 0 unplaced Â· 1 invalid").waitFor();
   assert.deepEqual(await requestedSteps(), [1, 2, 3, 4, 5]);
 });
 
@@ -2002,14 +2002,14 @@ test("Run to end pauses after the current step and resumes from the next row", a
   assert.equal(await pause.isDisabled(), true);
   await page.evaluate(() => globalThis.finishFirstStep());
 
-  await feedback(page, "1 of 3 processed · 1 placed").waitFor();
+  await feedback(page, "1 of 3 processed Â· 1 placed").waitFor();
   await page.locator(".simulation-delay input:enabled").waitFor();
   await page.locator('.inbound-card[aria-current="step"]').getByText("NEW02", {exact: true}).waitFor();
   assert.deepEqual(await requestedSteps(), [1]);
 
   await run.click();
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
+  await feedback(page, "Simulation complete Â· 3 placed Â· 0 unplaced Â· 0 invalid").waitFor();
   assert.deepEqual(await requestedSteps(), [1, 2, 3]);
 });
 
@@ -2031,7 +2031,7 @@ test("automatic runs hold a wake lock while visible and release it when paused o
   await button(page, "Run").click();
   assert.deepEqual(await locks(), []);
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "1 of 3 processed · 1 placed").waitFor();
+  await feedback(page, "1 of 3 processed Â· 1 placed").waitFor();
   assert.deepEqual(await locks(), [["screen", false]]);
 
   await page.evaluate(async () => {
@@ -2050,7 +2050,7 @@ test("automatic runs hold a wake lock while visible and release it when paused o
 
   await button(page, "Run to end").click();
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
+  await feedback(page, "Simulation complete Â· 3 placed Â· 0 unplaced Â· 0 invalid").waitFor();
   assert.deepEqual(await locks(), [["screen", true], ["screen", true], ["screen", true]]);
 });
 
@@ -2091,7 +2091,7 @@ for (const mode of ["Run", "Run to end"]) {
     await equipment.selectOption("RTG2");
     await button(dialog, "Cancel").click();
     await dialog.waitFor({state: "hidden"});
-    await feedback(page, "0 of 3 processed · 0 placed").waitFor();
+    await feedback(page, "0 of 3 processed Â· 0 placed").waitFor();
 
     await page.evaluate(() => {
       const step = globalThis.stepStackingSimulation;
@@ -2118,7 +2118,7 @@ for (const mode of ["Run", "Run to end"]) {
       await equipment.selectOption("RTG2");
       await button(dialog, "Start run").click();
     }
-    await feedback(page, "Simulation complete · 3 placed · 0 unplaced · 0 invalid").waitFor();
+    await feedback(page, "Simulation complete Â· 3 placed Â· 0 unplaced Â· 0 invalid").waitFor();
     assert.deepEqual(await page.evaluate(() => globalThis.batchPlacements),
       Array.from({length: 3}, () => ["RTG2", "RTG2", "B"]));
     assert.deepEqual(await deadSpace.allTextContents(), expectedCounts);
@@ -2158,7 +2158,7 @@ test("using the selected 40 ft pair matches selecting its coordinate from the dr
   assert.equal(await useSelected.isDisabled(), true);
   assert.equal(await placeManual.isEnabled(), true);
   const preview = await status.textContent();
-  assert.match(preview, /Slots \d+–\d+ · Tier \d+/);
+  assert.match(preview, /Slots \d+â€“\d+ Â· Tier \d+/);
   assert.equal(await page.locator(".yard-trace-winner").count(), 2);
   assert.equal(await page.locator(".yard-trace-winner.yard-trace-pair").count(), 2);
   assert.equal(await page.locator(".yard-trace-winner.yard-trace-pair-anchor").count(), 1);
@@ -2180,7 +2180,7 @@ test("using the selected 40 ft pair matches selecting its coordinate from the dr
   await select("Slot").selectOption(slot);
   await status.filter({hasText: preview}).waitFor();
   assert.equal(await status.textContent(), preview);
-  const coordinate = preview.split("Alternate selected · ")[1];
+  const coordinate = preview.split("Alternate selected Â· ")[1];
   const tier = await select("Tier").inputValue();
   await autoTier.uncheck();
   assert.equal(await select("Tier").isEnabled(), true);
@@ -2189,9 +2189,9 @@ test("using the selected 40 ft pair matches selecting its coordinate from the dr
   await select("Tier").selectOption(tier);
 
   await placeManual.click();
-  await status.filter({hasText: "placed at alternate · " + coordinate}).waitFor();
-  await page.getByText(/Engine recommendation · Block/).first().waitFor();
-  await page.getByText("Alternate placement · " + coordinate, {exact: false}).first().waitFor();
+  await status.filter({hasText: "placed at alternate Â· " + coordinate}).waitFor();
+  await page.getByText(/Engine recommendation Â· Block/).first().waitFor();
+  await page.getByText("Alternate placement Â· " + coordinate, {exact: false}).first().waitFor();
   assert.equal(await picker.isVisible(), false);
   const highlighted = page.locator(".yard-trace-winner");
   assert.equal(await highlighted.count(), 1);
@@ -2207,10 +2207,10 @@ test("using the selected 40 ft pair matches selecting its coordinate from the dr
   await button(page, "Add to queue").click();
   await feedback(page, "USE20 added to the inbound queue.").waitFor();
   const leftSlot = Number(slot) - 1;
-  const pair = "Slots " + String(leftSlot).padStart(2, "0") + "–" + String(slot).padStart(2, "0");
+  const pair = "Slots " + String(leftSlot).padStart(2, "0") + "â€“" + String(slot).padStart(2, "0");
   const mergedTile = page.getByRole("button", {name: new RegExp("Block " + block + ", row " + row + ", " + pair)});
   await mergedTile.click({position: {x: 5, y: 5}});
-  await page.getByText("40 ft stack · Selected slot " + String(leftSlot).padStart(2, "0"), {exact: true}).waitFor();
+  await page.getByText("40 ft stack Â· Selected slot " + String(leftSlot).padStart(2, "0"), {exact: true}).waitFor();
   await button(page, "Use manual input").click();
   await button(page, "Use selected stack").click();
   assert.equal(await select("Slot").inputValue(), String(leftSlot));
@@ -2276,7 +2276,7 @@ test("manual placement warns about a mismatched size anywhere in the footprint",
   await mismatch.filter({hasText: /40 ft placement.*20 ft containers/}).waitFor();
   assert.equal(await select("Tier").inputValue(), "2");
   await select("Slot").selectOption("4");
-  await status.filter({hasText: "Slots 3–4"}).waitFor();
+  await status.filter({hasText: "Slots 3â€“4"}).waitFor();
   assert.equal(await mismatch.count(), 0);
   await select("Slot").selectOption("2");
   await button(page, "Place using manual input").click();
@@ -2463,14 +2463,14 @@ test("an empty slot can be removed during simulation", async t => {
   page.once("dialog", dialog => dialog.accept());
   await removeSlot.click();
 
-  await feedback(page, "Slot removed · A · Row 02 · Slot 04").waitFor();
+  await feedback(page, "Slot removed Â· A Â· Row 02 Â· Slot 04").waitFor();
   assert.equal(await empty.textContent(), "x");
   assert.equal(await empty.evaluate(tile => tile.classList.contains("yard-removed")), true);
   assert.equal(await empty.getAttribute("aria-description"), null);
   assert.equal(await empty.getAttribute("aria-pressed"), "true");
   assert.equal(await removeSlot.isDisabled(), true);
   assert.equal(await addDummy.isDisabled(), true);
-  await page.getByText(/2 containers · 2\/21 tier positions occupied/).waitFor();
+  await page.getByText(/2 containers Â· 2\/21 tier positions occupied/).waitFor();
   await slot(2, "03").click();
   assert.equal(await removeSlot.isEnabled(), true);
 });
