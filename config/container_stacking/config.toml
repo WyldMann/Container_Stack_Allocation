@@ -3,12 +3,12 @@
 # When direct placement fails, try up to this many relocations. Zero disables the search.
 inbound_max_shifts = 0
 # Gaps between stacks in the same slot: "off", "heuristic" (reduce score), or "feasibility" (reject).
-slot_adjacency_mode = "heuristic"
+slot_adjacency_mode = "feasibility"
 # Limit incoming weight to this percentage of the weight directly underneath.
 # Ground placements and unknown comparisons skip the check.
 reject_heavier_on_lighter = true
 max_support_weight_percent = 100.0
-preserve_occupied_access_mode = "off"
+preserve_occupied_access_mode = "feasibility"
 destination_access_mode = "feasibility"
 # Score height differences and reject placements beyond the maximum.
 stacking_safety_mode = "feasibility"
