@@ -1,5 +1,7 @@
 "use strict";
 
+const yardRowLabelWidth = 54;
+
 function layoutYardBlocks(blocks, hasShiftBuffer = () => false) {
   const gap = 22;
   const padding = 16;
@@ -11,7 +13,7 @@ function layoutYardBlocks(blocks, hasShiftBuffer = () => false) {
     if (!groups.has(key)) groups.set(key, {x: block.x, y: block.y, blocks: []});
     const group = groups.get(key);
     // Each 20 ft slot is 90 × 36 px (20:8), with a 3 px grid gap.
-    const width = Math.max(270, 144 + block.slots * 93);
+    const width = Math.max(270, 113 + yardRowLabelWidth + block.slots * 93);
     const height = 258 + (block.rows + Number(hasShiftBuffer(block))) * 39;
     group.blocks.push({block, width, height});
   }
@@ -1766,10 +1768,11 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     heading.append(titleRow, equipment, summary, occupancy, compliance, deadSpace);
     const grid = el("table", undefined, "yard-grid");
     grid.style.setProperty("--yard-slot-count", block.slots);
+    grid.style.setProperty("--yard-row-label-width", yardRowLabelWidth + "px");
     grid.setAttribute("aria-label", "Stack grid for block " + block.code);
     const head = el("thead");
     const columns = el("tr");
-    columns.append(el("th", "Row"));
+    columns.append(el("th", "Row\\Slot"));
     for (let slot = 1; slot <= block.slots; slot++) {
       const label = el("th", two(slot));
       label.scope = "col";
