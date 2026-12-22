@@ -341,7 +341,6 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
 }
 .yard-view .yard-grid {
   --yard-grid-gap: 3px;
-  --yard-row-label-width: 31px;
   width: calc(var(--yard-row-label-width) + 2 * var(--yard-grid-gap) +
     var(--yard-slot-count) * (90px + var(--yard-grid-gap)));
   table-layout: fixed;
