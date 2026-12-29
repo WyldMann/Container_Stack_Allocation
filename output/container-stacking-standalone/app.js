@@ -22,9 +22,6 @@ const tomlEditors = {
 };
 const tomlDocuments = {};
 const scanOrderPath = "heuristic.scan_order";
-const stackingStartAxisPath = "heuristic.stacking_start_axis";
-const stackingStartPositionPath = "heuristic.stacking_start_position";
-const stackingStartHalfDistancePath = "heuristic.hl_stacking_start_distance";
 const reachStackerSideAccessPath = "feasibility.reach_stacker_20ft_side_access";
 const slotAdjacencyPath = "feasibility.slot_adjacency_mode";
 const legacyAdjacencyPath = "feasibility.require_slot_adjacency";
@@ -134,9 +131,9 @@ const placementGroups = [
   }},
   {title: "Slot adjacency", graph: "adjacency", options: {
     [slotAdjacencyPath]: ["Gaps between stacks",
-      "Reduce the score or reject a new stack separated from the nearest occupied row in the same slot. Empty slots can start anywhere. For 40 ft containers, use the larger gap across the two slots."],
+      "Reduce the score or reject a new stack with a gap to the nearest occupied stack in the same slot or closed Above or Below border. An empty slot with both row borders open can start anywhere. For 40 ft containers, use the larger gap across the two slots."],
     [slotAdjacencyHalfPath]: ["Half-influence (rows)",
-      "How many intervening rows halve the score. Enter a positive value. Stacking on or directly beside an occupied stack keeps the full score."]
+      "How many intervening rows halve the score. Enter a positive value. Stacking on or beside an occupied stack, or beside a closed Above or Below border, keeps the full score."]
   }},
   {title: "Stack capacity", graph: "capacity", advanced: true, options: {
     "feasibility.stack_capacity_mode": ["Placements above the stack height limit",
@@ -2590,6 +2587,18 @@ async function previewOverview(branches, simulation, sharedIssues) {
   const selectedView = el("div");
   const runs = new Map();
   const shiftQueues = new Map();
+  const hasStagedShift = () => [...runs.values()].some(run => run.branch.queue[run.processed]?.shift_move);
+  const updateEquipmentScope = typeof globalThis.updateStackingEquipmentScope === "function" ? async scope => {
+    const result = await editPreview(globalThis.updateStackingEquipmentScope({id: simulation.id, scope}));
+    simulation.equipment_scope = result.equipment_scope;
+    for (const branch of branches) {
+      const counts = result.dead_space[branch.branch_code];
+      if (!counts) continue;
+      const run = runs.get(branch);
+      if (run) run.suggestion = null;
+      for (const block of (run?.branch ?? branch).yard_map.blocks) block.dead_space = counts[block.id];
+    }
+  } : null;
   async function showBranch(branch) {
     if (simulation?.branches.includes(branch.branch_code) && !runs.has(branch)) {
       runs.set(branch, {branch: structuredClone(branch), processed: 0, placed: 0, removed: 0, invalid: 0, last: null, traces: []});
@@ -2636,8 +2645,9 @@ async function previewOverview(branches, simulation, sharedIssues) {
     const branchIssues = issueOverview([...sharedIssues, ...branch.issues]);
     const diagnostics = branchIssues ? [gapPanel, branchIssues] : [gapPanel];
     if (run) {
-      const runOptions = {...stackOptions, onQueueMove: editStack(globalThis.queueStackingContainerMove)};
-      selectedView.replaceChildren(...diagnostics, await simulationView(run, branches, simulation.id, renderGaps, runOptions));
+      const runOptions = {...stackOptions, hasStagedShift, updateEquipmentScope,
+        onQueueMove: editStack(globalThis.queueStackingContainerMove)};
+      selectedView.replaceChildren(...diagnostics, await simulationView(run, branches, simulation, renderGaps, runOptions));
       return;
     }
     const map = createYardMap(branch, branches, {

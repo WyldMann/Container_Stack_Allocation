@@ -319,6 +319,7 @@ function blockDistancePatternEditor(onChange, onPreview) {
 
 function blockStackingStartEditor(block, axis, onChange) {
   const axisLabel = axis === "row" ? "Row" : "Slot";
+  const count = axis === "row" ? block.rows : block.slots;
   const fields = el("fieldset", undefined, "yard-stacking-start-fields");
   fields.append(el("legend", axisLabel));
   const {element: enabledLabel, input: enabled} = stackingStartToggle("Enable");
@@ -326,7 +327,7 @@ function blockStackingStartEditor(block, axis, onChange) {
   const position = el("input");
   position.type = "number";
   position.min = "1";
-  position.max = String(axis === "row" ? block.rows : block.slots);
+  position.max = String(count);
   position.step = "1";
   position.required = true;
   const half = el("input");
@@ -345,17 +346,10 @@ function blockStackingStartEditor(block, axis, onChange) {
   const feedback = el("p", undefined, "yard-settings-feedback not-ready");
   feedback.setAttribute("role", "status");
   const patternEditor = blockDistancePatternEditor(pattern => commit(pattern), () => graph.update());
-  const graph = createPlacementGraphs(path => {
-    const {override, error, half_distance_if_blank} = block.stacking_start;
-    const preference = error[axis] ? null : override?.[axis];
-    if (path === stackingStartAxisPath) return JSON.stringify(preference?.axis ?? "off");
-    if (path === stackingStartPositionPath) return String(preference?.position);
-    if (path === stackingStartHalfDistancePath) return String(preference?.half_distance ?? half_distance_if_blank);
-  }, ["stackingStart"], {
-    readDistancePattern: patternEditor.preview,
-    maxStackingDistance: start => Math.max(start - 1, Number(position.max) - start),
-  }).stackingStart;
-  graph.element.querySelector("figcaption").textContent = axisLabel + " preference score";
+  const {stackingStart: graph} = createPlacementGraphs(null, {blockAxis: {axisLabel, count, readPreference() {
+    const active = block.stacking_start.effective[axis];
+    return active && {...active, distance_pattern: patternEditor.preview()};
+  }}});
   fields.append(patternEditor.element, effectiveLabel, feedback, graph.element);
 
   function sync() {
@@ -436,9 +430,8 @@ function blockMultiplierHeatmap(block) {
     "yard-caption"));
 
   function multipliers(count, preference) {
-    if (!preference) return Array(count).fill(1);
     return Array.from({length: count}, (_, index) =>
-      stackingPreferenceMultiplier(Math.abs(index + 1 - preference.position), preference));
+      stackingPreferenceMultiplier(index + 1, preference));
   }
 
   function update(blockPriority = block.block_priority_multiplier) {
@@ -1178,8 +1171,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   const {blocks, parameters, ground_equipment_codes: groundEquipment = []} = branch.yard_map;
+  const canRelocateRTG = globalThis.relocateStackingEquipment && blocks.some(block => block.rtg_code);
   const {rectangles, width, height} = layoutYardBlocks(blocks, block =>
-    Boolean(mapOptions.onStageShiftPlan && (block.rtg_code || groundEquipment.length)));
+    Boolean(mapOptions.onStageShiftPlan && (block.rtg_code || groundEquipment.length || canRelocateRTG)));
   const mapPanel = el("div", undefined, "yard-panel");
   const toolbar = el("div", undefined, "yard-map-toolbar");
   const legend = el("div", undefined, "yard-legend");
@@ -2042,6 +2036,24 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     return {view, anchor: index};
   }
 
+  function applyEquipmentRelocation(updates) {
+    for (const [blockId, update] of Object.entries(updates)) {
+      const view = views.find(item => item.block.id === blockId);
+      view.block.equipment_codes = update.equipment_codes;
+      view.block.rtg_code = update.rtg_code;
+      updateBlockEquipment(view);
+      updateBlockDeadSpace(view, update.dead_space);
+    }
+    invalidateShiftPlan();
+    if (selection) refreshSelection();
+  }
+
+  function refreshEquipmentScope() {
+    views.forEach(view => updateBlockDeadSpace(view));
+    invalidateShiftPlan();
+    if (selection) refreshSelection();
+  }
+
   function applyPlacement(placed, row) {
     const view = views.find(item => item.block.code === placed.block);
     for (const [blockId, codes] of Object.entries(placed.equipment_updates ?? {})) {
@@ -2090,6 +2102,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   showUnsavedBlockSettings();
   refreshShiftTargets();
   invalidateShiftPlan();
-  return {element: root, applyPlacement, showTrace, selectedLocation, blockSettingsBusy: () => blockSettingsPending,
+  return {element: root, applyPlacement, applyEquipmentRelocation, refreshEquipmentScope, showTrace, selectedLocation,
+    blockSettingsBusy: () => blockSettingsPending,
     setBlockSettingsEditable(editable) { blockSettingsEditable = editable; syncBlockSettingsControls(); }};
 }

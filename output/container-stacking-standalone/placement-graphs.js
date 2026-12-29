@@ -15,20 +15,9 @@ function intervalDecayDistance(start, {length, rate}, offset) {
   return start + steps * Math.abs(rate);
 }
 
-function* distancePatternSegments(intervals, distance) {
-  let start = 0;
-  while (start < distance) {
-    for (const interval of intervals) {
-      const end = Math.min(distance, start + interval.length);
-      if (end > start) yield {start, end, interval};
-      start = end;
-      if (start === distance) return;
-    }
-  }
-}
-
-function stackingPreferenceMultiplier(distance, preference) {
+function stackingPreferenceMultiplier(position, preference) {
   if (!preference) return 1;
+  const distance = Math.abs(position - preference.position);
   const {half_distance: half, distance_pattern: pattern} = preference;
   if (pattern?.enabled) {
     let offset = distance % distancePatternLength(pattern.intervals);
@@ -42,7 +31,7 @@ function stackingPreferenceMultiplier(distance, preference) {
   return halfScoreMultiplier(distance, half);
 }
 
-function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDistance} = {}) {
+function createPlacementGraphs(read, {blockAxis} = {}) {
   const format = new Intl.NumberFormat("en", {maximumSignificantDigits: 4});
   const label = value => value !== 0 && (Math.abs(value) < 0.001 || Math.abs(value) >= 1e5)
     ? value.toExponential(2) : format.format(value);
@@ -95,6 +84,38 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
     });
   }
 
+  function preferenceLines(count, preference, style) {
+    if (count === 1) return [];
+    if (!preference) return [series([[1, 1], [count, 1]], style)];
+    const {position, half_distance: half, distance_pattern: pattern} = preference;
+    const intervals = pattern?.enabled ? pattern.intervals : [{length: count, rate: 1}];
+    const lines = [];
+    for (const [direction, limit] of [[-1, position - 1], [1, count - position]]) {
+      let start = 0;
+      let index = 0;
+      while (start < limit) {
+        const interval = intervals[index];
+        const length = Math.min(interval.length, limit - start);
+        const at = offset => halfScoreMultiplier(intervalDecayDistance(start, interval, offset), half);
+        const halfWidth = half / Math.abs(interval.rate);
+        // Concentrate samples in the first twelve halvings from the higher end.
+        const span = Math.min(length, 12 * halfWidth);
+        const steps = Math.max(1, Math.ceil(5 * Math.min(12, length / halfWidth)));
+        const curveStart = interval.rate < 0 ? length - span : 0;
+        const curveEnd = interval.rate < 0 ? length : span;
+        const samples = new Map(sample(curveStart, curveEnd, at, steps));
+        for (let offset = 0; offset <= length; offset++) samples.set(offset, at(offset));
+        const points = [...samples].sort(([a], [b]) => a - b)
+          .map(([offset, value]) => [position + direction * (start + offset), value]);
+        // End each segment at its own limit so jumps stay visible at pattern boundaries.
+        lines.push(series(points, style));
+        start += length;
+        index = (index + 1) % intervals.length;
+      }
+    }
+    return lines;
+  }
+
   function decay(weight, half, end) {
     const at = distance => weight * halfScoreMultiplier(distance, half);
     return series([...sample(0, half, at, 20), ...sample(half, end, at).slice(1)]);
@@ -120,7 +141,7 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
   }
 
   const models = {
-    adjacency: {axis: "Intervening rows to the nearest occupied stack", calculate() {
+    adjacency: {axis: "Intervening rows to the nearest stack or closed row border", calculate() {
       const current = mode("slot_adjacency_mode", "heuristic");
       const half = current === "heuristic" ? number("hl_slot_adjacency", 1) : 1;
       const factor = gap => halfScoreMultiplier(gap, half);
@@ -175,39 +196,6 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
       const current = mode("preserve_future_access_mode",
         () => flag("feasibility.preserve_future_access", true) ? occupiedMode() : "off");
       return access(current, current === "heuristic" ? number("future_access_loss_weight", 1, 0) : 0);
-    }},
-    stackingStart: {title: "Start location", axis: "Distance from the preferred row or slot", calculate() {
-      const setting = read("heuristic.stacking_start_axis");
-      const axis = setting?.match(/^("{1,3}|'{1,3})(off|row|slot)\1$/)?.[2] ?? (setting === undefined ? "off" : null);
-      if (!axis) invalid("stacking_start_axis");
-      if (axis === "off") return {start: 0, end: 8, ticks: [0, 2, 4, 6, 8], ...neutral(0, 8)};
-      const position = number("stacking_start_position", 1, 1, Number.MAX_VALUE, true);
-      const half = number("hl_stacking_start_distance", 2);
-      const pattern = readDistancePattern?.();
-      const startLabel = (axis === "row" ? "Row " : "Slot ") + label(position);
-      if (pattern?.enabled) {
-        const cycle = distancePatternLength(pattern.intervals);
-        const end = Math.max(8, cycle * 2, maxStackingDistance?.(position) ?? 0);
-        const points = [];
-        const guides = [];
-        for (const {start, end: stop, interval} of distancePatternSegments(pattern.intervals, end)) {
-          const at = distance => halfScoreMultiplier(intervalDecayDistance(start, interval, distance - start), half);
-          points.push(...sample(start, stop, at, Math.min(24, Math.ceil((stop - start) * 4))));
-          if (start > 0) guides.push([start, "", "pattern-boundary"]);
-        }
-        const original = points.map(([distance]) => [distance, halfScoreMultiplier(distance, half)]);
-        points.push([end, stackingPreferenceMultiplier(end, {half_distance: half, distance_pattern: pattern})]);
-        return {start: 0, end, ticks: [0, ...[1, 2, 3, 4].map(part => Math.round(end * part / 4))],
-          lines: [series(original, "original-decay"), series(points, "distance-pattern")], guides,
-          intervals: pattern.intervals, keys: [["Original decay", "original-decay"], ["Distance pattern", "distance-pattern"]],
-          note: startLabel + " " + score(points[0][1]) + " · Pattern repeats every " +
-            label(cycle) + (cycle === 1 ? " step. " : " steps. ") + "Original score halves every " + label(half) + " steps."};
-      }
-      const end = rangeEnd(half, 8);
-      return {start: 0, end, ticks: [0, end / 4, end / 2, end * 0.75, end],
-        lines: [{...decay(1, half, end), style: "original-decay"}], markers: [[half, 0.5, "Half score " + score(0.5)]],
-        note: startLabel + " " + score(1) + " · " +
-          label(half) + " " + axis + (half === 1 ? "" : "s") + " away " + score(0.5)};
     }},
     weight: {axis: "Supporting − incoming weight (CSV units)", calculate() {
       const on = flag("heuristic.enable_delta_container_mass", true);
@@ -462,10 +450,13 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
       const right = width - (data.specials ? 95 : 22);
       const bottom = 151;
       const top = 12;
-      const max = Math.max(1, ...data.lines.flatMap(line => line.points.map(point => point[1])),
-        ...(data.specials ?? []).map(point => point[1]));
+      let max = Math.max(1, ...(data.specials ?? []).map(([, value]) => value));
+      for (const {points} of data.lines) {
+        for (const [, value] of points) max = Math.max(max, value);
+      }
       const scale = Math.max(Math.abs(data.start), data.end);
-      const x = value => left + (value / scale - data.start / scale) / (data.end / scale - data.start / scale) * (right - left);
+      const x = value => data.start === data.end ? (left + right) / 2 :
+        left + (value / scale - data.start / scale) / (data.end / scale - data.start / scale) * (right - left);
       const y = value => bottom - value / max * (bottom - top);
       svg.replaceChildren();
       svg.setAttribute("viewBox", "0 0 " + width + " 204");
@@ -533,5 +524,33 @@ function createPlacementGraphs(read, keys, {readDistancePattern, maxStackingDist
     return {element, update, disconnect: () => resize.disconnect()};
   }
 
-  return Object.fromEntries((keys ?? Object.keys(models)).map(key => [key, create(models[key])]));
+  if (blockAxis) {
+    const {axisLabel, count, readPreference} = blockAxis;
+    const ticks = [...new Set([0, 1, 2, 3, 4].map(part => 1 + Math.round((count - 1) * part / 4)))];
+    const pointLabel = position => axisLabel + " " + position;
+    const stackingStart = create({title: axisLabel + " preference", axis: axisLabel + " number", calculate() {
+      const preference = readPreference();
+      const pattern = preference?.distance_pattern;
+      const style = pattern?.enabled ? "distance-pattern" : "original-decay";
+      const markers = Array.from({length: count}, (_, index) => {
+        const position = index + 1;
+        const value = stackingPreferenceMultiplier(position, preference);
+        return [position, value, pointLabel(position) + " · " + score(value), style];
+      });
+      const range = {start: 1, end: count, ticks, markers};
+      const note = preference ? markers[preference.position - 1][2] :
+        "Scoring off · 1× at every " + axisLabel.toLowerCase() + ".";
+      const lines = preferenceLines(count, preference, style);
+      if (!pattern?.enabled) return {...range, lines, note};
+
+      const referenceStyle = "original-decay reference-curve";
+      const original = preferenceLines(count, {...preference, distance_pattern: null}, referenceStyle);
+      const cycle = distancePatternLength(pattern.intervals);
+      return {...range, lines: [...original, ...lines],
+        intervals: pattern.intervals, keys: [["Applied multiplier", style], ["Without pattern", referenceStyle]],
+        note: note + " · Pattern repeats every " + label(cycle) + (cycle === 1 ? " step." : " steps.")};
+    }});
+    return {stackingStart};
+  }
+  return Object.fromEntries(Object.entries(models).map(([key, model]) => [key, create(model)]));
 }

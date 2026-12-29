@@ -125,6 +125,11 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
 .simulation-run-dialog { width: min(400px, calc(100% - 24px)); }
 .simulation-run-dialog label { display: grid; gap: 4px; font-size: 13px; }
 .simulation-run-dialog p { margin: 12px 0 0; font-size: 13px; }
+.equipment-relocation-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.equipment-relocation-fields label:first-child { grid-column: 1 / -1; }
+.equipment-relocation-dialog .equipment-current-location { margin: 6px 0 12px; }
+.equipment-current-location:empty { margin: 0; }
+.equipment-relocation-error:empty, .equipment-relocation-limits:empty { display: none; }
 .inbound-track {
   --queue-gap: 14px;
   display: flex;
@@ -246,11 +251,17 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
   background: #f8faf9;
   font-size: 13px;
 }
-.simulation-controls > strong {
+.simulation-progress {
   flex: 1 0 min(16rem, 100%);
   min-width: 0;
   align-self: center;
+  align-items: center;
 }
+.simulation-equipment-lock { display: inline-flex; align-items: center; gap: 6px; }
+.simulation-equipment-lock input { flex: none; margin: 0; }
+.simulation-equipment-status { flex-basis: 100%; }
+.simulation-equipment-status:empty { display: none; }
+.simulation-actions { display: contents; }
 .simulation-actions > button,
 .simulation-more-actions > button,
 .simulation-run-controls > button {
@@ -281,9 +292,12 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
 .simulation-delay input:disabled { color: #6c7974; background: #edf1ef; }
 @media (max-width: 760px) {
   .simulation-controls { gap: 6px; }
-  .simulation-controls > strong { flex-basis: 100%; }
-  .simulation-actions { gap: 8px; }
-  .simulation-actions > button { min-height: 44px; padding-inline: 10px; }
+  .simulation-progress { flex-basis: 100%; }
+  .simulation-progress > button { min-height: 44px; }
+  .simulation-equipment-lock { min-height: 44px; }
+  .simulation-actions { display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0; }
+  .simulation-actions > button { min-height: 44px; min-width: 0; padding-inline: 8px; }
+  .simulation-actions > .simulation-more { min-width: 44px; font-size: 20px; }
   .simulation-actions > button[hidden],
   .simulation-more-actions > button[hidden],
   .simulation-more-actions > .simulation-run-controls[hidden],
@@ -303,6 +317,10 @@ main :is(a, summary, input, select, button, [tabindex]):focus-visible {
   }
   .simulation-more[aria-expanded="true"] + .simulation-more-actions { display: flex; }
   .simulation-more-actions button { min-height: 44px; }
+}
+@media (max-width: 380px) {
+  .simulation-actions > button { font-size: 13px; padding: 6px 4px; }
+  .simulation-actions > .simulation-more { font-size: 20px; }
 }
 .simulation-controls button[data-access-locked="true"],
 .simulation-tier-actions button[data-access-locked="true"] {
