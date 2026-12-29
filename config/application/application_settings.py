@@ -9,6 +9,7 @@ class ApplicationSettings:
     feasibility: FeasibilitySettings = field(default_factory=FeasibilitySettings)
     heuristic: HeuristicSettings = field(default_factory=HeuristicSettings)
     stacking_start_by_block: dict[str, dict[str, BlockStackingStart]] = field(default_factory=dict)
+    equipment_scope: str = "yard"
 
     def stacking_start_document(self) -> dict:
         return {
@@ -55,5 +56,6 @@ class ApplicationSettings:
                 "reach_stacker_jump_placement_offset": settings.reach_stacker_jump_placement_offset,
             },
             "heuristic": {name: value for name, value in asdict(self.heuristic).items() if value is not None},
+            **({"equipment": {"scope": self.equipment_scope}} if self.equipment_scope != "yard" else {}),
             **({"stacking_start_by_block": self.stacking_start_document()} if self.stacking_start_by_block else {}),
         }

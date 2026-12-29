@@ -138,6 +138,9 @@
   globalThis.stepStackingSimulation = step => request({...step, op: "step"});
   globalThis.suggestStackingAssignment = input => request({...input, op: "suggest"});
   globalThis.getStackingManualEquipment = input => request({...input, op: "manual_equipment"});
+  globalThis.getStackingEquipmentLocation = input => request({...input, op: "equipment_location"});
+  globalThis.updateStackingEquipmentScope = input => request({...input, op: "update_equipment_scope"});
+  globalThis.relocateStackingEquipment = input => request({...input, op: "relocate_equipment"});
   globalThis.getStackingContainerPickupAccess = input => request({...input, op: "container_pickup_access"});
   globalThis.getStackingContainerShiftPlan = input => request({...input, op: "container_shift_plan"});
   globalThis.getStackingContainerShiftClearance = input => request({...input, op: "container_shift_clearance"});

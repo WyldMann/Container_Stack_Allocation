@@ -97,8 +97,7 @@ def block_equipment_codes(block):
 def block_dead_space(yard, block):
     """Report inaccessible vacant tiers for the yard's mobile loaders and the block's RTG."""
     equipment_types = {
-        loader.equipment_type or "Loader" for loader in yard.master_loaders
-        if loader.canWorkInBranch(block.getBranch())
+        loader.equipment_type or "Loader" for loader in yard.loadersForBlock(block)
     }
     if block.getRTG() is not None:
         equipment_types.add("RTG")

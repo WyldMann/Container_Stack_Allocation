@@ -2587,6 +2587,18 @@ async function previewOverview(branches, simulation, sharedIssues) {
   const selectedView = el("div");
   const runs = new Map();
   const shiftQueues = new Map();
+  const hasStagedShift = () => [...runs.values()].some(run => run.branch.queue[run.processed]?.shift_move);
+  const updateEquipmentScope = typeof globalThis.updateStackingEquipmentScope === "function" ? async scope => {
+    const result = await editPreview(globalThis.updateStackingEquipmentScope({id: simulation.id, scope}));
+    simulation.equipment_scope = result.equipment_scope;
+    for (const branch of branches) {
+      const counts = result.dead_space[branch.branch_code];
+      if (!counts) continue;
+      const run = runs.get(branch);
+      if (run) run.suggestion = null;
+      for (const block of (run?.branch ?? branch).yard_map.blocks) block.dead_space = counts[block.id];
+    }
+  } : null;
   async function showBranch(branch) {
     if (simulation?.branches.includes(branch.branch_code) && !runs.has(branch)) {
       runs.set(branch, {branch: structuredClone(branch), processed: 0, placed: 0, removed: 0, invalid: 0, last: null, traces: []});
@@ -2633,8 +2645,9 @@ async function previewOverview(branches, simulation, sharedIssues) {
     const branchIssues = issueOverview([...sharedIssues, ...branch.issues]);
     const diagnostics = branchIssues ? [gapPanel, branchIssues] : [gapPanel];
     if (run) {
-      const runOptions = {...stackOptions, onQueueMove: editStack(globalThis.queueStackingContainerMove)};
-      selectedView.replaceChildren(...diagnostics, await simulationView(run, branches, simulation.id, renderGaps, runOptions));
+      const runOptions = {...stackOptions, hasStagedShift, updateEquipmentScope,
+        onQueueMove: editStack(globalThis.queueStackingContainerMove)};
+      selectedView.replaceChildren(...diagnostics, await simulationView(run, branches, simulation, renderGaps, runOptions));
       return;
     }
     const map = createYardMap(branch, branches, {

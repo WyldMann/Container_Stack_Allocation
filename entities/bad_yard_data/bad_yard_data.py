@@ -269,6 +269,7 @@ class BadYardData:
         loader: Loader | None = None,
         forced_loader: Loader | None = None,
         master_loaders=(),
+        equipment_scope: str = "yard",
     ) -> PlacementProposal:
         self.validateInboundContainer(container, registered_containers)
         try:
@@ -292,7 +293,7 @@ class BadYardData:
             loader=loader,
             forced_loader=forced_loader,
             twenty_foot_side_access=any(
-                item.twenty_foot_side_access and item.canWorkInBranch(block.getBranch())
+                item.twenty_foot_side_access and item.canWorkInBlock(block_id, block.getBranch(), equipment_scope)
                 for item in master_loaders
             ),
         )
@@ -327,6 +328,8 @@ class BadYardData:
         *,
         blocks_by_id,
         master_loaders,
+        allow_rtg_transfer: bool = False,
+        equipment_scope: str = "yard",
     ) -> tuple[Block | None, Block]:
         if not isinstance(equipment, (RTG, Loader)):
             raise TypeError("Unsupported equipment type.")
@@ -337,11 +340,20 @@ class BadYardData:
         source_id = equipment.getCoords()[0]
         source = blocks_by_id[source_id] if source_id or isinstance(equipment, RTG) else None
         destination = blocks_by_id[block_id]
+        if equipment_scope == "block" and source is not destination:
+            if source is None:
+                raise ValueError("Assign this equipment to a block using Relocate equipment.")
+            raise ValueError("Equipment can only work in its assigned block.")
         if isinstance(equipment, RTG):
             if source.getRTG() is not equipment:
                 raise ValueError("RTG is not registered in its source block.")
             if source is not destination:
-                raise ValueError("RTG cannot move between blocks.")
+                if not allow_rtg_transfer:
+                    raise ValueError("RTG cannot move between blocks.")
+                if source.getBranch() != destination.getBranch():
+                    raise ValueError("RTG can only be relocated within its branch.")
+                if destination.getRTG() is not None:
+                    raise ValueError("The destination block already has an RTG.")
         else:
             if equipment not in master_loaders:
                 raise ValueError("Loader is not registered in this yard.")
@@ -370,6 +382,7 @@ class BadYardData:
         feasibility,
         border_policies,
         equipment_only: bool = False,
+        equipment_scope: str = "yard",
     ) -> ValidatedInboundPlacement:
         loader = equipment if isinstance(equipment, Loader) else None
         proposal = self.validateInboundDestination(
@@ -383,6 +396,7 @@ class BadYardData:
             loader=loader,
             forced_loader=loader if equipment_only else None,
             master_loaders=master_loaders,
+            equipment_scope=equipment_scope,
         )
         if equipment is None:
             if master_loaders or any(block.getRTG() is not None for block in blocks_by_id.values()):
@@ -394,6 +408,7 @@ class BadYardData:
                 (proposal.block_id, proposal.row_index, proposal.slot_index),
                 blocks_by_id=blocks_by_id,
                 master_loaders=master_loaders,
+                equipment_scope=equipment_scope,
             )
         except (TypeError, ValueError, KeyError) as error:
             raise PlacementRejected(str(error)) from error

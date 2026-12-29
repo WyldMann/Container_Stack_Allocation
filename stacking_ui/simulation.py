@@ -237,7 +237,7 @@ def _can_access_buffer(yard, block, equipment):
     if isinstance(equipment, RTG):
         return block.getRTG() is equipment
     policy = yard.border_access_policies.get(block.getId(), BlockBorderAccessPolicy())
-    return equipment.canWorkInBranch(block.getBranch()) and policy.below
+    return yard.loaderCanWorkInBlock(equipment, block) and policy.below
 
 
 def _buffer_destinations(yard, source, container, temporary, equipment):
@@ -492,8 +492,8 @@ def _manual_equipment(yard, proposal, code):
         if not yard.manualPlacementEquipment(proposal):
             return None
     else:
-        rtg = yard.getBlockByID(proposal.block_id).getRTG()
-        for equipment in (rtg, *yard.master_loaders):
+        block = yard.getBlockByID(proposal.block_id)
+        for equipment in (block.getRTG(), *yard.loadersForBlock(block)):
             if equipment is not None and equipment.getCode() == code:
                 return equipment
     raise SimulationError("Choose equipment available for the selected stack.")
@@ -645,6 +645,10 @@ class Simulation:
         branch = self.branches.get(branch_code)
         return list(takewhile(lambda row: "shift_move" in row,
                               branch["queue"][self._processed(branch_code):])) if branch else []
+
+    def has_pending_shifts(self):
+        return any(branch.get("temporary_shifts") or self._pending_shift_orders(code)
+                   for code, branch in self.branches.items())
 
     def projected_shift_yard(self, branch_code, yard, *, copy_always=False):
         pending = self._pending_shift_orders(branch_code)
@@ -902,6 +906,41 @@ class Simulation:
 
     def invalidate_suggestion(self, branch_code):
         self._suggestions.pop(branch_code, None)
+
+    def equipment_location(self, simulation_id, branch_code, equipment_code):
+        yard = self._active_branch(simulation_id, branch_code)["yard"]
+        equipment = yard._resolve_forced_equipment(equipment_code)
+        block_id, row, slot = equipment.getCoords()
+        if not block_id:
+            return None
+        return {"block_id": block_id, "block": yard.getBlockByID(block_id).getCode(), "row": row + 1, "slot": slot + 1}
+
+    def relocate_equipment(self, simulation_id, branch_code, equipment_code, block_id, row, slot):
+        yard = self._active_branch(simulation_id, branch_code)["yard"]
+        if not isinstance(block_id, str) or block_id not in yard.blocks_by_id:
+            raise SimulationError("Select a destination block in this yard.")
+        if type(row) is not int or type(slot) is not int:
+            raise SimulationError("Equipment row and slot must be integers.")
+        grid = yard.getBlockByID(block_id).getSlots()
+        if not 1 <= row <= len(grid):
+            raise SimulationError(f"Row must be between 1 and {len(grid)} for the destination block.")
+        slot_count = len(grid[row - 1])
+        if not 1 <= slot <= slot_count:
+            raise SimulationError(f"Slot must be between 1 and {slot_count} for the destination block.")
+        equipment = yard._resolve_forced_equipment(equipment_code)
+        source_id = equipment.getCoords()[0]
+        yard.moveEquipment(equipment, (block_id, row - 1, slot - 1), explicit_relocation=True)
+        self.invalidate_suggestion(branch_code)
+        updates = {}
+        for affected_id in {source_id, block_id} - {""}:
+            block = yard.getBlockByID(affected_id)
+            rtg = block.getRTG()
+            updates[affected_id] = {
+                "equipment_codes": block_equipment_codes(block),
+                "rtg_code": rtg.getCode() if rtg is not None else None,
+                "dead_space": block_dead_space(yard, block),
+            }
+        return {"equipment": equipment.getCode(), "blocks": updates}
 
     @staticmethod
     def _queue_shift_return(branch, shift, position):

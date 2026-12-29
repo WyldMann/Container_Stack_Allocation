@@ -34,6 +34,7 @@ def run_yard(input_settings, settings, *, separate_output=False):
         border_access_policies={block_id: block.border_access for block_id, block in settings_by_block.items()},
         feasibility_settings=settings.feasibility,
         heuristic_settings=settings.heuristic,
+        equipment_scope=settings.equipment_scope,
         stacking_start_by_block=stacking_start_overrides(settings_by_block, settings.stacking_start_by_block.get(branch_code)),
         block_priority_multipliers={block_id: block.block_priority_multiplier for block_id, block in settings_by_block.items()},
     )

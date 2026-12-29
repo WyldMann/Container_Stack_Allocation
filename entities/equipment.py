@@ -34,6 +34,9 @@ class Loader(Equipment):
     def canWorkInBranch(self, branch_id: str) -> bool:
         return not self.yard_branch or self.yard_branch == branch_id
 
+    def canWorkInBlock(self, block_id: str, branch_id: str, equipment_scope: str) -> bool:
+        return self.canWorkInBranch(branch_id) and (equipment_scope == "yard" or self.getCoords()[0] == block_id)
+
     @property
     def is_reach_stacker(self) -> bool:
         return self.equipment_type == "RS"

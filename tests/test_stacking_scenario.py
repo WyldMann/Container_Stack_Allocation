@@ -545,6 +545,127 @@ class ScenarioTests(unittest.TestCase):
         session.request(confirm | {"position": 3})
         self.assertIsNone(session.request(suggest))
 
+    def test_explicit_relocation_transfers_rtg_and_refreshes_the_assignment(self):
+        for block_id, code in (("11", "B"), ("12", "C")):
+            self.rows["yard_blocks"].append(self.rows["yard_blocks"][0] | {
+                "block_id": block_id, "block_code": code, "pos_x": block_id,
+            })
+        self.rows["yard_blocks"][1].update(row_count="3", slot_count="2")
+        self.rows["master_equipment"].append(dict(equipment_code="RTG2", equipment_type="RTG"))
+        self.rows["master_equipment"].append(dict(equipment_code="SPARE", equipment_type="SL", branch_id="JKT74"))
+        self.rows["equipment_history"].append(self.rows["equipment_history"][0] | {
+            "equipment_code": "RTG2", "block_code": "C",
+        })
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        suggest = request | {"op": "suggest", "forced_equipment_code": "RTG1"}
+        relocate = request | {"op": "relocate_equipment", "equipment": "RTG1", "row": 1, "slot": 1}
+        location = request | {"op": "equipment_location", "equipment": "RTG1"}
+        yard = session.simulation.branches["JKT74"]["yard"]
+        source = yard.getBlockByID("10")
+        destination = yard.getBlockByID("11")
+        rtg = source.getRTG()
+        before = session.request(suggest)
+        containers = session.request({"op": "yard_csv"})
+        self.assertEqual(session.request(location), {"block_id": "10", "block": "A", "row": 1, "slot": 1})
+        self.assertIsNone(session.request(location | {"equipment": "SPARE"}))
+
+        with self.assertRaisesRegex(ValueError, "cannot move between blocks"):
+            yard.moveEquipment(rtg, ("11", 2, 1))
+        with self.assertRaisesRegex(ValueError, "already has an RTG"):
+            session.request(relocate | {"block_id": "12"})
+        for row, slot, error in (
+            (0, 1, "Row must be between 1 and 3"), (4, 1, "Row must be between 1 and 3"),
+            (1, 0, "Slot must be between 1 and 2"), (1, 3, "Slot must be between 1 and 2"),
+            (1.5, 1, "row and slot must be integers"), (1, True, "row and slot must be integers"),
+        ):
+            with self.subTest(row=row, slot=slot), self.assertRaisesRegex(SimulationError, error):
+                session.request(relocate | {"block_id": "11", "row": row, "slot": slot})
+        self.assertIs(source.getRTG(), rtg)
+        self.assertEqual(rtg.getCoords(), ("10", 0, 0))
+        self.assertIsNone(destination.getRTG())
+
+        view = session.request(relocate | {"block_id": "11", "row": 3, "slot": 2})
+        self.assertIsNone(view["blocks"]["10"]["rtg_code"])
+        self.assertEqual(view["blocks"]["11"]["equipment_codes"], ["RTG1"])
+        self.assertIs(destination.getRTG(), rtg)
+        self.assertEqual(rtg.getCoords(), ("11", 2, 1))
+        self.assertEqual(session.request(location), {"block_id": "11", "block": "B", "row": 3, "slot": 2})
+        self.assertFalse(session.simulation.last_steps)
+        self.assertEqual(session.request({"op": "yard_csv"}), containers)
+        after = session.request(suggest)
+        self.assertNotEqual(after["suggestion_id"], before["suggestion_id"])
+        self.assertEqual({candidate["block"] for candidate in after["calculation"]["candidates"]}, {"B"})
+
+    def test_equipment_scope_limits_container_operations_and_allows_explicit_reassignment(self):
+        block = self.rows["yard_blocks"][0]
+        self.rows["yard_blocks"].extend([
+            block | dict(block_id="11", block_code="B", pos_x="10"),
+            block | dict(block_id="12", branch_id="3"),
+        ])
+        self.rows["terminal_branches"].append(dict(branch_id="3", terminal_id="1", branch_code="JKT64", branch_name="Second yard"))
+        self.rows["master_equipment"].extend([
+            dict(equipment_code="SL1", equipment_type="SL"),
+            dict(equipment_code="SPARE", equipment_type="RS", branch_id="JKT74"),
+        ])
+        location = self.rows["equipment_history"][0]
+        self.rows["equipment_history"].extend([
+            location | dict(equipment_code="SL1"),
+            location | dict(branch_id="JKT64"),
+        ])
+        inputs = tomllib.loads(self.payload["input_toml"])
+        inputs["input"]["filters"]["branch_code"] = ["JKT74", "JKT64"]
+        self.payload["input_toml"] = dump_toml(inputs)
+        self.write_files()
+        session = SimulationSession()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        request = {"id": preview["simulation"]["id"], "branch": "JKT74"}
+        toggle = {"op": "update_equipment_scope", "id": request["id"]}
+        suggest = request | {"op": "suggest", "forced_equipment_code": "SL1"}
+        yard = session.simulation.branches["JKT74"]["yard"]
+        loader = yard._resolve_forced_equipment("SL1")
+
+        def candidates(suggestion):
+            return {candidate["block"] for candidate in suggestion["calculation"]["candidates"]}
+
+        self.assertEqual(preview["simulation"]["equipment_scope"], "yard")
+        initial = session.request(suggest)
+        self.assertEqual(candidates(initial), {"A", "B"})
+        updated = session.request(toggle | {"scope": "block"})
+        self.assertEqual(updated["equipment_scope"], "block")
+        self.assertEqual(set(updated["dead_space"]), {"JKT74", "JKT64"})
+        self.assertEqual(session.simulation.branches["JKT64"]["yard"].equipment_scope, "block")
+        locked = session.request(suggest)
+        self.assertNotEqual(locked["suggestion_id"], initial["suggestion_id"])
+        self.assertEqual(candidates(locked), {"A"})
+        self.assertEqual(candidates(session.request(suggest | {"forced_equipment_code": "SPARE"})), set())
+        with self.assertRaisesRegex(ValueError, "assigned block"):
+            yard.moveEquipment(loader, ("11", 0, 0))
+
+        session.request(request | {"op": "relocate_equipment", "equipment": "SL1", "block_id": "11", "row": 1, "slot": 1})
+        self.assertEqual(loader.getCoords(), ("11", 0, 0))
+        self.assertEqual(candidates(session.request(suggest)), {"B"})
+        self.assertIsNone(yard.planContainerShift("OLD", "SL1", max_moves=0))
+        session.request(toggle | {"scope": "yard"})
+        self.assertEqual(candidates(session.request(suggest)), {"A", "B"})
+        self.assertEqual(session.simulation.branches["JKT64"]["yard"].equipment_scope, "yard")
+
+        configured = parse_config({"equipment": {"scope": "block"}})
+        self.assertEqual(configured.to_document()["equipment"], {"scope": "block"})
+        self.payload["config_toml"] += '\n[equipment]\nscope = "block"\n'
+        preview = session.request({"op": "preview", "draft": self.payload})
+        self.assertEqual(preview["simulation"]["equipment_scope"], "block")
+        self.assertEqual(session.simulation.branches["JKT74"]["yard"].equipment_scope, "block")
+        self.rows["equipment_history"].clear()
+        self.write_files()
+        preview = session.request({"op": "preview", "draft": self.payload})
+        self.assertIn("JKT74", preview["simulation"]["branches"])
+        request["id"] = preview["simulation"]["id"]
+        session.request(request | {"op": "relocate_equipment", "equipment": "SPARE", "block_id": "11", "row": 1, "slot": 1})
+        self.assertEqual(candidates(session.request(request | {"op": "suggest", "forced_equipment_code": "SPARE"})), {"B"})
+
     def test_forced_suggestion_reports_no_slot_and_rejects_the_previous_confirmation(self):
         self.rows["yard_blocks"].append(self.rows["yard_blocks"][0] | {
             "block_id": "11", "block_code": "B", "pos_x": "10",
@@ -1561,6 +1682,9 @@ class ScenarioTests(unittest.TestCase):
             session.request(stage)
         session.simulation.allow_multiple_shifts = True
         result = session.request(stage)
+        with self.assertRaisesRegex(SimulationError, "Finish staged shifts"):
+            session.request(scope | {"op": "update_equipment_scope", "scope": "block"})
+        self.assertEqual(session.simulation.branches["JKT74"]["yard"].equipment_scope, "yard")
         first, second, third, new1, new2 = result["pending_queue"]
         self.assertEqual(result["groups"], 2)
         self.assertEqual([row["container_id"] for row in (first, second, third)], ["UPPER", "LOWER", "LOWER"])

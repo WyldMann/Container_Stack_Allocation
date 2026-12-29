@@ -59,7 +59,8 @@ def prepare_scenario(payload):
     input_document = portable_input(input_document)
     result = {"branches": [], "issues": [], "datasets": {},
               "config_toml": dump_toml(settings.to_document()),
-              "mapping_toml": dump_toml(mapping), "input_toml": dump_toml(input_document)}
+              "mapping_toml": dump_toml(mapping), "input_toml": dump_toml(input_document),
+              "equipment_scope": settings.equipment_scope}
     source_records = {}
     with tempfile.TemporaryDirectory(prefix="stacking-import-") as temporary:
         root = Path(temporary)
@@ -261,6 +262,7 @@ def _build_branch(branch, inputs, settings, profiles, source_records):
             equipment_locations_input=inputs["equipment_history"],
             border_access_policies={block_id: block.border_access for block_id, block in settings_by_block.items()},
             feasibility_settings=settings.feasibility, heuristic_settings=settings.heuristic,
+            equipment_scope=settings.equipment_scope,
             stacking_start_by_block=stacking_start_overrides(settings_by_block, settings.stacking_start_by_block.get(code)),
             block_priority_multipliers={block_id: block.block_priority_multiplier for block_id, block in settings_by_block.items()},
         )
@@ -343,11 +345,14 @@ def _build_branch(branch, inputs, settings, profiles, source_records):
     if not yard.blocks_by_id:
         add("yard_blocks", "No valid blocks are available for this branch.")
     unserved_blocks = [block for block in yard.blocks_by_id.values() if not yard.canServeBlock(block)]
-    severity = "error" if yard.hasEquipment() and len(unserved_blocks) == len(yard.blocks_by_id) else "warning"
+    severity = "error" if (yard.equipment_scope == "yard" and yard.hasEquipment()
+                           and len(unserved_blocks) == len(yard.blocks_by_id)) else "warning"
     for block in unserved_blocks:
         message = f"Block {block.getCode()} has no RTG, and no loader or reach stacker is available."
         if not yard.hasEquipment():
             message += " Placements will have no equipment."
+        elif yard.equipment_scope == "block":
+            message = f"Block {block.getCode()} starts without assigned equipment. Use Relocate equipment to assign a machine."
         add("master_equipment", message,
             severity=severity)
     branch["summary"] = {"blocks": len(yard.blocks_by_id), "existing_containers": len(yard.containers)}

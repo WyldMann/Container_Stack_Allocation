@@ -81,6 +81,9 @@ async function openSetup(python, pageUrl) {
     await page.exposeBinding("generateStackingPreview", ({frame}, draft) => request(frame, {op: "preview", draft}));
     await page.exposeBinding("suggestStackingAssignment", ({frame}, input) => request(frame, {...input, op: "suggest"}));
     await page.exposeBinding("getStackingManualEquipment", ({frame}, input) => request(frame, {...input, op: "manual_equipment"}));
+    await page.exposeBinding("getStackingEquipmentLocation", ({frame}, input) => request(frame, {...input, op: "equipment_location"}));
+    await page.exposeBinding("updateStackingEquipmentScope", ({frame}, input) => request(frame, {...input, op: "update_equipment_scope"}));
+    await page.exposeBinding("relocateStackingEquipment", ({frame}, input) => request(frame, {...input, op: "relocate_equipment"}));
     await page.exposeBinding("getStackingContainerPickupAccess", ({frame}, input) =>
       request(frame, {...input, op: "container_pickup_access"}));
     await page.exposeBinding("getStackingContainerShiftPlan", ({frame}, input) =>

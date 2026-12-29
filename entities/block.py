@@ -151,7 +151,7 @@ class Block:
         return total_compliance / container_count if container_count else None
 
     def getRTG(self) -> RTG | None: return self.rtg
-    def setRTG(self, rtg: RTG): self.rtg = rtg
+    def setRTG(self, rtg: RTG | None): self.rtg = rtg
 
     def safeMaxima(
             self, row_index: int, slot_index: int, max_maxima: int = 2,

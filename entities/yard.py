@@ -50,7 +50,8 @@ class Yard:
                  feasibility_settings: FeasibilitySettings | None = None,
                  heuristic_settings: HeuristicSettings | None = None,
                  stacking_start_by_block: dict[str, BlockStackingStart | StackingStartPreference] | None = None,
-                 block_priority_multipliers: dict[str, float] | None = None) -> None:
+                 block_priority_multipliers: dict[str, float] | None = None,
+                 equipment_scope: str = "yard") -> None:
 
         if removed_slots_input is None: removed_slots_input = []
         if parameters_input is None: parameters_input = []
@@ -61,6 +62,7 @@ class Yard:
 
         self.feasibility = PlacementFeasibility(settings=feasibility_settings)
         self.model = HeuristicModel(settings=heuristic_settings)
+        self.equipment_scope = equipment_scope
         self.stacking_start_by_block = {
             block_id: BlockStackingStart.from_preference(start) if isinstance(start, StackingStartPreference) else start
             for block_id, start in (stacking_start_by_block or {}).items()
@@ -421,6 +423,7 @@ class Yard:
             feasibility=self.feasibility,
             border_policies=self.border_access_policies,
             master_loaders=self.master_loaders,
+            equipment_scope=self.equipment_scope,
         )
         self._commitPlacement(container, proposal)
 
@@ -625,19 +628,21 @@ class Yard:
         return self.getBlockByID(block_id).getStack(row_index, slot_index)
 
     def canServeBlock(self, block: Block) -> bool:
-        """A block can use its own RTG or a registered loader from the yard."""
-        return block.getRTG() is not None or any(
-            loader.canWorkInBranch(block.getBranch()) for loader in self.master_loaders
-        )
+        return block.getRTG() is not None or bool(self.loadersForBlock(block))
+
+    def loaderCanWorkInBlock(self, loader: Loader, block: Block) -> bool:
+        return loader.canWorkInBlock(block.getId(), block.getBranch(), self.equipment_scope)
+
+    def loadersForBlock(self, block: Block) -> list[Loader]:
+        loaders = block.getLoaders() if self.equipment_scope == "block" else self.master_loaders
+        return [loader for loader in loaders if self.loaderCanWorkInBlock(loader, block)]
 
     def hasEquipment(self) -> bool:
         return bool(self.master_loaders) or any(block.getRTG() is not None for block in self.blocks_by_id.values())
 
     def hasReachStacker(self, block: Block | None = None) -> bool:
-        return any(
-            loader.is_reach_stacker and (block is None or loader.canWorkInBranch(block.getBranch()))
-            for loader in self.master_loaders
-        )
+        loaders = self.master_loaders if block is None else self.loadersForBlock(block)
+        return any(loader.is_reach_stacker for loader in loaders)
 
     def _resolve_forced_equipment(self, code: str) -> Equipment:
         if not isinstance(code, str) or not code.strip():
@@ -703,8 +708,8 @@ class Yard:
             if candidate_locations is not None and block.getId() not in candidate_locations:
                 continue
             outside_rtg_block = forced_rtg is not None and block.getRTG() is not forced_rtg
-            outside_loader_branch = selected_loader is not None and not selected_loader.canWorkInBranch(block.getBranch())
-            if outside_rtg_block or outside_loader_branch or (require_equipment and not self.canServeBlock(block)):
+            outside_loader_scope = selected_loader is not None and not self.loaderCanWorkInBlock(selected_loader, block)
+            if outside_rtg_block or outside_loader_scope or (require_equipment and not self.canServeBlock(block)):
                 if rejection_counts is not None and parameter_score is None:
                     reason = "no_available_equipment"
                     rejection_counts[reason] = rejection_counts.get(reason, 0) + sum(
@@ -892,6 +897,7 @@ class Yard:
                 source, destination = self.bad_data.validateEquipmentMove(
                     equipment, equipment_location,
                     blocks_by_id=self.blocks_by_id, master_loaders=self.master_loaders,
+                    equipment_scope=self.equipment_scope,
                 )
             except (TypeError, ValueError, KeyError) as error:
                 raise PlacementRejected(str(error)) from error
@@ -945,6 +951,7 @@ class Yard:
             feasibility=self.feasibility,
             border_policies=self.border_access_policies,
             equipment_only=equipment_only,
+            equipment_scope=self.equipment_scope,
         )
         movement = None if validated.equipment is None else (
             validated.equipment, validated.source_block, validated.destination_block,
@@ -957,17 +964,23 @@ class Yard:
         self,
         equipment: Equipment,
         coordinates: tuple[str, int, int],
+        *,
+        allow_rtg_transfer: bool = False,
+        explicit_relocation: bool = False,
     ) -> None:
         """Move registered equipment, including outside its block's storage grid.
 
         The block identifies membership; row and slot describe a simulated
         position and may be negative or beyond the block's storage dimensions.
+        An explicit relocation can reassign equipment to an eligible block.
         """
         source, destination = self.bad_data.validateEquipmentMove(
             equipment,
             coordinates,
             blocks_by_id=self.blocks_by_id,
             master_loaders=self.master_loaders,
+            allow_rtg_transfer=allow_rtg_transfer or explicit_relocation,
+            equipment_scope="yard" if explicit_relocation else self.equipment_scope,
         )
         block_id, row_index, slot_index = coordinates
         if source is destination:
@@ -977,8 +990,11 @@ class Yard:
                 source.removeLoader(equipment)
             destination.addLoader(equipment)
             equipment.outBlockMove(block_id, row_index, slot_index)
-        else:
-            raise ValueError("Only loaders can move between blocks.")
+        elif isinstance(equipment, RTG):
+            assert source is not None
+            source.setRTG(None)
+            destination.setRTG(equipment)
+            equipment.coordinates = coordinates
 
     def _nearestLoaderDistance(self, loaders: list[Loader], block_id: str, row_index: int,
                                slot_index: int) -> tuple[Loader, float]:
@@ -1001,7 +1017,7 @@ class Yard:
         rule = self.feasibility.equipment_access
         settings = self.feasibility.settings
         reachable = context.reachable_ground if context is not None else rule._reachable_ground(block, policy)
-        loaders = [loader for loader in self.master_loaders if loader.canWorkInBranch(block.getBranch())]
+        loaders = self.loadersForBlock(block)
         access = {
             is_reach_stacker: rule._can_serve(
                 block, location, reachable, policy,
@@ -1021,7 +1037,7 @@ class Yard:
         block = self.getBlockByID(block_id)
         # if no RTG is present use loaders
         if block.rtg is None:
-            loaders = block.getLoaders()
+            loaders = [loader for loader in block.getLoaders() if self.loaderCanWorkInBlock(loader, block)]
             if (container_size in ("20", "40")
                     and self.feasibility.settings.effective_destination_access_mode != "off"
                     and self.hasReachStacker(block)):
@@ -1035,7 +1051,7 @@ class Yard:
                 return  min(((loader,loader.inBlockDistance(row_index,slot_index)) for loader in loaders), key = lambda x : x[1])
             # else find loader in the nearest block
             else:
-                yard_loaders = [loader for loader in self.master_loaders if loader.canWorkInBranch(block.getBranch())]
+                yard_loaders = self.loadersForBlock(block)
                 if not yard_loaders:
                     return None, None
                 return self._nearestLoaderDistance(yard_loaders, block_id, row_index, slot_index)

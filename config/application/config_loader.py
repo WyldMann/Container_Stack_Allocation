@@ -141,13 +141,17 @@ def parse_config(document: dict) -> ApplicationSettings:
     """Validate settings from TOML or an interface using the same rules."""
     if not isinstance(document, dict):
         raise ConfigurationError("Stacking configuration must be a table.")
-    unknown = set(document) - {"feasibility", "heuristic", "stacking_start_by_block"}
+    unknown = set(document) - {"equipment", "feasibility", "heuristic", "stacking_start_by_block"}
     if unknown:
         raise ConfigurationError(f"Unknown stacking configuration sections: {sorted(unknown)}")
+    equipment_scope = _read_section(document, "equipment", {"scope"}).get("scope", "yard")
+    if equipment_scope not in ("yard", "block"):
+        raise ConfigurationError("equipment.scope must be 'yard' or 'block'.")
     return ApplicationSettings(
         feasibility=_parse_feasibility(document),
         heuristic=_parse_heuristic(document),
         stacking_start_by_block=_parse_stacking_start_by_block(document),
+        equipment_scope=equipment_scope,
     )
 
 

@@ -1171,8 +1171,9 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   }
 
   const {blocks, parameters, ground_equipment_codes: groundEquipment = []} = branch.yard_map;
+  const canRelocateRTG = globalThis.relocateStackingEquipment && blocks.some(block => block.rtg_code);
   const {rectangles, width, height} = layoutYardBlocks(blocks, block =>
-    Boolean(mapOptions.onStageShiftPlan && (block.rtg_code || groundEquipment.length)));
+    Boolean(mapOptions.onStageShiftPlan && (block.rtg_code || groundEquipment.length || canRelocateRTG)));
   const mapPanel = el("div", undefined, "yard-panel");
   const toolbar = el("div", undefined, "yard-map-toolbar");
   const legend = el("div", undefined, "yard-legend");
@@ -2035,6 +2036,24 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
     return {view, anchor: index};
   }
 
+  function applyEquipmentRelocation(updates) {
+    for (const [blockId, update] of Object.entries(updates)) {
+      const view = views.find(item => item.block.id === blockId);
+      view.block.equipment_codes = update.equipment_codes;
+      view.block.rtg_code = update.rtg_code;
+      updateBlockEquipment(view);
+      updateBlockDeadSpace(view, update.dead_space);
+    }
+    invalidateShiftPlan();
+    if (selection) refreshSelection();
+  }
+
+  function refreshEquipmentScope() {
+    views.forEach(view => updateBlockDeadSpace(view));
+    invalidateShiftPlan();
+    if (selection) refreshSelection();
+  }
+
   function applyPlacement(placed, row) {
     const view = views.find(item => item.block.code === placed.block);
     for (const [blockId, codes] of Object.entries(placed.equipment_updates ?? {})) {
@@ -2083,6 +2102,7 @@ function createYardMap(branch, branches = [branch], mapOptions = {}) {
   showUnsavedBlockSettings();
   refreshShiftTargets();
   invalidateShiftPlan();
-  return {element: root, applyPlacement, showTrace, selectedLocation, blockSettingsBusy: () => blockSettingsPending,
+  return {element: root, applyPlacement, applyEquipmentRelocation, refreshEquipmentScope, showTrace, selectedLocation,
+    blockSettingsBusy: () => blockSettingsPending,
     setBlockSettingsEditable(editable) { blockSettingsEditable = editable; syncBlockSettingsControls(); }};
 }

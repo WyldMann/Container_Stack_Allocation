@@ -226,7 +226,7 @@ def shift_equipment_for_block(yard: Yard, block: Block) -> list[Equipment]:
     if rtg is not None and rtg.getCoords()[0] == block.getId():
         candidates.append(rtg)
     if has_ground_entry:
-        for loader in yard.master_loaders:
+        for loader in yard.loadersForBlock(block):
             source_id = loader.getCoords()[0]
             if not source_id and loader.yard_branch == block.getBranch():
                 candidates.append(loader)

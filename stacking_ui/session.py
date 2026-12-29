@@ -1,6 +1,7 @@
 """Handle stacking requests from the desktop launcher and the browser worker."""
 
 from contextlib import redirect_stdout
+from copy import copy
 from dataclasses import asdict, replace
 import base64
 from io import BytesIO
@@ -55,6 +56,7 @@ def current_block_settings(yard, block_id):
 class SimulationSession:
     def __init__(self):
         self.simulation = None
+        self.equipment_scope = "yard"
         self.yard_branches = []
         self.shift_plans = {}
         self.shift_clearances = {}
@@ -90,6 +92,7 @@ class SimulationSession:
         if operation == "preview":
             scenario = prepare_draft(request.get("draft"))
             self.simulation = Simulation(scenario)
+            self.equipment_scope = scenario["equipment_scope"]
             self.shift_plans.clear()
             self.shift_clearances.clear()
             self.yard_branches = [branch for branch in scenario["branches"]
@@ -103,6 +106,7 @@ class SimulationSession:
             preview = preview_document(scenario)
             return {"preview": preview, "simulation": {
                 "id": self.simulation.id, "branches": list(self.simulation.branches),
+                "equipment_scope": self.equipment_scope,
                 "allow_multiple_shifts": self.simulation.allow_multiple_shifts,
                 "shift_plan_limits": {
                     "max_moves": DEFAULT_SHIFT_MAX_MOVES, "max_states": DEFAULT_SHIFT_MAX_STATES,
@@ -118,6 +122,17 @@ class SimulationSession:
                 request.get("id"), request.get("branch"), request.get("suggestion_id"), request.get("destination"),
                 preferred_first=request.get("preferred_first") is True,
             )
+        if operation == "equipment_location" and self.simulation is not None:
+            return self.simulation.equipment_location(request.get("id"), request.get("branch"), request.get("equipment"))
+        if operation == "update_equipment_scope":
+            return self.update_equipment_scope(request.get("id"), request.get("scope"))
+        if operation == "relocate_equipment" and self.simulation is not None:
+            branch = request.get("branch")
+            result = self.simulation.relocate_equipment(request.get("id"), branch, request.get("equipment"),
+                                                        request.get("block_id"), request.get("row"), request.get("slot"))
+            self.shift_plans.pop(branch, None)
+            self.shift_clearances.pop(branch, None)
+            return result
         if operation == "container_pickup_access":
             yard = self._yard_for_pickup(request)
             plan = yard.planContainerShift(request.get("container_id"), max_moves=0)
@@ -160,6 +175,32 @@ class SimulationSession:
         if operation == "compare_yard":
             return self.compare_completed_yard(request)
         raise SimulationError("Generate a preview before running the simulation.")
+
+    def update_equipment_scope(self, simulation_id, scope):
+        simulation = self.simulation
+        if simulation is None or simulation_id != simulation.id:
+            raise SimulationError("Generate a fresh preview before changing equipment scope.")
+        if scope not in ("yard", "block"):
+            raise SimulationError("Choose whole-yard or assigned-block equipment scope.")
+        if scope == self.equipment_scope:
+            return {"equipment_scope": scope, "dead_space": {}}
+        if simulation.has_pending_shifts():
+            raise SimulationError("Finish staged shifts before changing equipment scope.")
+
+        dead_space = {}
+        for branch in self.yard_branches:
+            yard = copy(branch["yard"])
+            yard.equipment_scope = scope
+            dead_space[branch["branch_code"]] = {
+                block_id: block_dead_space(yard, block) for block_id, block in yard.blocks_by_id.items()
+            }
+        for branch in self.yard_branches:
+            branch["yard"].equipment_scope = scope
+            simulation.invalidate_suggestion(branch["branch_code"])
+        self.equipment_scope = scope
+        self.shift_plans.clear()
+        self.shift_clearances.clear()
+        return {"equipment_scope": scope, "dead_space": dead_space}
 
     def _yard_for_pickup(self, request):
         if self.simulation is None or request.get("id") != self.simulation.id:
