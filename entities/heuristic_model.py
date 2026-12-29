@@ -6,7 +6,7 @@ from config.application.heuristic_settings import (
 
 from .block import Block
 from .container import Container
-from .feasibility.equipment_access import EquipmentAccessResult
+from .feasibility.equipment_access import BlockBorderAccessPolicy, EquipmentAccessResult
 from .feasibility.placement_proposal import PlacementProposal
 from .stack import Stack
 
@@ -96,11 +96,14 @@ class HeuristicModel:
         )
         self.no_delta_container_mass_value = settings.no_delta_container_mass_value
 
-    def slotAdjacencyMultiplier(self, block: Block, proposal: PlacementProposal) -> float:
+    def slotAdjacencyMultiplier(
+        self, block: Block, proposal: PlacementProposal, *, border_policy: BlockBorderAccessPolicy | None = None,
+    ) -> float:
         if proposal.tier_index:
             return 1.0
         # The larger gap gives the lower multiplier. Apply it just once for a 40 ft pair.
-        gap = max(block.slotAdjacencyGap(row, slot) for _, row, slot in proposal.footprint)
+        gap = max(block.slotAdjacencyGap(row, slot, border_policy=border_policy)
+                  for _, row, slot in proposal.footprint)
         return 2 ** (-gap / self.settings.hl_slot_adjacency)
 
     def stackingStartMultiplier(self, proposal: PlacementProposal, start: StackingStartPreference = STACKING_START_OFF) -> float:

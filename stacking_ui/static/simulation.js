@@ -1334,7 +1334,7 @@ function placementTrace(calculation, status, size, alternate, manual, displaced 
     partner_size_conflict: "Partner slot incompatible",
     partner_tier_mismatch: "Partner slot has no matching tier",
     anomalous_stack: "Tier gap in the footprint",
-    slot_adjacency_required: "New stack too far from occupied rows in the same slot",
+    slot_adjacency_required: "Gap to the nearest occupied stack or closed row border",
     unsafe_stacking: "Stacking safety limit",
     heavier_than_support: `Incoming weight is above ${calculation.max_support_weight_percent}% of the supporting container's weight`,
     heavy_container_requires_new_stack: "Heavy container requires a new stack",

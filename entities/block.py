@@ -1,10 +1,14 @@
 from collections.abc import Callable, Iterator
 from itertools import zip_longest
+from typing import TYPE_CHECKING
 
 from .stack import Stack
 from .container import DummyContainer, InboundDummyContainer
 from .equipment import *
 from .parameter import Parameter
+
+if TYPE_CHECKING:
+    from .feasibility.equipment_access import BlockBorderAccessPolicy
 
 class Block:
     block_id: str
@@ -52,11 +56,20 @@ class Block:
     def getSlots(self) -> list[list[Stack]]:return self.slots
     def getStack(self, row_index:int, slot_index:int) -> Stack: return self.slots[row_index][slot_index]
 
-    def slotAdjacencyGap(self, row_index: int, slot_index: int) -> int:
-        """Count intervening rows to the nearest occupied stack. Empty slots have no gap."""
-        for distance in range(1, max(row_index + 1, len(self.slots) - row_index)):
-            for row in (row_index - distance, row_index + distance):
-                if (0 <= row < len(self.slots) and slot_index < len(self.slots[row])
+    def slotAdjacencyGap(
+        self, row_index: int, slot_index: int, *, border_policy: "BlockBorderAccessPolicy | None" = None,
+    ) -> int:
+        """Count rows to the nearest occupied stack or closed row border, excluding both ends."""
+        row_count = len(self.slots)
+        for distance in range(1, max(row_index + 1, row_count - row_index) + 1):
+            above, below = row_index - distance, row_index + distance
+            if border_policy is not None and (
+                (above == -1 and not border_policy.above)
+                or (below == row_count and not border_policy.below)
+            ):
+                return distance - 1
+            for row in (above, below):
+                if (0 <= row < row_count and slot_index < len(self.slots[row])
                         and self.slots[row][slot_index].occupancy()):
                     return distance - 1
         return 0

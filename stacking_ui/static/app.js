@@ -134,9 +134,9 @@ const placementGroups = [
   }},
   {title: "Slot adjacency", graph: "adjacency", options: {
     [slotAdjacencyPath]: ["Gaps between stacks",
-      "Reduce the score or reject a new stack separated from the nearest occupied row in the same slot. Empty slots can start anywhere. For 40 ft containers, use the larger gap across the two slots."],
+      "Reduce the score or reject a new stack with a gap to the nearest occupied stack in the same slot or closed Above or Below border. An empty slot with both row borders open can start anywhere. For 40 ft containers, use the larger gap across the two slots."],
     [slotAdjacencyHalfPath]: ["Half-influence (rows)",
-      "How many intervening rows halve the score. Enter a positive value. Stacking on or directly beside an occupied stack keeps the full score."]
+      "How many intervening rows halve the score. Enter a positive value. Stacking on or beside an occupied stack, or beside a closed Above or Below border, keeps the full score."]
   }},
   {title: "Stack capacity", graph: "capacity", advanced: true, options: {
     "feasibility.stack_capacity_mode": ["Placements above the stack height limit",

@@ -7,7 +7,7 @@ from config.application.heuristic_settings import StackingStartPreference
 from entities import Container
 from entities.bad_yard_data import PlacementRejected
 from entities.equipment import RTG
-from entities.feasibility import PlacementProposal
+from entities.feasibility import BlockBorderAccessPolicy, PlacementProposal
 from entities.yard import Yard
 from tests.test_parameter_evaluation import make_container, make_parameter
 
@@ -96,6 +96,26 @@ class YardFeasibilityIntegrationTests(unittest.TestCase):
             ranked = yard.assignContainer(make_container(container_size='40')).sorted_candidate_evaluations
             candidate = next(c for c in ranked if c.coordinates == ('A', 0, 1, 0))
             self.assertEqual(candidate.slot_adjacency_multiplier, expected)
+            yard.border_access_policies['A'] = BlockBorderAccessPolicy(above=False)
+            ranked = yard.assignContainer(make_container(container_size='40')).sorted_candidate_evaluations
+            candidate = next(c for c in ranked if c.coordinates == ('A', 0, 1, 0))
+            self.assertEqual(candidate.slot_adjacency_multiplier, 1)
+
+    def test_closed_row_borders_score_as_occupied_for_forty_foot_placements(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='2',
+                     row_count='5', max_tier='1', pos_x='0', pos_y='0')
+        for policy, expected in (
+            (BlockBorderAccessPolicy(above=False), [1, 0.5, 0.25, 0.125, 0.0625]),
+            (BlockBorderAccessPolicy(below=False), [0.0625, 0.125, 0.25, 0.5, 1]),
+            (BlockBorderAccessPolicy(above=False, below=False), [1, 0.5, 0.25, 0.5, 1]),
+            (BlockBorderAccessPolicy(left=False, right=False), [1] * 5),
+        ):
+            with self.subTest(policy=policy):
+                yard = Yard([block], border_access_policies={'A': policy},
+                            feasibility_settings=FeasibilitySettings(equipment_access=False))
+                ranked = yard.assignContainer(make_container(container_size='40')).sorted_candidate_evaluations
+                by_row = sorted(ranked, key=lambda candidate: candidate.coordinates)
+                self.assertEqual([candidate.slot_adjacency_multiplier for candidate in by_row], expected)
 
     def test_slot_adjacency_filters_candidates_and_rechecks_on_placement(self):
         block = dict(branch_id='B', block_id='A', block_code='A', slot_count='1',
@@ -115,6 +135,21 @@ class YardFeasibilityIntegrationTests(unittest.TestCase):
         yard.placeContainer(incoming, ('A', 1, 0, 0), None)
         self.assertIn(('A', 0, 0, 0), yard.assignContainer(
             make_container(container_id='NEXT', container_size='20')).getCoords())
+
+    def test_closed_row_borders_allow_starts_at_the_edges_and_require_contiguous_growth(self):
+        block = dict(branch_id='B', block_id='A', block_code='A', slot_count='1',
+                     row_count='5', max_tier='3', pos_x='0', pos_y='0')
+        yard = Yard([block], border_access_policies={'A': BlockBorderAccessPolicy(above=False, below=False)},
+                    feasibility_settings=FeasibilitySettings(equipment_access=False, slot_adjacency_mode='feasibility'))
+        incoming = make_container(container_size='20')
+        upper_edge = ('A', 0, 0, 0)
+        lower_edge = ('A', 4, 0, 0)
+        next_row = ('A', 1, 0, 0)
+        self.assertCountEqual(yard.assignContainer(incoming).getCoords(), [upper_edge, lower_edge])
+        with self.assertRaisesRegex(PlacementRejected, 'slot_adjacency_required'):
+            yard.placeContainer(incoming, next_row, None)
+        yard.placeContainer(make_container(container_id='EDGE', container_size='20'), upper_edge, None)
+        self.assertCountEqual(yard.assignContainer(incoming).getCoords(), [('A', 0, 0, 1), next_row, lower_edge])
 
     def test_scan_order_breaks_ties_without_overriding_higher_scores(self):
         block = dict(branch_id='B', block_id='A', block_code='A', slot_count='2',

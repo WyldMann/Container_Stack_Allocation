@@ -24,17 +24,20 @@ input files at once. The folder must contain all nine CSVs named in **Input
 configuration**. A missing or ambiguous file leaves the previous selection
 intact. The bundled TOML already names the standard CSV files.
 
-**Slot adjacency** defaults to **Reduce score** (`slot_adjacency_mode = "heuristic"`
-under `[feasibility]`). Empty slots, occupied stacks and the rows immediately
-beside them keep the full score. Other placements use `2 ** (-gap / hl_slot_adjacency)`,
-where the gap counts intervening rows to the nearest occupied stack in the same
-slot. Full stacks count. A 40 ft container uses the larger gap once.
+**Slot adjacency** defaults to **Reject** (`slot_adjacency_mode = "feasibility"`
+under `[feasibility]`). Closed **Above** and **Below** borders count as occupied
+stacks just outside the block in every slot. Reject disallows any gap.
+**Reduce score** (`"heuristic"`) keeps the full score for placements on occupied
+stacks or directly beside a stack or closed row border. Ground placements in
+this mode use `2 ** (-gap / hl_slot_adjacency)`, where the gap counts intervening
+rows to the nearest occupied stack or closed row border in the same slot. A slot
+with neither has a zero gap. A 40 ft container uses the larger gap once.
 The **Half-influence (rows)** setting (`hl_slot_adjacency = 1.0` under `[heuristic]`)
-must be positive. If only row 3 is occupied, rows 2–4 score 1× and rows 1 and 5
-score 0.5× at the default. A lower score alone cannot trigger shifts in that
-parameter group. Other feasibility rules still apply.
+must be positive. With both row borders open and only row 3 occupied, rows 2–4
+score 1× and rows 1 and 5 score 0.5× at that half-influence. A lower score alone cannot
+trigger shifts in that parameter group. Other feasibility rules still apply.
 
-**Reject** (`"feasibility"`) disallows any gap. **Off** (`"off"`) ignores gaps.
+**Off** (`"off"`) ignores gaps.
 Older TOMLs with `require_slot_adjacency = true` retain Reject and `false` retains
 Off. Use only one of the two mode settings. Manual override remains available.
 

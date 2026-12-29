@@ -96,7 +96,9 @@ class PlacementFeasibility:
             twenty_foot_side_access: bool = False,
             require_destination_access: bool = False,
     ) -> FeasibilityResult:
-        proposal = self._next_placement(block, row_index, slot_index, container.getContSize())
+        proposal = self._next_placement(
+            block, row_index, slot_index, container.getContSize(), border_policy=border_policy,
+        )
         if isinstance(proposal, RejectionReason):
             return FeasibilityResult(rejection_reason=proposal)
         if self.settings.reject_heavier_on_lighter and proposal.tier_index > 0:
@@ -159,7 +161,8 @@ class PlacementFeasibility:
         return fleet_has_reach_stacker or any(loader.is_reach_stacker for loader in block.getLoaders())
 
     def _next_placement(
-        self, block: Block, row_index: int, slot_index: int, container_size: str,
+        self, block: Block, row_index: int, slot_index: int, container_size: str, *,
+        border_policy: BlockBorderAccessPolicy | None = None,
     ) -> PlacementProposal | RejectionReason:
         """Check whether the next tier is usable under the hard stacking rules."""
         if container_size not in ("20", "40"):
@@ -189,7 +192,8 @@ class PlacementFeasibility:
             return RejectionReason.ANOMALOUS_STACK
 
         if (self.settings.slot_adjacency_mode == "feasibility" and tier_index == 0
-                and any(block.slotAdjacencyGap(row, slot) for _, row, slot in proposal.footprint)):
+                and any(block.slotAdjacencyGap(row, slot, border_policy=border_policy)
+                        for _, row, slot in proposal.footprint)):
             return RejectionReason.SLOT_ADJACENCY_REQUIRED
 
         if not self._passes_pyramid_limit(block, proposal):
@@ -233,7 +237,7 @@ class PlacementFeasibility:
 
         next_placements = {
             location: self._next_placement(
-                block, location.row_index, location.slot_index, location.container_size,
+                block, location.row_index, location.slot_index, location.container_size, border_policy=policy,
             )
             for location in locations_to_check
         }

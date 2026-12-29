@@ -1106,12 +1106,13 @@ class Yard:
         for coordinate in candidate_coordinates:
             block_id, row, slot, tier = coordinate
             block = self.getBlockByID(block_id)
+            border_policy = self.border_access_policies.get(block_id)
             reach_stacker_available = reach_stacker_by_block[block_id]
             context = None
             if forced_equipment is None and reach_stacker_available and block.getRTG() is None:
                 if block_id not in access_contexts:
                     access_contexts[block_id] = self.feasibility.prepare_access_context(
-                        block, self.border_access_policies.get(block_id), twenty_foot_side_access=True,
+                        block, border_policy, twenty_foot_side_access=True,
                     )
                 context = access_contexts[block_id]
             if forced_equipment is not None:
@@ -1129,7 +1130,7 @@ class Yard:
                 loader = equipment if isinstance(equipment, Loader) else None
                 access = self.feasibility.evaluate(
                     container, block, row, slot,
-                    border_policy=self.border_access_policies.get(block_id),
+                    border_policy=border_policy,
                     access_context=context, twenty_foot_side_access=reach_stacker_available,
                     loader=loader, forced_loader=loader if forced_equipment is not None else None,
                 ).equipment_access
@@ -1154,7 +1155,9 @@ class Yard:
             if score_capacity or score_adjacency or start.row is not None or start.slot is not None:
                 proposal = PlacementProposal(block_id, row, slot, tier, container.getContSize())
                 if score_adjacency:
-                    adjacency_multiplier = self.model.slotAdjacencyMultiplier(block, proposal)
+                    adjacency_multiplier = self.model.slotAdjacencyMultiplier(
+                        block, proposal, border_policy=border_policy,
+                    )
                 if start.row is not None:
                     row_start_multiplier = self.model.stackingStartMultiplier(proposal, start.row)
                 if start.slot is not None:

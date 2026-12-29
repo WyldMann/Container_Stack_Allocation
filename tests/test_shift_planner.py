@@ -118,7 +118,7 @@ class ContainerShiftPlannerTests(unittest.TestCase):
 
         plan = yard.planContainerShift("TARGET", pickup_equipment_code="L")
         self.assertEqual((plan.equipment_code, plan.default_move_equipment_code), ("L", "R"))
-        self.assertEqual(plan.moves, (ContainerShiftMove("APPROACH", ("A", 0, 0, 0), ("A", 0, 1, 0), "R"),))
+        self.assertEqual(plan.moves, (ContainerShiftMove("APPROACH", ("A", 0, 0, 0), ("A", 1, 1, 0), "R"),))
         self.replay(yard, plan)
 
     def test_automatic_search_mixes_equipment_to_clear_the_target_in_fewer_moves(self):
@@ -230,7 +230,7 @@ class ContainerShiftPlannerTests(unittest.TestCase):
         yard.parameters[preferred.getId()] = preferred
         yard.getStack("A", 0, 1).addParameter(preferred)
         plan = yard.planContainerShift("TARGET", max_moves=1)
-        self.assertEqual(plan.moves, (ContainerShiftMove("APPROACH", ("A", 0, 0, 0), ("A", 0, 2, 0)),))
+        self.assertEqual(plan.moves, (ContainerShiftMove("APPROACH", ("A", 0, 0, 0), ("A", 1, 2, 0)),))
         self.replay(yard, plan)
 
     def test_staging_matches_assignment_with_the_configured_stacking_start(self):
@@ -263,7 +263,8 @@ class ContainerShiftPlannerTests(unittest.TestCase):
     def test_staging_uses_the_configured_occupied_access_heuristic(self):
         yard = Yard([make_block("A", rows=2, slots=3)], heuristic_settings=NEUTRAL_HEURISTICS,
                     border_access_policies={"A": BlockBorderAccessPolicy(below=False, left=False, right=False)},
-                    feasibility_settings=FeasibilitySettings(equipment_access=False, preserve_future_access=False))
+                    feasibility_settings=FeasibilitySettings(equipment_access=False, preserve_future_access=False,
+                                                            slot_adjacency_mode="off"))
         register(yard, "L", "SL")
         stock(yard, "TARGET", 0, 2, 0)
         stock(yard, "BLOCKER", 0, 2, 1)

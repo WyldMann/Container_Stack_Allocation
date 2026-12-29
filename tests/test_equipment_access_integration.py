@@ -390,18 +390,16 @@ class EquipmentAccessIntegrationTests(unittest.TestCase):
         evaluator = self.yard.feasibility
         evaluator.settings = replace(
             evaluator.settings, stacking_safety_maxima=1, stacking_safety_neighbor_down=False,
-            slot_adjacency_mode="feasibility",
         )
         policy = BlockBorderAccessPolicy(above=False, below=False, left=True, right=False)
 
-        result = evaluator.evaluate(self.container, self.block, 1, 1, border_policy=policy)
-
-        self.assertTrue(result.equipment_access.destination_accessible)
-        # Row 0 was not a legal receiving location with only row 2 occupied.
-        self.assertEqual(result.equipment_access.isolated_locations, ())
-        evaluator.settings = replace(evaluator.settings, slot_adjacency_mode="heuristic")
-        result = evaluator.evaluate(self.container, self.block, 1, 1, border_policy=policy)
-        self.assertEqual(result.equipment_access.isolated_locations, (ReceivingLocation(0, 1, '20'),))
+        for mode in ("feasibility", "heuristic"):
+            with self.subTest(mode=mode):
+                evaluator.settings = replace(evaluator.settings, slot_adjacency_mode=mode)
+                result = evaluator.evaluate(self.container, self.block, 1, 1, border_policy=policy)
+                self.assertTrue(result.equipment_access.destination_accessible)
+                # The closed Above border makes row 0 a legal receiving location in either mode.
+                self.assertEqual(result.equipment_access.isolated_locations, (ReceivingLocation(0, 1, '20'),))
 
     def test_alternate_approach_allows_placement(self):
         self.set_stack(0, 1)
