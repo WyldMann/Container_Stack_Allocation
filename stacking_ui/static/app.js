@@ -22,9 +22,6 @@ const tomlEditors = {
 };
 const tomlDocuments = {};
 const scanOrderPath = "heuristic.scan_order";
-const stackingStartAxisPath = "heuristic.stacking_start_axis";
-const stackingStartPositionPath = "heuristic.stacking_start_position";
-const stackingStartHalfDistancePath = "heuristic.hl_stacking_start_distance";
 const reachStackerSideAccessPath = "feasibility.reach_stacker_20ft_side_access";
 const slotAdjacencyPath = "feasibility.slot_adjacency_mode";
 const legacyAdjacencyPath = "feasibility.require_slot_adjacency";

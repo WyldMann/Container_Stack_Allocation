@@ -319,6 +319,7 @@ function blockDistancePatternEditor(onChange, onPreview) {
 
 function blockStackingStartEditor(block, axis, onChange) {
   const axisLabel = axis === "row" ? "Row" : "Slot";
+  const count = axis === "row" ? block.rows : block.slots;
   const fields = el("fieldset", undefined, "yard-stacking-start-fields");
   fields.append(el("legend", axisLabel));
   const {element: enabledLabel, input: enabled} = stackingStartToggle("Enable");
@@ -326,7 +327,7 @@ function blockStackingStartEditor(block, axis, onChange) {
   const position = el("input");
   position.type = "number";
   position.min = "1";
-  position.max = String(axis === "row" ? block.rows : block.slots);
+  position.max = String(count);
   position.step = "1";
   position.required = true;
   const half = el("input");
@@ -345,17 +346,10 @@ function blockStackingStartEditor(block, axis, onChange) {
   const feedback = el("p", undefined, "yard-settings-feedback not-ready");
   feedback.setAttribute("role", "status");
   const patternEditor = blockDistancePatternEditor(pattern => commit(pattern), () => graph.update());
-  const graph = createPlacementGraphs(path => {
-    const {override, error, half_distance_if_blank} = block.stacking_start;
-    const preference = error[axis] ? null : override?.[axis];
-    if (path === stackingStartAxisPath) return JSON.stringify(preference?.axis ?? "off");
-    if (path === stackingStartPositionPath) return String(preference?.position);
-    if (path === stackingStartHalfDistancePath) return String(preference?.half_distance ?? half_distance_if_blank);
-  }, ["stackingStart"], {
-    readDistancePattern: patternEditor.preview,
-    maxStackingDistance: start => Math.max(start - 1, Number(position.max) - start),
-  }).stackingStart;
-  graph.element.querySelector("figcaption").textContent = axisLabel + " preference score";
+  const {stackingStart: graph} = createPlacementGraphs(null, {blockAxis: {axisLabel, count, readPreference() {
+    const active = block.stacking_start.effective[axis];
+    return active && {...active, distance_pattern: patternEditor.preview()};
+  }}});
   fields.append(patternEditor.element, effectiveLabel, feedback, graph.element);
 
   function sync() {
@@ -436,9 +430,8 @@ function blockMultiplierHeatmap(block) {
     "yard-caption"));
 
   function multipliers(count, preference) {
-    if (!preference) return Array(count).fill(1);
     return Array.from({length: count}, (_, index) =>
-      stackingPreferenceMultiplier(Math.abs(index + 1 - preference.position), preference));
+      stackingPreferenceMultiplier(index + 1, preference));
   }
 
   function update(blockPriority = block.block_priority_multiplier) {

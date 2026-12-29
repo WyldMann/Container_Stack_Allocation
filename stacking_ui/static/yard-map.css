@@ -232,10 +232,17 @@ main:has(.stacking-review .yard-view) > :not(.stacking-review) {
   font-size: 13px;
 }
 .yard-stacking-start-fields .placement-graph-intervals[hidden] { display: none; }
-.yard-stacking-start-fields .placement-graph svg .pattern-boundary { stroke: #7e939f; }
-.yard-stacking-start-fields .placement-graph .original-decay { --score-line: #222; }
-.yard-stacking-start-fields .placement-graph .distance-pattern { --score-line: #b12c26; }
+.yard-stacking-start-fields .placement-graph :is(.original-decay, .distance-pattern) { --score-line: #222; }
 .yard-stacking-start-fields .placement-graph svg .original-decay { stroke-width: 3.5px; }
+.yard-stacking-start-fields .placement-graph svg .reference-curve {
+  stroke-width: 1.25px;
+  stroke-dasharray: 5 4;
+}
+.yard-stacking-start-fields .placement-graph-keys .reference-curve::before {
+  border-top-width: 1px;
+  border-top-style: dashed;
+}
+.yard-stacking-start-fields .placement-graph-keys .distance-pattern::before { border-top-width: 2.4px; }
 .yard-stacking-heatmap { min-width: 0; }
 .yard-stacking-heatmap-scroll { max-height: 20rem; overflow: auto; }
 .yard-stacking-heatmap table {

@@ -937,13 +937,14 @@ test("block settings grey inactive preferences and lock the full settings group 
   await aRow.getByText("Choose a whole number from 1 to 2.", {exact: true}).waitFor();
   await start.fill("2");
   await start.press("Tab");
-  await aRow.getByText("Row 2 1Ã— Â· 2 rows away 0.5Ã—", {exact: true}).waitFor();
+  await aRow.getByText("Choose a whole number from 1 to 2.", {exact: true}).waitFor({state: "hidden"});
   await half.fill("1.5");
   await half.press("Tab");
-  await aRow.getByText("Row 2 1Ã— Â· 1.5 rows away 0.5Ã—", {exact: true}).waitFor();
   await slotNumber.fill("3");
   await slotNumber.press("Tab");
-  await aSlot.getByText("Slot 3 1Ã— Â· 2 slots away 0.5Ã—", {exact: true}).waitFor();
+  assert.deepEqual(await aRow.locator("svg .point title").allTextContents(), ["Row 1 · 1×", "Row 2 · 1×"]);
+  assert.deepEqual(await aSlot.locator("svg .point title").allTextContents(),
+    ["Slot 1 · 1×", "Slot 2 · 1×", "Slot 3 · 1×", "Slot 4 · 1×"]);
   assert.equal(await heatmapValue(1, 1), "1.50");
   await a.getByRole("switch", {name: "Block A above border access"}).click();
   await page.waitForFunction(() => !document.querySelector("dialog[open] .yard-block-save").disabled);
@@ -953,13 +954,16 @@ test("block settings grey inactive preferences and lock the full settings group 
   assert.equal(await save.isDisabled(), true);
   assert.deepEqual(saved.map(({branch, block_id}) => [branch, block_id]), [["JKT74", "10"]]);
   await enabled(aRow).click();
-  await aRow.getByText("Active preference Â· Row 2", {exact: true}).waitFor();
+  await aRow.getByText("Active preference · Row 2", {exact: true}).waitFor();
+  assert.deepEqual(await aRow.locator("svg .point title").allTextContents(), ["Row 1 · 0.63×", "Row 2 · 1×"]);
   assert.equal(await heatmapValue(1, 1), "0.94");
   assert.notEqual(await optionsBackground(aRow), offBackground);
   assert.equal(await optionsBackground(aSlot), offBackground);
   assert.equal(await enabled(aSlot).isChecked(), false);
   await enabled(aSlot).click();
-  await aSlot.getByText("Active preference Â· Slot 3", {exact: true}).waitFor();
+  await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
+  assert.deepEqual(await aSlot.locator("svg .point title").allTextContents(),
+    ["Slot 1 · 0.5×", "Slot 2 · 0.7071×", "Slot 3 · 1×", "Slot 4 · 0.7071×"]);
   assert.equal(await enabled(aRow).isChecked(), true);
   assert.equal(await heatmapValue(1, 1), "0.47");
   assert.equal(await heatmapValue(2, 3), "1.50");
@@ -970,7 +974,7 @@ test("block settings grey inactive preferences and lock the full settings group 
   await button(page, "Block B settings").click();
   assert.equal(await enabled(bSlot).isChecked(), false);
   await enabled(bSlot).click();
-  await bSlot.getByText("Active preference Â· Slot 3", {exact: true}).waitFor();
+  await bSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
   await button(b, "Close").click();
   await button(page, "Block A settings").click();
   assert.equal(await enabled(aRow).isChecked(), true);
@@ -991,7 +995,7 @@ test("block settings grey inactive preferences and lock the full settings group 
   assert.match(toml, /\[stacking_start_by_block\."OTHER"\]\n"10" = \{axis = "off"\}/);
 
   await enabled(aSlot).click();
-  await aSlot.getByText("Active preference Â· Slot 3", {exact: true}).waitFor();
+  await aSlot.getByText("Active preference · Slot 3", {exact: true}).waitFor();
   const editableSlotInput = await background(slotNumber);
   const editableHeatmapColor = await heatmapColor(1, 1);
   await button(a, "Close").click();
@@ -1043,7 +1047,31 @@ test("distance patterns can be edited, reordered, and previewed independently on
   await patternToggle(slot).check();
   await button(slot, "Add interval").click();
   await rate(slot, 2).fill("-1");
-  await chartIntervals(slot).getByText("2 steps Â· Rate -1", {exact: true}).waitFor();
+  await chartIntervals(slot).getByText("2 steps · Rate -1", {exact: true}).waitFor();
+  assert.deepEqual(await slot.locator("svg .point.distance-pattern title").allTextContents(),
+    ["Slot 1 · 1×", "Slot 2 · 0.7071×", "Slot 3 · 0.25×", "Slot 4 · 0.3536×"]);
+  const slotCurves = await slot.locator("svg").evaluate(svg => {
+    const [first, second, third] = svg.querySelectorAll("circle.distance-pattern");
+    const slotWidth = second.cx.baseVal.value - first.cx.baseVal.value;
+    const scoreHeight = (third.cy.baseVal.value - first.cy.baseVal.value) / 0.75;
+    return Array.from(svg.querySelectorAll("polyline.distance-pattern"), line =>
+      Array.from(line.points, ({x, y}) => [
+        1 + (x - first.cx.baseVal.value) / slotWidth,
+        1 - (y - first.cy.baseVal.value) / scoreHeight,
+      ]));
+  });
+  assert.equal(slotCurves.length, 2);
+  assert.ok(slotCurves.every(curve => curve.some(([position]) => Math.abs(position - Math.round(position)) > 0.01)));
+  const [forward, reversed] = slotCurves;
+  for (const [position, multiplier] of forward) {
+    assert.ok(Math.abs(multiplier - 2 ** (-(position - 1) / 2)) < 0.000001);
+  }
+  for (const [position, multiplier] of reversed) {
+    assert.ok(Math.abs(multiplier - 2 ** (-(7 - position) / 2)) < 0.000001);
+  }
+  assert.ok(Math.abs(forward.at(-1)[0] - reversed[0][0]) < 0.000001);
+  assert.ok(Math.abs(forward.at(-1)[1] - 0.5) < 0.000001);
+  assert.ok(Math.abs(reversed[0][1] - 0.25) < 0.000001);
   assert.equal(await cell(1, 3).textContent(), "0.50");
   await rate(slot, 2).press("Tab");
   await waitForValue(1, 3, "0.25");
@@ -1058,20 +1086,16 @@ test("distance patterns can be edited, reordered, and previewed independently on
 
   await patternToggle(row).check();
   await rate(row, 1).fill("0");
-  await chartIntervals(row).getByText("2 steps Â· Rate 0", {exact: true}).waitFor();
+  await chartIntervals(row).getByText("2 steps · Rate 0", {exact: true}).waitFor();
   const rowChart = row.locator(".placement-graph");
-  const dropsToOriginal = await rowChart.locator("svg").evaluate(svg => {
-    const original = Array.from(svg.querySelector(".original-decay").points);
-    const patterned = Array.from(svg.querySelector(".distance-pattern").points);
-    const drops = patterned.slice(1).filter(({x, y}, index) => x === patterned[index].x && y > patterned[index].y);
-    return drops.length > 1 && drops.every(({x, y}) => original.some(point => point.x === x && point.y === y));
-  });
-  assert.equal(dropsToOriginal, true);
+  assert.equal(await rowChart.locator(".placement-graph-axis").textContent(), "Row number");
+  assert.deepEqual(await rowChart.locator("svg .point.distance-pattern title").allTextContents(), ["Row 1 · 1×", "Row 2 · 1×"]);
+  assert.ok(await rowChart.locator("polyline.original-decay").evaluate(line => line.points.length > 2));
   const rowLength = row.getByRole("spinbutton", {name: "Interval 1 length"});
   await rate(row, 1).press("Tab");
   await waitForValue(2, 3, "0.25");
   await rowLength.fill("9");
-  await chartIntervals(row).getByText("9 steps Â· Rate 0", {exact: true}).waitFor();
+  await chartIntervals(row).getByText("9 steps · Rate 0", {exact: true}).waitFor();
   await rowChart.getByText(/Pattern repeats every 9 steps/).waitFor();
   await rowLength.press("Tab");
   await patternToggle(slot).uncheck();

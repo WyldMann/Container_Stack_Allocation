@@ -114,9 +114,11 @@ rate. A rate of `1` follows the original decay curve, `0.5` decays at half speed
 within the interval, `0` holds the score, and a negative rate flips the interval
 left to right. Each interval uses the original curve at its own distance from
 the preferred row or slot. The interval sequence repeats for the whole block.
-Drag an interval or use its arrows to reorder it. The preference charts compare
-the original curve in black with the pattern in red. The heatmap shows the
-applied multiplier.
+Drag an interval or use its arrows to reorder it. Each preference chart plots
+the multiplier used at each row or slot as a dot. The line evaluates the decay
+formula between those positions. With a pattern enabled, the solid black line
+shows the applied multiplier and the thin dashed line shows the unpatterned
+curve. Breaks in the applied line show jumps at interval boundaries.
 
 Block settings lock after the branch processes its first inbound row.
 
