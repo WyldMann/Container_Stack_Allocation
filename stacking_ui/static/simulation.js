@@ -527,6 +527,8 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
   const placeManualLabel = "Place using manual input";
   const useEngineLabel = "Use engine recommendation";
   const runToEndLabel = "Run to end";
+  const skip = el("button", "Skip container", "secondary");
+  skip.type = "button";
   const {button: next, text: nextText} = simulationAction("", placeManualLabel);
   const {button: chooseAlternate, text: alternateText} = simulationAction("Use manual input", useEngineLabel, "secondary");
   chooseAlternate.setAttribute("aria-controls", "alternate-location");
@@ -558,14 +560,16 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
   snapshotPicker.accept = ".csv";
   snapshotPicker.hidden = true;
   const buttons = el("div", undefined, "simulation-actions actions");
-  const more = el("button", "More actions", "simulation-more secondary");
+  const more = el("button", "⋯", "simulation-more secondary");
   more.type = "button";
+  more.setAttribute("aria-label", "More actions");
+  more.title = "More actions";
   more.setAttribute("aria-controls", "simulation-more-actions");
   more.setAttribute("aria-expanded", "false");
   const additional = el("div", undefined, "simulation-more-actions actions");
   additional.id = "simulation-more-actions";
   additional.append(chooseAlternate, viewTrace, runControls, runToEnd, compare);
-  buttons.append(next, more, additional);
+  buttons.append(skip, next, more, additional);
   controls.append(progressControls, buttons);
   const outcome = el("div", undefined, "simulation-outcome");
   const traceLabel = el("label", undefined, "simulation-trace-picker");
@@ -599,7 +603,8 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
   root.append(queuePanel, controls, outcome, snapshotPicker, comparison, map.element);
 
   function focusControls() {
-    (next.hidden || next.disabled ? progress : next).focus();
+    const available = [next, skip].find(button => !button.hidden && !button.disabled);
+    (available ?? progress).focus();
   }
 
   function toggleMore(expanded) {
@@ -931,7 +936,8 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
       setEquipmentOptions(equipmentPicker, automaticLabel, "Force one machine for this assignment");
       equipmentPicker.value = trace.forced_equipment_code ?? "";
     }
-    next.hidden = !current || (!trace && !suggestionError);
+    skip.hidden = !current || !trace || Boolean(move);
+    next.hidden = !current || (trace ? !(move || manualMode || winner) : !suggestionError);
     const manualIncomplete = manualMode && (!manual || !picker.equipmentReady());
     for (const button of [next, runButton, runToEnd]) {
       const awaitingMove = move?.deferred || move?.return_after_lift_on;
@@ -955,7 +961,7 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
     status.classList.remove("not-ready");
     if (current) {
       nextText.textContent = liftOn ? "Lift on / delete container" : move ? "Execute move order" : manualMode ? placeManualLabel :
-        shifts.length ? "Shift and place" : winner ? "Place container" : "Skip container";
+        shifts.length ? "Shift and place" : "Place container";
       status.textContent = move ? label + " · " + (winner ? move.equipment + " · " + placementLocation(move.source, row.size) +
         (liftOn ? "" : " → " + placementLocation(move.destination, row.size)) : row.reason) :
         manual || winner ? label + (alternate ? " · Alternate selected · " : " · ") +
@@ -1046,7 +1052,7 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
     viewTrace.hidden = traceLabel.hidden = !run.last;
     outcome.hidden = done && !run.last;
     if (outcome.hidden) {
-      next.hidden = chooseAlternate.hidden = runControls.hidden = runToEnd.hidden = true;
+      skip.hidden = next.hidden = chooseAlternate.hidden = runControls.hidden = runToEnd.hidden = true;
       map.showTrace(null);
       return;
     }
@@ -1114,13 +1120,19 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
     }, queue.report);
   }
 
-  async function stepForward(batchEquipmentCode) {
+  async function stepForward(batchEquipmentCode, skipping) {
     const move = branch.queue[run.processed].shift_move;
     const chooseEquipment = batchEquipmentCode !== undefined && !manualDestination && (!move || move.deferred) &&
       run.suggestion?.forced_equipment_code !== batchEquipmentCode;
-    const request = {id, branch: branch.branch_code, position: run.processed + 1, manual_destination: manualDestination};
-    if (chooseEquipment) request.forced_equipment_code = batchEquipmentCode;
-    else request.suggestion_id = run.suggestion?.suggestion_id;
+    const request = {id, branch: branch.branch_code, position: run.processed + 1};
+    if (skipping) {
+      request.skip = true;
+      request.suggestion_id = run.suggestion?.suggestion_id;
+    } else {
+      request.manual_destination = manualDestination;
+      if (chooseEquipment) request.forced_equipment_code = batchEquipmentCode;
+      else request.suggestion_id = run.suggestion?.suggestion_id;
+    }
     let step;
     try {
       step = await editPreview(globalThis.stepStackingSimulation(request));
@@ -1202,9 +1214,10 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
     if (busy || map.blockSettingsBusy()) return;
     const timed = mode === "timed";
     const toEnd = mode === "toEnd";
+    const skipping = mode === "skip";
     const automatic = timed || toEnd;
     const delayMs = delay.valueAsNumber * 1000;
-    const displaced = displacedContainers();
+    const displaced = skipping ? [] : displacedContainers();
     if (displaced.length && !window.confirm("Replace " + displaced.join(", ") + " in this simulation?")) return;
     return action(async () => {
       let paused = false;
@@ -1225,8 +1238,8 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
       try {
         if (toEnd) map.showTrace(null);
         while (!paused && !finished()) {
-          await stepForward(batchEquipmentCode);
-          if (mode === "single") break;
+          await stepForward(batchEquipmentCode, skipping);
+          if (!automatic) break;
           updateProgress();
           if (!timed) continue;
 
@@ -1276,6 +1289,10 @@ async function simulationView(run, branches, simulation, onStart, stackOptions) 
   }
 
   next.addEventListener("click", () => run.suggestion ? advance("single") : action(loadSuggestion));
+  skip.addEventListener("click", async () => {
+    await advance("skip");
+    if (skip.hidden && document.activeElement === document.body) focusControls();
+  });
   runButton.addEventListener("click", () => pauseRun ? pauseRun() : promptRun("timed"));
   runToEnd.addEventListener("click", () => promptRun("toEnd"));
   await update();

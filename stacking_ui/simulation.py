@@ -1286,13 +1286,15 @@ class Simulation:
 
     def step(
         self, simulation_id, branch_code, position, suggestion_id=None, alternate_rank=None, manual_destination=None,
-        *, forced_equipment_code=USE_CURRENT_SUGGESTION,
+        *, forced_equipment_code=USE_CURRENT_SUGGESTION, skip=False,
     ):
         branch = self._active_branch(simulation_id, branch_code)
         manual = manual_destination is not None
         choose_equipment = forced_equipment_code is not USE_CURRENT_SUGGESTION
         if type(position) is not int:
             raise SimulationError("An inbound queue position is required.")
+        if type(skip) is not bool or (skip and (manual or alternate_rank is not None or choose_equipment)):
+            raise SimulationError("Choose either to skip or to place the current inbound container.")
         if alternate_rank is not None and (type(alternate_rank) is not int or alternate_rank < 2 or not suggestion_id):
             raise SimulationError("Choose an alternate location from the current assignment.")
         if manual and (not suggestion_id or alternate_rank is not None):
@@ -1304,6 +1306,8 @@ class Simulation:
         if previous and position == previous["row"]["position"]:
             if suggestion_id is not None and suggestion_id != previous["suggestion_id"]:
                 raise SimulationError("The current suggestion has changed.")
+            if skip != previous.get("skipped", False):
+                raise SimulationError("This container has already been processed.")
             if alternate_rank is not None and alternate_rank != previous.get("alternate_rank"):
                 raise SimulationError("This container has already been processed at a different location.")
             if manual and manual_destination != previous.get("manual_destination"):
@@ -1325,6 +1329,16 @@ class Simulation:
             raise SimulationError("The current suggestion has changed.")
         row = dict(suggestion["row"])
         outcome = {**suggestion, "row": row, "placement": None}
+        if skip:
+            if row.get("shift_move"):
+                raise SimulationError("Only inbound containers can be skipped.")
+            if row["status"] == "suggested":
+                row.update(status="unplaced", reason="Skipped by user.")
+            outcome.pop("inbound_shifts", None)
+            outcome["skipped"] = True
+            self.last_steps[branch_code] = outcome
+            self.invalidate_suggestion(branch_code)
+            return outcome
         result = self._suggestions[branch_code][1]
         yard = branch["yard"]
         source_id = None

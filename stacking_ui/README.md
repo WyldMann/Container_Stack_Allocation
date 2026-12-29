@@ -422,8 +422,8 @@ installed Codex runtime when available. Each editor shows its loaded file and of
    **Use engine recommendation**
    returns to the engine's location, which **Place container** commits.
    **View trace** shows the engine recommendation and committed alternate, and
-   **Save yard CSV** exports the actual placement. When a row is invalid or has no
-   qualifying location, **Skip container** advances the queue. **Run** starts with
+   **Save yard CSV** exports the actual placement. **Skip container** advances the
+   inbound queue without placing the current container. **Run** starts with
    the displayed assignment, then focuses the yard map on the next destination
    during the delay. **Delay (s)** defaults to 1 second. **Run to end** processes
    the queue without a delay. In either mode, select **Pause** to finish the

@@ -139,6 +139,35 @@ const feedback = (page, text) => page.getByText(text, {exact: true});
 const runEquipmentDialog = page => page.getByRole("dialog", {name: "Equipment for this run"});
 const openPlacementSettings = page => page.locator("#placement-settings > summary").click();
 
+test("skip container sits before placement and advances a placeable inbound row", async t => {
+  const page = await openPreview(t, 2);
+  const controls = page.getByRole("group", {name: "Simulation controls"});
+  const lock = controls.getByRole("checkbox", {name: "Lock equipment to assigned blocks"});
+  const skip = button(controls, "Skip container");
+  const place = button(controls, "Place container");
+  await place.waitFor();
+  const [lockBounds, skipBounds, placeBounds] = await Promise.all([
+    lock.boundingBox(), skip.boundingBox(), place.boundingBox()
+  ]);
+  assert.ok(lockBounds.x + lockBounds.width <= skipBounds.x);
+  assert.ok(lockBounds.y < skipBounds.y + skipBounds.height && skipBounds.y < lockBounds.y + lockBounds.height);
+  assert.ok(skipBounds.x + skipBounds.width <= placeBounds.x);
+  assert.equal(skipBounds.y, placeBounds.y);
+
+  await page.setViewportSize({width: 320, height: 800});
+  const [mobileSkip, mobilePlace] = await Promise.all([skip.boundingBox(), place.boundingBox()]);
+  assert.equal(mobileSkip.y, mobilePlace.y);
+  assert.ok(mobileSkip.x + mobileSkip.width <= mobilePlace.x);
+
+  await skip.click();
+  await controls.getByText("1 of 2 processed · 0 placed", {exact: true}).waitFor();
+  await page.locator(".inbound-card.inbound-unplaced").getByText("Skipped by user.").waitFor();
+  await page.locator('[aria-current="step"]').getByText("NEW02").waitFor();
+  await place.click();
+  await controls.getByText("Simulation complete · 1 placed · 1 unplaced · 0 invalid", {exact: true}).waitFor();
+  assert.equal(await skip.count(), 0);
+});
+
 test("blocked arrival previews, applies, and records the moves that free a stack", async t => {
   const page = await openPreview(t, 1, undefined, {inboundShift: true});
   await button(page, "Skip container").waitFor();
@@ -2025,7 +2054,7 @@ test("simulation action buttons keep their positions when labels and visibility 
   await delay.fill("60");
   await button(page, "Run").click();
   await button(runEquipmentDialog(page), "Start run").click();
-  await feedback(page, "2 of 3 processed Â· 2 placed").waitFor();
+  await feedback(page, "2 of 3 processed · 2 placed").waitFor();
   assert.equal(await delay.isDisabled(), true);
   assert.deepEqual(await actionBounds(), initial);
   await button(page, "Pause").click();
